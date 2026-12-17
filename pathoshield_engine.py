@@ -772,24 +772,31 @@ def detect_point_mutations(genome_index, refdb):
             for pos, ci in zip(positions, cidx):
                 by_contig[int(ci)].append(int(pos))
             mapped = None
-            clusters = []
+            clusters_all = []
             for ci, plist in by_contig.items():
                 for c0, c1, cnt in _cluster_positions(np.array(plist), gap=SEED_CLUSTER_GAP_POINT):
-                    clusters.append((cnt, ci, c0, c1))
+                    clusters_all.append((cnt, ci, c0, c1))
             # strongest cluster first: best_cnt below; equal counts break the
             # tie toward the lowest contig index then earliest start, so the
             # tie-break is a position rule, not an artifact of tuple order
-            clusters.sort(key=lambda t: (-t[0], t[1], t[2]))
+            clusters_all.sort(key=lambda t: (-t[0], t[1], t[2]))
+            # span filter FIRST: a too-wide strongest cluster must not raise
+            # the weak-cluster bar (a fraction of best_cnt) for the clusters
+            # that actually passed the span check, which could drop every
+            # usable cluster of a repetitive-flank gene
+            clusters = []
+            for cnt, ci, c0, c1 in clusters_all:
+                span = c1 - c0
+                if span > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
+                    p_span_skipped += 1
+                    continue
+                clusters.append((cnt, ci, c0, c1))
             best_cnt = clusters[0][0] if clusters else 0
             for cnt, ci, c0, c1 in clusters:
                 # weak secondary clusters only ever cross-map; never pay to align them
                 if cnt < max(MIN_POINT_CLUSTER_SEEDS,
                              POINT_WEAK_CLUSTER_FRACTION * best_cnt):
                     p_weak_clusters_skipped += 1
-                    continue
-                span = c1 - c0
-                if span > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
-                    p_span_skipped += 1
                     continue
                 lo = max(0, c0 - REGION_FLANK_POINT)
                 hi = min(len(genome_index.contigs[ci][1]), c1 + len(seq) + REGION_FLANK_POINT)
