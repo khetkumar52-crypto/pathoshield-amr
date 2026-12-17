@@ -181,6 +181,21 @@ def test_refdb_cache_reorder_shares_one_db():
     assert db1 is db2
     assert db1.pf_species_requested == sorted(db1.pf_species_requested)
 
+def test_csv_low_confidence_exported():
+    """The TXT sends readers to the CSV for low-confidence clusters, so the CSV
+    must actually carry them."""
+    import tempfile as tf
+    report = {**SAMPLE, "low_confidence": [{"gene": "parE", "allele": "parE_1_X",
+                                            "identity_pct": 75.0, "coverage_pct": 80.0,
+                                            "drug_class": "quinolone", "phenotype": "",
+                                            "pmids": "", "contig": "c1", "start": 5,
+                                            "end": 95, "strand": "+"}]}
+    p = os.path.join(tf.mkdtemp(), "r.csv")
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    low_rows = [r for r in rows if r and r[0] == "low-confidence"]
+    assert len(low_rows) == 1 and low_rows[0][1] == "parE" and low_rows[0][15] == "+"
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -294,6 +309,7 @@ if __name__ == "__main__":
                test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_refdb_cache_reorder_shares_one_db,
+               test_csv_low_confidence_exported,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

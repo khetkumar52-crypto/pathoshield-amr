@@ -269,7 +269,10 @@ def _write_csv(report, meta, path):
             return [str(_csv_safe(c)) if i in TEXT_COLS else str(c)
                     for i, c in enumerate(row)]
         for call, group in (("detected", report.get("detected", [])),
-                            ("partial", report.get("partial", []))):
+                            ("partial", report.get("partial", [])),
+                            # the TXT summary points readers at the CSV for the
+                            # low-confidence clusters, so the CSV must carry them
+                            ("low-confidence", report.get("low_confidence", []))):
             for h in group:
                 row = [call, h["gene"], h["allele"], h.get("accession", ""),
                        h["identity_pct"], h["coverage_pct"], h["drug_class"],
@@ -288,7 +291,8 @@ def _write_csv(report, meta, path):
 def _write_txt(report, meta, path):
     L = []
     L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
-    L.append("Input: %s" % meta.get("source", "pasted sequence"))
+    src_name = str(meta.get("source", "pasted sequence")).replace("\n", " ").replace("\r", " ")
+    L.append("Input: %s" % src_name)
     L.append("Generated: %s" % meta.get("generated_human", ""))
     L.append("")
     det = report.get("detected", [])
@@ -690,7 +694,7 @@ def render_results(r):
     elif muts:
         verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance point mutation'
                    f'{"s" if len(muts) > 1 else ""} found</h2>'
-                   f'<p><b style="color:#fde68a">{", ".join(m["gene"] + " " + m["change"] for m in muts[:4])}'
+                   f'<p><b style="color:#fde68a">{", ".join(m.get("gene", "?") + " " + m.get("change", "?") for m in muts[:4])}'
                    f'{" and " + str(len(muts) - 4) + " more" if len(muts) > 4 else ""}</b> '
                    'in house genes (no acquired gene reached the threshold). Mutations are '
                    'organism-specific: check the species table used.</p></div>')

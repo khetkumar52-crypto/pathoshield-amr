@@ -963,7 +963,7 @@ def dedupe_mutations(muts):
                 out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
             continue
         out[key] = dict(mu)
-    return sorted(out.values(), key=lambda m: (m["gene"], m["codon"]))
+    return sorted(out.values(), key=lambda m: (m.get("gene", ""), m.get("codon", 0)))
 
 def interpret(hits, mutations):
     """Bucket detector output into detected/partial/low-confidence/critical plus a
