@@ -1057,16 +1057,20 @@ EXAMPLES = {
 }
 
 def run_example(key):
-    """One click = load the bundled example AND run the screen immediately."""
+    """One click = load the bundled example AND run the screen immediately.
+    Also returns the example's species so the dropdown shows the same choice
+    the run used: it used to stay on whatever the visitor had picked, so a
+    second Run press re-screened the loaded demo under a different species
+    than the result on screen."""
     meta = EXAMPLES[key]
     if not os.path.exists(meta["file"]):
         html, paths, secs = _error_card(
             f'The bundled example file {meta["file"]} is missing from the Space.')
-        return "", html, paths, secs
+        return "", meta["species"], html, paths, secs
     with open(meta["file"], encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     html, paths, secs = run_screen(text, meta["species"], source_name=meta["label"])
-    return text, html, paths, secs
+    return text, meta["species"], html, paths, secs
 
 THEME = gr.themes.Soft(primary_hue="teal", neutral_hue="slate")
 Downloads = gr.Files if hasattr(gr, "Files") else gr.File
@@ -1163,8 +1167,10 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         with gr.Row():
             for key in example_keys[row_start:row_start + 3]:
                 b = gr.Button(EXAMPLES[key]["label"], variant="secondary", scale=1)
+                # species_in is in the outputs: the demo's species choice is
+                # deliberate (see species_note), so the dropdown must show it
                 b.click(functools.partial(run_example, key), inputs=None,
-                        outputs=[text_in] + outputs)
+                        outputs=[text_in, species_in] + outputs)
 
 if __name__ == "__main__":
     _launch_kwargs = {"server_name": "0.0.0.0", "server_port": 7860, "ssr_mode": False}

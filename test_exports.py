@@ -130,6 +130,19 @@ def test_read_gzip_capped_refuses_bomb():
     assert app._read_gzip_capped(path, 1000) is None        # below cap: refused
     assert app._read_gzip_capped(path, 1 << 20) == payload  # above cap: full text
 
+
+def test_example_species_choice_wiring():
+    """Every example's species must be a supported PointFinder species (an
+    unsupported name would silently skip the point scan), and the example
+    buttons must write that species into the dropdown so a second Run press
+    re-screens under the same species the demo result used."""
+    src = open("app.py").read()
+    for key, meta in app.EXAMPLES.items():
+        assert meta["species"] in app.PF_SPECIES, (key, meta["species"])
+    assert "outputs=[text_in, species_in] + outputs" in src, \
+        "example buttons no longer sync the species dropdown"
+
+
 def test_gzip_cap_counts_bytes_not_chars():
     """The decompression cap is in bytes; a multi-byte-encoded file must not
     slip past it because a text-mode read only counted characters."""
@@ -649,6 +662,7 @@ if __name__ == "__main__":
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_ensure_dbs_keeps_old_db_when_swap_fails,
                test_csv_species_ref_injection_guarded,
+               test_example_species_choice_wiring,
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
