@@ -106,6 +106,10 @@ def _locate_payload(tmp, target):
                       "which one to use is ambiguous, so none was staged.")
     return None, ""
 
+class SwapError(Exception):
+    """The fresh database extracted fine but could not be swapped into place."""
+
+
 def ensure_dbs():
     """Extract bundled reference databases on first boot.
 
@@ -137,9 +141,27 @@ def ensure_dbs():
                 else:
                     staged = target + ".new"
                     shutil.rmtree(staged, ignore_errors=True)
-                    shutil.move(root, staged)      # stage beside the target first: a move
-                    shutil.rmtree(target, ignore_errors=True)   # failure then leaves the old db intact
-                    shutil.move(staged, target)
+                    shutil.move(root, staged)
+                    # swap in two guarded hops: the old db moves aside FIRST
+                    # (not deleted), so a failed second hop restores it instead
+                    # of leaving the Space with neither old nor new database
+                    swap_old = target + ".old"
+                    shutil.rmtree(swap_old, ignore_errors=True)
+                    if os.path.isdir(target):
+                        shutil.move(target, swap_old)
+                    try:
+                        shutil.move(staged, target)
+                    except Exception:
+                        shutil.rmtree(staged, ignore_errors=True)
+                        if os.path.isdir(swap_old) and not os.path.isdir(target):
+                            shutil.move(swap_old, target)   # put the old db back
+                        raise SwapError(f"{target}: the fresh database could not "
+                                        "be moved into place. The old database "
+                                        "was kept; free disk space or check "
+                                        "permissions and reboot the Space.")
+                    shutil.rmtree(swap_old, ignore_errors=True)
+            except SwapError as se:
+                fail = str(se)
             except Exception as xe:
                 fail = (f"{archive} is present but could not be extracted "
                         f"({type(xe).__name__}). The archive looks corrupt; rebuild it "

@@ -176,6 +176,46 @@ def test_ensure_dbs_degrades_when_pfdb_corrupt():
         os.chdir(old_cwd)
         sh.rmtree(base, ignore_errors=True)
 
+def test_ensure_dbs_keeps_old_db_when_swap_fails():
+    """If the final move of a fresh database into place fails, the OLD database
+    must come back: the Space must never boot with neither old nor new, and the
+    failure must not be misreported as a corrupt archive."""
+    import tarfile, tempfile as tf, shutil as sh
+    base = tf.mkdtemp()
+    old_cwd = os.getcwd()
+    real_move = sh.move
+    try:
+        # an old INCOMPLETE refdb on disk (present but not usable, so the swap
+        # path runs) and a valid fresh archive to swap in
+        os.makedirs(os.path.join(base, "refdb"))
+        open(os.path.join(base, "refdb", "stale.txt"), "w").write("old")
+        os.makedirs(os.path.join(base, "assets", "refdb-src"))
+        open(os.path.join(base, "assets", "refdb-src", "phenotypes.txt"), "w").write("new")
+        with tarfile.open(os.path.join(base, "assets", "refdb.tar.gz"), "w:gz") as tar:
+            tar.add(os.path.join(base, "assets", "refdb-src"), arcname="refdb")
+        calls = {"n": 0}
+        def flaky_move(src, dst, *a, **k):
+            calls["n"] += 1
+            if calls["n"] == 3:      # the staged -> target hop
+                raise OSError("disk full during swap")
+            return real_move(src, dst, *a, **k)
+        sh.move = flaky_move
+        os.chdir(base)
+        ok, problem, pfdb_ok, pfdb_problem = app.ensure_dbs()
+        assert ok is False, (ok, problem)
+        assert "moved into place" in problem, problem
+        assert "corrupt" not in problem, problem
+        # the old database came back intact: stale.txt present, no phenotypes
+        assert os.path.isfile(os.path.join(base, "refdb", "stale.txt"))
+        assert not os.path.exists(os.path.join(base, "refdb", "phenotypes.txt"))
+        assert not os.path.exists(os.path.join(base, "refdb.new"))
+        assert not os.path.exists(os.path.join(base, "refdb.old"))
+    finally:
+        sh.move = real_move
+        os.chdir(old_cwd)
+        sh.rmtree(base, ignore_errors=True)
+
+
 def test_refdb_cache_reorder_shares_one_db():
     """The same species set in a different order must reuse the cached DB."""
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
@@ -578,6 +618,7 @@ if __name__ == "__main__":
                test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
                test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
+               test_ensure_dbs_keeps_old_db_when_swap_fails,
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
