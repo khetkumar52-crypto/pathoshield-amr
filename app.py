@@ -898,9 +898,12 @@ def render_results(r):
                     "duplicate phenotype row(s)."
                     if (r.get("db_pheno_gaps") or r.get("db_pheno_blank_keys")
                         or r.get("db_pheno_dup_keys")) else "")
-                 + (f" Note: the index counted {r['scan'].get('genome_bp_indexed'):,} bp but the input "
-                    f"carries {r['genome_bp']:,} bp."
-                    if r.get("scan", {}).get("genome_bp_indexed") not in (None, r.get("genome_bp"))
+                 + (f" Note: the index counted {indexed:,} bp but the input "
+                    f"carries {r.get('genome_bp', 0):,} bp."
+                    # r['scan'] and r['genome_bp'] direct indexing crashed the
+                    # whole render when a hand-built report lacked either key
+                    if (indexed := (r.get("scan") or {}).get("genome_bp_indexed"))
+                    not in (None, r.get("genome_bp"))
                     else ""))
     pst = r.get("point_stats", {}) or {}
     if pst:

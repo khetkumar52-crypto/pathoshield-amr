@@ -435,6 +435,26 @@ def test_shorten_ellipsis_survives_escaping():
     assert len(app._shorten(long_note)) <= 140
 
 
+
+def test_machinery_survives_missing_scan_key():
+    # the genome_bp_indexed note indexed r['scan'] and r['genome_bp'] directly,
+    # so a report lacking either key crashed the whole render instead of
+    # simply skipping the note
+    base = {
+        "detected": [], "partial": [], "low_confidence": [], "mutations": [],
+        "genome_bp": 1200, "contigs": 1, "species_tables": ["E. coli"],
+        "thresholds": {"min_identity": 0.90, "min_coverage": 0.90},
+        "seconds_alleles": 1.0, "seconds_point": 0.2, "seconds_db": 0.3,
+    }
+    html = app.render_results(dict(base))
+    assert "the index counted" not in html
+    # and a report WITH the keys still renders the note
+    full = dict(base)
+    full["scan"] = {"genome_bp_indexed": 1000}
+    full["genome_bp"] = 1200
+    assert "the index counted 1,000 bp" in app.render_results(full)
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -456,7 +476,8 @@ if __name__ == "__main__":
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded,
                test_cite_html_escapes_before_separator,
-               test_shorten_ellipsis_survives_escaping):
+               test_shorten_ellipsis_survives_escaping,
+               test_machinery_survives_missing_scan_key):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
