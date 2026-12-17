@@ -222,6 +222,16 @@ def test_benchmark_truth_shape_guards():
     finally:
         bm.TRUTH = saved
 
+def test_readme_audit_links_resolve():
+    """README promises three audit-trail files; a missing one is a broken promise
+    (FLAW_AUDIT_3.md was linked before it ever existed)."""
+    import re as _re
+    text = open("README.md", encoding="utf-8").read()
+    targets = _re.findall(r"\]\((FLAW_AUDIT[^)]*\.md)\)", text)
+    assert len(targets) >= 3, targets
+    for t in targets:
+        assert os.path.isfile(t), f"README links to missing file: {t}"
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -337,6 +347,7 @@ if __name__ == "__main__":
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
+               test_readme_audit_links_resolve,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()
