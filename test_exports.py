@@ -725,7 +725,7 @@ def test_upload_name_tolerates_payload_shapes():
         fh.write(">c1" + chr(10) + "ACGT" * 150 + chr(10))
         p = fh.name
     try:
-        assert app._upload_name({"path": p, "orig_name": "plasmid.fasta"}) == p.split("/")[-1]
+        assert app._upload_name({"path": p, "orig_name": "plasmid.fasta"}) == "plasmid.fasta"
         assert app._upload_name(p) == p.split("/")[-1]           # plain path (UI)
         class FakeTmp:
             name = "/x/y/upload.txt"
@@ -735,7 +735,7 @@ def test_upload_name_tolerates_payload_shapes():
         # end to end: the upload callback no longer raises on a dict payload
         html, paths, secs = app.use_file({"path": p, "orig_name": "plasmid.fasta"}, "")
         assert html and paths is not None, html[:300]
-        assert p.split("/")[-1] in html, html[:300]   # source line = temp basename
+        assert "plasmid.fasta" in html, html[:300]   # source line = the real file name
     finally:
         os.unlink(p)
 

@@ -1127,12 +1127,20 @@ def _upload_name(f):
     {"path": ...} (what gradio 4+ returns over the API), or an object with a
     .name. Calling os.path.basename directly on a dict payload crashed the
     handler with a raw TypeError even though read_upload had accepted the file.
-    Returns "" when no usable name exists."""
-    name = None
+    A dict payload that carries orig_name reports THAT (the user's real file
+    name); falling back to the temp path put "tmpabc123.fasta" in the report's
+    provenance line instead of the name the user actually knows. Returns ""
+    when no usable name exists."""
+    if isinstance(f, dict):
+        orig = f.get("orig_name")
+        if isinstance(orig, str) and orig.strip():
+            return os.path.basename(orig)
+        name = f.get("path")
+        if isinstance(name, str):
+            return os.path.basename(name)
+        return ""
     if isinstance(f, (str, os.PathLike)):
         name = f
-    elif isinstance(f, dict) and isinstance(f.get("path"), str):
-        name = f["path"]
     else:
         name = getattr(f, "name", None)
         if not isinstance(name, str):
