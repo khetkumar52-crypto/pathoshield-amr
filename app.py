@@ -645,8 +645,10 @@ def _shorten(text, limit=140):
     text = (text or "").strip()
     if len(text) <= limit:
         return text
-    cut = max(0, limit - len("&hellip;"))
-    return text[:cut].rstrip() + "&hellip;"
+    # the real unicode ellipsis, not the "&hellip;" entity: the only call site
+    # escapes this output, and an escaped entity prints as literal "&hellip;"
+    cut = max(0, limit - len("\u2026"))
+    return text[:cut].rstrip() + "\u2026"
 
 def _drug_chips(phenotype):
     """Phenotype strings are comma-separated drug lists from the database."""

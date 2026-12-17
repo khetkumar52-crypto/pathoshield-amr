@@ -61,7 +61,7 @@ def test_fmt_loc_and_shorten():
     assert appmod._shorten("ok") == "ok"
     long = "x" * 200
     short = appmod._shorten(long)
-    assert len(short) <= 140 and short.endswith("&hellip;"), short
+    assert len(short) <= 140 and short.endswith("\u2026"), short
     assert appmod._shorten("") == ""
 
 def test_pmid_links_cap():
@@ -83,7 +83,7 @@ def test_bar_clamps():
 
 def test_shorten_boundary():
     assert app._shorten("x" * 140) == "x" * 140
-    assert app._shorten("x" * 141).endswith("&hellip;")
+    assert app._shorten("x" * 141).endswith("\u2026")
 
 def test_pmid_links_empty():
     assert app._pmid_links("") == ""
@@ -424,6 +424,17 @@ def test_cite_html_escapes_before_separator():
     assert "dks261" in app._cite_html(app.CGE_CITE)
 
 
+
+def test_shorten_ellipsis_survives_escaping():
+    # _shorten used to append the "&hellip;" entity, but its only call site
+    # escapes the output, so long notes printed a literal "&hellip;" string
+    long_note = "x" * 150
+    out = app._esc(app._shorten(long_note))
+    assert "hellip" not in out, out
+    assert out.endswith("\u2026"), out
+    assert len(app._shorten(long_note)) <= 140
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -444,7 +455,8 @@ if __name__ == "__main__":
                test_verdict_headline_escapes_mutations,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded,
-               test_cite_html_escapes_before_separator):
+               test_cite_html_escapes_before_separator,
+               test_shorten_ellipsis_survives_escaping):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
