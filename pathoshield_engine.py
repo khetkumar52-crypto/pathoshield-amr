@@ -325,7 +325,10 @@ class ReferenceDB:
         n_alleles_without_phenotype = 0
         for fn in fsa_files:
             cls = fn[:-4]
-            if include_classes and cls not in include_classes:
+            # `is not None` not truthiness: an EMPTY include_classes means
+            # "load zero classes" (fail-closed). A truthiness check made []
+            # silently load the whole database instead.
+            if include_classes is not None and cls not in include_classes:
                 continue
             classes.add(cls)
             for name, seq in read_fasta(os.path.join(refdb_dir, fn), is_path=True):

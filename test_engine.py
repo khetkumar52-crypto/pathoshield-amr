@@ -288,6 +288,29 @@ def test_blank_class_falls_back_to_file_class():
         [h["drug_class"] for h in det]
 
 
+
+def test_include_classes_empty_list_is_fail_closed():
+    """include_classes=[] must load ZERO ResFinder classes (fail-closed), not
+    silently fall back to the whole database the way a truthiness check did."""
+    import tempfile as tf
+    base = tf.mkdtemp()
+    open(os.path.join(base, "phenotypes.txt"), "w").write(
+        "Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+    open(os.path.join(base, "aminoglycoside.fsa"), "w").write(
+        ">aadb_1_XY000001\n" + "ACGTACGTACGT" * 40 + "\n")
+    open(os.path.join(base, "beta_lactam.fsa"), "w").write(
+        ">blaz_1_XY000002\n" + "TTGGAACCGGTT" * 40 + "\n")
+    full = ReferenceDB(base, pfdb_dir="pfdb",
+                       include_classes=None)
+    assert full.n_alleles == 2, full.n_alleles
+    empty = ReferenceDB(base, pfdb_dir="pfdb",
+                        include_classes=[])
+    assert empty.n_alleles == 0, empty.n_alleles
+    one = ReferenceDB(base, pfdb_dir="pfdb",
+                      include_classes={"aminoglycoside"})
+    assert one.n_alleles == 1 and one.alleles[0]["cls"] == "aminoglycoside"
+
+
 def test_by_class_merges_casing():
     """The same drug in two casings is one drug in the by-class summary."""
     hits = [{"call": "detected", "gene": "gyrA", "phenotype": "Ciprofloxacin", "drug_class": "quinolone"},
@@ -389,7 +412,8 @@ if __name__ == "__main__":
                test_canonical_kmers_strand_invariant,
                test_genome_index_finds_every_kmer_both_strands,
                test_read_fasta_digit_only_record_dropped,
-               test_blank_class_falls_back_to_file_class):
+               test_blank_class_falls_back_to_file_class,
+               test_include_classes_empty_list_is_fail_closed):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
