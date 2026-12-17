@@ -297,6 +297,19 @@ def test_txt_unknown_class_named():
     body = open(p, encoding="utf-8").read()
     assert "unknown class: blaTEM-1" in body, body
 
+def test_verdict_headline_escapes_mutations():
+    """The mutation-verdict headline interpolates gene/change pairs; they must
+    be HTML-escaped like every other database string."""
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[],
+               by_class=[], critical=[],
+               mutations=[{"gene": "<gyrA>", "change": "S83<L>", "drug_class": "",
+                           "phenotype": "", "pmids": "", "notes": "",
+                           "species_ref": "", "codon_start": 0, "codon_end": 3,
+                           "contig": "c1", "start": 0, "end": 1}])
+    html = app.render_results(rep)
+    assert "<gyrA> S83&lt;L&gt;" not in html
+    assert "&lt;gyrA&gt; S83&lt;L&gt;" in html
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -416,6 +429,7 @@ if __name__ == "__main__":
                test_rebuild_dbs_deterministic,
                test_locate_payload_ambiguity_is_honest,
                test_txt_unknown_class_named,
+               test_verdict_headline_escapes_mutations,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

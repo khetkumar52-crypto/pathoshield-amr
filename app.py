@@ -707,7 +707,7 @@ def render_results(r):
     elif muts:
         verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance point mutation'
                    f'{"s" if len(muts) > 1 else ""} found</h2>'
-                   f'<p><b style="color:#fde68a">{", ".join(m.get("gene", "?") + " " + m.get("change", "?") for m in muts[:4])}'
+                   f'<p><b style="color:#fde68a">{_esc(", ".join(m.get("gene", "?") + " " + m.get("change", "?") for m in muts[:4]))}'
                    f'{" and " + str(len(muts) - 4) + " more" if len(muts) > 4 else ""}</b> '
                    'in house genes (no acquired gene reached the threshold). Mutations are '
                    'organism-specific: check the species table used.</p></div>')
