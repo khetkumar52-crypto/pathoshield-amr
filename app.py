@@ -481,7 +481,9 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         "seconds_alleles": round(t_alleles, 1), "seconds_point": round(t_point, 1),
         "seconds_index": round(t_index, 1),
         "seconds_db": round(t_db, 1),
-        "species_tables": [SPECIES_LABELS[s] for s in species],
+        # .get keeps an unmapped species name from crashing the whole screen
+        # into the generic unexpected-error card; the raw key still reports
+        "species_tables": [SPECIES_LABELS.get(s, s) for s in species],
         "point_scan_mode": point_mode,
         "point_mode_note": point_mode_note,
         "db_cached": db_cached,
