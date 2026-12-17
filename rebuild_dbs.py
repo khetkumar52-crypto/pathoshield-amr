@@ -26,7 +26,16 @@ def pack_dir(src, dest):
         os.path.join(prefix, os.path.relpath(os.path.join(root, name), src))
         for root, _dirs, files in os.walk(src)
         for name in files)
-    os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+    # the packed archive must not live inside the source tree: the next run
+    # would walk the previous archive as a member and the file would grow
+    # every rebuild
+    dest_dir = os.path.dirname(os.path.abspath(dest))
+    if os.path.commonpath([src, dest_dir]) == src:
+        raise SystemExit(
+            f"destination {dest} is inside the source tree {src}; the archive "
+            "would be re-packed into itself on the next run. Pack into a "
+            "directory outside it (default: assets/).")
+    os.makedirs(dest_dir, exist_ok=True)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for member in members:
