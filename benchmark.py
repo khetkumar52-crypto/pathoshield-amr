@@ -33,6 +33,15 @@ ALIASES = {
                                  # vanA operon as its VanHAX cluster record
 }
 
+def mutation_set_changed(old, new):
+    """True when this run's point mutations differ from the previous run's:
+    a count drop, a count jump, or any swapped (gene, change) pair is a
+    behavior change worth flagging, not just a loss."""
+    def norm(ms):
+        return sorted(tuple(m) for m in ms
+                      if isinstance(m, (list, tuple)) and len(m) == 2)
+    return norm(old) != norm(new)
+
 def check_truth_shape():
     """The harness fails loudly if a truth row is malformed, instead of silently
     comparing against nothing. Also validates the alias table: an alias whose
@@ -41,6 +50,8 @@ def check_truth_shape():
     for key, meta in TRUTH.items():
         assert meta.get("label"), f"TRUTH[{key}] missing label"
         assert isinstance(meta.get("genes"), list), f"TRUTH[{key}] genes must be a list"
+        assert all(isinstance(g, str) and g.strip() for g in meta["genes"]), \
+            f"TRUTH[{key}] genes must be non-empty strings"
     for alias_key in ALIASES:
         assert alias_key in all_genes, f"ALIASES key {alias_key!r} is not a truth gene"
 
@@ -146,8 +157,11 @@ def main():
                 f"partials={entry['partials']} muts={entry['mutations']}")
         old = prev.get(key)
         if (old and "matched" in old and isinstance(old.get("mutations"), list)
-                and len(entry["mutations"]) < len(old["mutations"])):
-            line += f"  REGRESSION vs previous run (point mutations {len(old['mutations'])} -> {len(entry['mutations'])})"
+                and mutation_set_changed(old["mutations"], entry["mutations"])):
+            # a count jump or a swapped (gene, change) pair is as much a behavior
+            # change as a loss: phantom mutations are exactly what this guards
+            line += (f"  REGRESSION vs previous run (point mutations changed: "
+                     f"{len(old['mutations'])} -> {len(entry['mutations'])})")
             regressed.append(key)
         if old and "matched" in old:
             worse = []

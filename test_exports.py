@@ -196,6 +196,32 @@ def test_csv_low_confidence_exported():
     low_rows = [r for r in rows if r and r[0] == "low-confidence"]
     assert len(low_rows) == 1 and low_rows[0][1] == "parE" and low_rows[0][15] == "+"
 
+def test_mutation_set_changed_flags_both_directions():
+    """A point-mutation count jump or swap is a regression too, not just a loss."""
+    import benchmark as bm
+    assert not bm.mutation_set_changed([["gyrA", "S83L"]], [["gyrA", "S83L"]])
+    assert bm.mutation_set_changed([["gyrA", "S83L"]], [])
+    assert bm.mutation_set_changed([], [["gyrA", "S83L"]])
+    assert bm.mutation_set_changed([["gyrA", "S83L"]], [["gyrA", "D87N"]])
+
+def test_benchmark_truth_shape_guards():
+    """The harness must reject a malformed truth row loudly."""
+    import benchmark as bm
+    bm.check_truth_shape()   # the shipped table passes
+    bad = dict(bm.TRUTH)
+    bad["k12_control"] = dict(bm.TRUTH["k12_control"], genes=[123])
+    saved = bm.TRUTH
+    bm.TRUTH = bad
+    try:
+        raised = False
+        try:
+            bm.check_truth_shape()
+        except AssertionError:
+            raised = True
+        assert raised
+    finally:
+        bm.TRUTH = saved
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -310,6 +336,7 @@ if __name__ == "__main__":
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
+               test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

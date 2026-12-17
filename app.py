@@ -714,7 +714,7 @@ def render_results(r):
                    'Point-mutation reading is organism-dependent.</p></div>')
 
     # ---- stat pills
-    species_str = ", ".join(r.get("species_tables", [])[:3])
+    species_str = ", ".join(r.get("species_tables", [])[:3]) or "none"
     if len(r.get("species_tables", [])) > 3:
         species_str += f" +{len(r['species_tables']) - 3} more"
     pills = (f'<div class="ps-pills">'
@@ -853,7 +853,8 @@ def render_results(r):
                  f"gene families; aligned {scan.get('alignments_done', '?')} allele-vs-region pairs "
                  f"(each scored forward and reverse, {scan.get('alignments_run', '?')} alignments total) "
                  f"from {scan.get('alleles_shortlisted', '?')} shortlisted alleles; "
-                 f"{scan.get('regions_skipped_too_large', 0)} region(s) skipped for size; "
+                 f"{scan.get('regions_skipped_too_large', 0)} region(s) skipped for size, "
+                 f"{scan.get('regions_below_identity', 0)} region(s) with no alignment above the reporting floor; "
                  f"{scan.get('clusters_skipped', 0)} seed cluster(s) skipped "
                  f"({scan.get('clusters_skipped_too_few_seeds', 0)} too few seeds, "
                  f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "

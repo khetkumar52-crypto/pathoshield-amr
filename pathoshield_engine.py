@@ -587,6 +587,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
 
     hits = []
     alignments_done = 0
+    regions_below_identity = 0
     regions_skipped = 0
     clusters_skipped_seeds = 0
     clusters_skipped_span = 0
@@ -665,6 +666,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                                                       best["coverage"] >= MIN_COVERAGE))
                                        else "low-confidence")),
                     })
+                elif best is not None:
+                    regions_below_identity += 1
+
     # dedupe: keep the best call per genomic locus. Same gene family merges on any
     # overlap; different families must overlap >=50% of the shorter span (co-located
     # distinct genes in integrons/transposons must both survive).
@@ -717,6 +721,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              # Smith-Waterman count is double the pair count
              "alignments_run": 2 * alignments_done,
              "regions_skipped_too_large": regions_skipped,
+             "regions_below_identity": regions_below_identity,
              "seeds_looked_up": int(hash_cat.size),
              "loci_deduped": loci_deduped}
     return sorted(kept, key=lambda h: (-_CALL_TIER[h["call"]], -h["identity_pct"], h["gene"])), stats
