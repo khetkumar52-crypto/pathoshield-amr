@@ -519,6 +519,37 @@ def test_dedupe_loci_promoted_hit_dropped_when_kept_outranks():
     assert kept == [f, g] and n == 1, (n, kept)  # only h was deduped
 
 
+
+def test_txt_partial_threshold_line_matches_engine_rule():
+    # the TXT thresholds line once claimed the high-coverage partial arm ran
+    # down to the partial-coverage floor (60%); the engine's reporting floor
+    # is MIN_REPORT_IDENTITY (70%), so the line must render that floor
+    import tempfile
+    meta = {"source": "x", "generated_human": "now",
+            "thresholds": {"min_identity": 0.90, "min_coverage": 0.90,
+                           "partial_coverage": 0.60, "min_report_identity": 0.70},
+            "ambiguous_bases_pct": 0.0, "db_line": "CGE"}
+    path = os.path.join(tempfile.mkdtemp(prefix="txtth_"), "r.txt")
+    app._write_txt({"detected": [], "critical": [], "mutations": [],
+                    "partial": [], "low_confidence": [], "by_class": []}, meta, path)
+    txt = open(path).read()
+    line = [ln for ln in txt.splitlines() if ln.startswith("Partial:")][0]
+    assert ">=70% identity (reporting floor)" in line, line
+    assert "60-90% identity" not in line, line
+
+def test_html_partial_explainer_uses_reporting_floor():
+    # the HTML explainer's divergent-relative arm must quote the reporting
+    # floor (70%), not the partial-coverage floor (60%)
+    row = {"gene": "gyrA", "allele": "gyrA_1_AB000000", "accession": "", "identity_pct": 80.0,
+           "coverage_pct": 95.0, "drug_class": "quinolone", "phenotype": "", "mechanism": "",
+           "pmids": "", "contig": "c1", "start": 1, "end": 100, "strand": "+"}
+    report = {**SAMPLE, "detected": [], "mutations": [], "critical": [], "partial": [row],
+              "low_confidence": []}
+    html = app.render_results(report)
+    assert "70-90% identity" in html, "reporting floor missing from explainer"
+    assert "60-90% identity" not in html, "stale 60% floor still in explainer"
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -546,7 +577,9 @@ if __name__ == "__main__":
                test_dedupe_loci_same_family_any_overlap_merges,
                test_dedupe_loci_different_families_half_overlap_rule,
                test_dedupe_loci_promoted_hit_replaces_lower_ranked,
-               test_dedupe_loci_promoted_hit_dropped_when_kept_outranks):
+               test_dedupe_loci_promoted_hit_dropped_when_kept_outranks,
+               test_txt_partial_threshold_line_matches_engine_rule,
+               test_html_partial_explainer_uses_reporting_floor):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

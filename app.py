@@ -21,7 +21,7 @@ if spaces is not None:
 
 from pathoshield_engine import (
     PATHOSHIELD_VERSION,
-    MIN_IDENTITY, MIN_COVERAGE, PARTIAL_COVERAGE,
+    MIN_IDENTITY, MIN_COVERAGE, PARTIAL_COVERAGE, MIN_REPORT_IDENTITY,
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
 )
@@ -31,6 +31,9 @@ from pathoshield_engine import (
 PARTIAL_COVERAGE_MIN = int(round(100 * PARTIAL_COVERAGE))
 PARTIAL_COVERAGE_MAX = int(round(100 * MIN_COVERAGE))
 PARTIAL_ID_FLOOR = int(round(100 * MIN_IDENTITY))
+# the identity floor under which no hit is even listed: the
+# high-coverage partial arm inherits THIS floor, not PARTIAL_ID_FLOOR
+REPORT_ID_FLOOR = int(round(100 * MIN_REPORT_IDENTITY))
 
 # ------------------------------------------------------------------ constants
 PF_SPECIES = [
@@ -356,10 +359,9 @@ def _write_txt(report, meta, path):
     th = meta.get("thresholds", {})
     L.append("Call thresholds: >=%.0f%% identity AND >=%.0f%% allele coverage (CGE ResFinder convention)."
              % (100 * th.get("min_identity", 0.90), 100 * th.get("min_coverage", 0.90)))
-    L.append("Partial: >=%.0f%% coverage at >=%.0f%% identity, or >=%.0f%% coverage at %.0f-%.0f%% identity."
+    L.append("Partial: >=%.0f%% coverage at >=%.0f%% identity, or >=%.0f%% coverage at >=%.0f%% identity (reporting floor)."
              % (100 * th.get("partial_coverage", 0.60), 100 * th.get("min_identity", 0.90),
-                100 * th.get("min_coverage", 0.90), 100 * th.get("partial_coverage", 0.60),
-                100 * th.get("min_identity", 0.90)))
+                100 * th.get("min_coverage", 0.90), 100 * th.get("min_report_identity", 0.70)))
     L.append("Ambiguous bases (N and IUPAC codes): %s%%" % meta.get("ambiguous_bases_pct", 0))
     L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
     L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
@@ -512,6 +514,7 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         # the engine no longer uses
         "thresholds": {"min_identity": MIN_IDENTITY, "min_coverage": MIN_COVERAGE,
                        "partial_coverage": PARTIAL_COVERAGE,
+                       "min_report_identity": MIN_REPORT_IDENTITY,
                        "partial_rule": (f"cov>={PARTIAL_COVERAGE:.2f} and "
                                         f"(id>={MIN_IDENTITY:.2f} or cov>={MIN_COVERAGE:.2f})")},
         "references": "CGE ResFinder + PointFinder allele and phenotype tables",
@@ -852,7 +855,7 @@ def render_results(r):
             'of the allele at '
             f'{PARTIAL_ID_FLOOR:.0f}%+ identity (a truncated real gene), or covers '
             f'{PARTIAL_ID_FLOOR:.0f}%+ of the allele at '
-            f'{PARTIAL_COVERAGE_MIN:.0f}-{PARTIAL_ID_FLOOR:.0f}% identity (a full-length but divergent relative). Reported for '
+            f'{REPORT_ID_FLOOR:.0f}-{PARTIAL_ID_FLOOR:.0f}% identity (a full-length but divergent relative). Reported for '
             'transparency, never called resistance.</p>'
             f'<div class="ps-scroll"><table class="ps">'
             '<tr><th scope="col">Gene</th><th scope="col">Allele</th><th scope="col">Identity</th><th scope="col">Coverage</th>'
@@ -935,7 +938,7 @@ def render_results(r):
         f'&ge;{MIN_COVERAGE * 100:.0f}% allele coverage; '
         f'partial = {PARTIAL_COVERAGE * 100:.0f}-{MIN_COVERAGE * 100:.0f}% allele coverage at '
         f'{MIN_IDENTITY * 100:.0f}%+ identity, or {MIN_COVERAGE * 100:.0f}%+ coverage at '
-        f'{PARTIAL_COVERAGE * 100:.0f}-{MIN_IDENTITY * 100:.0f}% identity; references '
+        f'{REPORT_ID_FLOOR:.0f}-{MIN_IDENTITY * 100:.0f}% identity; references '
         + _esc(r.get("references", "")) + '.<br>'
         'Databases: ' + _esc(r.get("db_line", "")) + '<br>Citations: ' + _esc(r.get("citations", "")) + '</p>'
         '</div></details>')
