@@ -81,8 +81,14 @@ def load_previous():
         rows = prev.get("results") if isinstance(prev, dict) else prev
         if isinstance(rows, list):
             return {r["key"]: r for r in rows if isinstance(r, dict) and "key" in r}
-    except Exception:
-        pass
+    except json.JSONDecodeError:
+        # a corrupt previous file must not look identical to "no previous run":
+        # the cross-release comparison would silently disappear
+        print("  WARNING: benchmark_results.json exists but is not valid JSON; "
+              "previous-results comparison skipped")
+        return {}
+    except OSError:
+        return {}   # no previous run yet: normal, not a warning
     return {}
 
 def run_record(meta, refdb):
