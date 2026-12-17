@@ -382,6 +382,35 @@ def test_read_fasta_digit_only_record_dropped():
     assert [n for n, _ in seqs] == ["b", "c"], seqs
 
 
+def test_point_codon_across_alignment_gap_rejected():
+    """A wild-type codon that maps across an alignment gap (an indel inside the
+    codon) must never be read as an amino-acid change: the bases on either side
+    of the gap are not that codon, so a read straight across fabricated a
+    phantom resistance call. The codon now counts as unreadable."""
+    import types, random
+    random.seed(7)
+    wt = "ATGTAT" + "".join(random.choice("ACGT") for _ in range(234))
+    seg = wt[:4] + "GCA" + wt[4:]          # 3-base insertion inside codon 2
+    mut = {"gene": "gA", "acc": "gA_X1", "codon": 2, "ref_aa": "Y",
+           "res_aa": "C", "res_list": ["C"], "class": "quinolone",
+           "phenotype": "ciprofloxacin", "pmids": "1", "notes": "n"}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gA": wt}},
+        mutation_tables={"test_species": [mut]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    res, mapped, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
+    assert res == [], res
+    assert stats["codons_outside_alignment"] == 1, stats
+    assert len(mapped) == 1 and mapped[0]["gene"] == "gA", mapped
+    # control: the same wild type without the indel still reads wildtype
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
+    assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
+
+
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,

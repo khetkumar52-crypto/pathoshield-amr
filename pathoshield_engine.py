@@ -877,11 +877,12 @@ def detect_point_mutations(genome_index, refdb):
             except (OverflowError, IndexError):
                 point_alignments_failed += 1
                 continue
+            # map EVERY aligned wild-type base, not just codon starts: the
+            # contiguity check below needs the +1 and +2 bases of each codon
             wt_pos_to_seg = {}
             for (qs, qe), (ts, te) in zip(*aln.aligned):
                 for w in range(qs, qe):
-                    if w in needed_starts:
-                        wt_pos_to_seg[w] = ts + (w - qs)
+                    wt_pos_to_seg[w] = ts + (w - qs)
             for m in muts:
                 if m["gene"] != gene:
                     continue
@@ -892,6 +893,15 @@ def detect_point_mutations(genome_index, refdb):
                 wt_codon_start = (codon - 1) * 3
                 seg_idx = wt_pos_to_seg.get(wt_codon_start)
                 if seg_idx is None or seg_idx + 3 > len(seg):
+                    codons_outside_alignment += 1
+                    continue
+                # the codon's three wild-type bases must map onto CONTIGUOUS
+                # genome bases: an indel inside the codon (a gap on either
+                # side of the alignment) would otherwise be read straight
+                # across, mixing codon bases with the inserted bases or the
+                # next codon and reporting a phantom amino-acid change
+                if (wt_pos_to_seg.get(wt_codon_start + 1) != seg_idx + 1
+                        or wt_pos_to_seg.get(wt_codon_start + 2) != seg_idx + 2):
                     codons_outside_alignment += 1
                     continue
                 obs_codon = seg[seg_idx:seg_idx + 3]
