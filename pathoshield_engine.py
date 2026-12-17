@@ -26,8 +26,10 @@ import pandas as pd
 from Bio.Align import PairwiseAligner
 from Bio.Seq import Seq
 
-K = 15                       # seed length: 4^15 space keeps random hits ~1e-6/genome-base
-PATHOSHIELD_VERSION = "2.2.0"
+K = 15                       # seed length: with 4^15 codes a random 15-mer matches
+                             # a given position ~2/4^15 of the time, so a 5 Mb
+                             # genome picks up only a handful of chance seeds
+PATHOSHIELD_VERSION = "3.0.0"
 
 MIN_FAMILY_SEEDS = 20        # stage-A trigger
 MIN_POINT_SEEDS = 25         # wild-type gene trigger
@@ -43,10 +45,36 @@ REGION_FLANK_GENE = 300      # padding around a seed cluster before aligning
 REGION_FLANK_POINT = 500
 MAX_REGION_BP = 60000        # candidate regions larger than this are skipped
 MAX_POS_PER_KMER = 2000      # k-mers lighting up more positions than this are low-complexity noise
+STRIDE_SMALL_MAX = 60        # families of this size or smaller sample seeds every STRIDE_SMALL
+STRIDE_MEDIUM_MAX = 150      # ... or every STRIDE_MEDIUM up to here, STRIDE_LARGE above
+MAX_ALLELES_PER_FAMILY = 60  # cap on a family's alleles entering the alignment shortlist
+MAX_CLUSTER_SPAN_FACTOR = 1.5  # a seed cluster much wider than the longest allele is noise
+MAX_CLUSTER_SPAN_PAD = 1500  # ... plus this slack in bp
+MIN_POINT_MAP_IDENTITY = 0.80   # accept a wild-type gene mapping at or above this
+MIN_POINT_CALL_IDENTITY = 0.95  # mutation readout only from a mapping at or above this
+MIN_POINT_CALL_COVERAGE = 0.90  # ... and covering at least this much of the gene
+MIN_SPECIES_EXACT_IDENTITY = 0.99  # mapping good enough to stop searching this gene
+MIN_POINT_WT_COVERAGE = 0.90    # coverage leg of the same early-exit check
+MIN_POINT_CLUSTER_SEEDS = 15    # a cluster below this seed count is never aligned
+POINT_WEAK_CLUSTER_FRACTION = 0.3  # secondary clusters must reach this share of the best
+
+POINT_KMER_STRIDE = 3        # wild-type gene seeding samples every 3rd k-mer: enough seeds at
+                             # a third of the index cost for full-gene alignment
 POINT_SPAN_FACTOR, POINT_SPAN_PAD = 2.5, 2000          # max cluster span for a wild-type gene
 _AA_LETTERS = set("ACDEFGHIKLMNPQRSTVWY")
+_CALL_TIER = {"detected": 2, "partial": 1, "low-confidence": 0}
 
-REVCMP = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
+def _hit_rank(h):
+    """Sort rank for dedupe and for the final report order: better call tier
+    first, then identity desc, then coverage desc (identity wins ties so a
+    higher-quality call of the same tier sorts first)."""
+    return (_CALL_TIER[h["call"]], h["identity_pct"], h["coverage_pct"])
+# Full IUPAC complement: A<->T, C<->G, U->A, R<->Y, K<->M, W->W, S->S,
+# V<->B, H<->D, N->N. The old table mapped only ACGT+N, so revcomp left
+# R/Y/B/D/H/K/M/S/V/W untouched, which is not the complement and could
+# misalign minus-strand matches on ambiguity-coded input.
+REVCMP = str.maketrans("ACGTUacgtuMRWSYKVHDBmrwsykvhdb",
+                       "TGCAAtgcaaKYWSRMBDHVkywsrmbdhv")
 
 def revcomp(s):
     return s.translate(REVCMP)[::-1]
@@ -56,7 +84,13 @@ def _rc_cached(seq):
     """revcomp with a cache: _region_stats asks for the same allele repeatedly."""
     return revcomp(seq)
 
-_CLEAN = re.compile(r"[^ACGTacgtNn]")
+# gaps (FASTA "-" and the legacy "." filler) are removed, digits are formatting
+# junk and vanish, "*" vanishes, U folds to T, and anything left that is not
+# an IUPAC nucleotide code becomes N. IUPAC ambiguity codes are KEPT (R, Y, ...)
+# so revcomp can complement them; k-mer packing treats them as seed breakers.
+_STRIP_TABLE = str.maketrans({c: None for c in "-.*" + "0123456789"}
+                             | {ord("U"): "T", ord("u"): "T"})
+_NOT_IUPAC = re.compile(r"[^ACGTUacgtuMRWSYKVHDBNmrwsykvhdbn]")
 
 # ----------------------------------------------------------------------------- 
 # FASTA I/O
@@ -69,7 +103,11 @@ def read_fasta(path_or_text, is_path=True):
     bases); contig names are made unique so two ">contig_1" headers can never
     collide; empty records (header with no sequence) are dropped; UTF-8 BOM is
     stripped; file reads are pinned to UTF-8 with replacement for bad bytes;
-    old-style ";" FASTA comment lines are skipped.
+    old-style ";" FASTA comment lines are skipped; gap characters ("-" and the
+    legacy ".") and digits are removed rather than turned into Ns, U folds to T,
+    and IUPAC ambiguity codes (R, Y, K, M, ...) are preserved for correct
+    reverse-complement handling. An empty record no longer consumes a unique
+    name slot, so a dropped blank header cannot force a rename on a real record.
     """
     if is_path:
         with open(path_or_text, "r", encoding="utf-8", errors="replace") as fh:
@@ -82,7 +120,7 @@ def read_fasta(path_or_text, is_path=True):
         raise ValueError("This looks like FASTQ (reads with quality scores), not FASTA. "
                          "PathoShield needs an assembled genome or plasmid: a FASTA file "
                          "with '>' header lines.")
-    contigs, name, chunks, seen_names = [], None, [], {}
+    contigs, name, chunks, used_names = [], None, [], set()
     for line in raw.splitlines():
         line = "".join(line.split())          # strip ALL whitespace, internal included
         if not line:
@@ -90,23 +128,36 @@ def read_fasta(path_or_text, is_path=True):
         if line.startswith(";"):
             continue                          # old-style FASTA comment lines
         if line.startswith(">"):
+            # flush the previous record first; only a record that actually has a
+            # sequence commits its name, so an empty record never burns the
+            # clean base name for the record that follows it
             if name is not None and chunks:
-                contigs.append((name, "".join(chunks).upper()))
+                contigs.append((name, "".join(chunks)))
+                used_names.add(name)
             hdr = line[1:].split()
             base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
-            n = seen_names.get(base, 0)
-            seen_names[base] = n + 1
-            name = base if n == 0 else f"{base}.{n + 1}"
+            name = base if base not in used_names else _unique_name(base, used_names)
             chunks = []
         else:
-            chunks.append(_CLEAN.sub("N", line.upper()))
+            text = line.upper().translate(_STRIP_TABLE)
+            chunks.append(_NOT_IUPAC.sub("N", text))
     if name is not None and chunks:
-        contigs.append((name, "".join(chunks).upper()))
+        contigs.append((name, "".join(chunks)))
+        used_names.add(name)
     return contigs
+
+def _unique_name(base, used):
+    """base, then base.2, base.3, ... the first suffix not in use."""
+    n = 2
+    while f"{base}.{n}" in used:
+        n += 1
+    return f"{base}.{n}"
 
 
 def write_fasta(path, records, width=70):
     """Write records as a wrapped FASTA file (default 70 columns)."""
+    if not isinstance(width, int) or width < 1:
+        raise ValueError(f"write_fasta width must be a positive integer, got {width!r}")
     with open(path, "w", encoding="utf-8") as fh:
         for name, seq in records:
             fh.write(">" + name + "\n")
@@ -117,11 +168,15 @@ def write_fasta(path, records, width=70):
 # Reference database loading
 # -----------------------------------------------------------------------------
 class ReferenceDB:
-    """ResFinder alleles (+ phenotypes) and PointFinder wild-type/mutation data."""
+    """ResFinder alleles (+ phenotypes) and PointFinder wild-type/mutation data.
+
+    include_classes (optional) restricts the ResFinder .fsa files loaded to a
+    set of drug-class names and rejects unknown ones; pointfinder_species
+    (optional) selects which PointFinder species tables load."""
 
     def __init__(self, refdb_dir="refdb", pfdb_dir="pfdb",
                  include_classes=None, pointfinder_species=None):
-        self.alleles = []          # dicts: name, family, seq, cls
+        self.alleles = []          # dicts: name, family, gene, accession, seq, cls, pheno
         self.phenotypes = {}       # allele name -> {class, phenotype, mechanism, pmids}
         self._load_resfinder(refdb_dir, include_classes)
         self.species_tables = {}   # species -> {gene -> wt seq}
@@ -142,12 +197,25 @@ class ReferenceDB:
         if len(parts) >= 3:
             gene = "_".join(parts[:-2])
             accession = parts[-1]
+        elif len(parts) == 2:
+            # two-part headers: gene_accession (no allele number). When the second
+            # part is all digits it is an allele number, not an accession
+            # (aadD_2 carries no accession at all), so it must not be filed as one.
+            gene, accession = (parts[0], "") if parts[1].isdigit() else (parts[0], parts[1])
         else:
             gene, accession = header, ""
         family = re.sub(r"[-.]\d+$", "", gene)
         return family, gene, accession
 
     def _load_resfinder(self, refdb_dir, include_classes):
+        if include_classes is not None:
+            known = {f[:-4] for f in os.listdir(refdb_dir)
+                     if f.endswith(".fsa") and f != "all.fsa"}
+            unknown = sorted(set(include_classes) - known)
+            if unknown:
+                raise ValueError(
+                    f"Unknown ResFinder class(es) in include_classes: "
+                    f"{', '.join(unknown)}. Available: {', '.join(sorted(known))}")
         pheno_path = os.path.join(refdb_dir, "phenotypes.txt")
         if not os.path.exists(pheno_path):
             raise FileNotFoundError(
@@ -155,18 +223,36 @@ class ReferenceDB:
                 "Re-extract the bundled refdb archive.")
         pheno = pd.read_csv(pheno_path, sep="\t", dtype=str, keep_default_na=False,
                             encoding="utf-8")
+        expected_cols = {"Gene_accession no.", "Class", "Phenotype",
+                         "Mechanism of resistance", "PMID"}
+        missing_cols = expected_cols - set(pheno.columns)
+        if missing_cols:
+            raise ValueError(
+                f"{pheno_path} is missing the column(s) {', '.join(sorted(missing_cols))}; "
+                "the bundled ResFinder phenotype table looks wrong or replaced.")
+        n_pheno_rows_blank_key = 0
+        n_pheno_rows_dup_key = 0
         for _, row in pheno.iterrows():
-            self.phenotypes[row["Gene_accession no."]] = {
-                "class": row["Class"],
-                "phenotype": row["Phenotype"],
-                "mechanism": row["Mechanism of resistance"],
-                "pmids": row["PMID"],
+            acc_key = row["Gene_accession no."].strip()
+            if not acc_key:
+                n_pheno_rows_blank_key += 1
+                continue          # an empty key would be hit by every unmapped lookup
+            if acc_key in self.phenotypes:
+                n_pheno_rows_dup_key += 1   # a duplicate key silently overwrote itself
+            self.phenotypes[acc_key] = {
+                "class": row["Class"].strip(),
+                "phenotype": row["Phenotype"].strip(),
+                "mechanism": row["Mechanism of resistance"].strip(),
+                "pmids": row["PMID"].strip(),
             }
+        if not os.path.isdir(refdb_dir):
+            raise ValueError(f"ResFinder directory {refdb_dir} does not exist; the reference "
+                             "database looks missing or unpacked to the wrong place")
         fsa_files = sorted(f for f in os.listdir(refdb_dir) if f.endswith(".fsa")
                            and f != "all.fsa")
         seen_names = set()
         classes = set()
-        n_skipped_short = n_skipped_nheavy = 0
+        n_skipped_short = n_skipped_nheavy = n_skipped_dupe = 0
         for fn in fsa_files:
             cls = fn[:-4]
             if include_classes and cls not in include_classes:
@@ -180,22 +266,32 @@ class ReferenceDB:
                     n_skipped_nheavy += 1
                     continue
                 if name in seen_names:      # the same allele twice would double-vote
+                    n_skipped_dupe += 1
                     continue
                 seen_names.add(name)
                 family, gene, accession = self.parse_allele_name(name)
                 self.alleles.append({"name": name, "family": family, "gene": gene,
                                      "accession": accession, "seq": seq,
                                      "cls": cls,
-                                     "pheno": self.phenotypes.get(name, {})})
+                                     "pheno": self.phenotypes.get(name.strip(), {})})
         self.n_alleles = len(self.alleles)
+        self.pheno_rows_skipped_blank_key = n_pheno_rows_blank_key
+        self.pheno_rows_dup_key = n_pheno_rows_dup_key
         self.classes = sorted(classes)
-        self.n_skipped_alleles = n_skipped_short + n_skipped_nheavy
-        self.db_skips = {"too_short": n_skipped_short, "n_heavy": n_skipped_nheavy}
+        self.n_skipped_alleles = n_skipped_short + n_skipped_nheavy + n_skipped_dupe
+        self.db_skips = {"too_short": n_skipped_short, "n_heavy": n_skipped_nheavy,
+                         "duplicates": n_skipped_dupe}
 
     def _load_pointfinder(self, pfdb_dir, species_list):
         self.pf_species_requested = list(species_list)
         self.pf_tables_missing = []
         self.pf_rows_skipped = 0
+        self.pf_multi_record_genes = 0
+        self.pf_gene_counts = {}
+        self.pf_rows_without_wt = {}
+        if not os.path.isdir(pfdb_dir):
+            raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
+                             "database looks missing or unpacked to the wrong place")
         for sp in species_list:
             sp_dir = os.path.join(pfdb_dir, sp)
             if not os.path.isdir(sp_dir):
@@ -207,7 +303,8 @@ class ReferenceDB:
             if os.path.exists(genes_txt):
                 with open(genes_txt, encoding="utf-8", errors="replace") as fh:
                     gene_whitelist = {ln.strip().split("#")[0].strip()
-                                      for ln in fh if ln.strip()}
+                                      for ln in fh
+                                      if ln.strip() and ln.strip().split("#")[0].strip()}
             for fn in os.listdir(sp_dir):
                 if not fn.endswith(".fsa") or "promoter" in fn:
                     continue
@@ -217,11 +314,22 @@ class ReferenceDB:
                 recs = read_fasta(os.path.join(sp_dir, fn), is_path=True)
                 if recs:
                     wts[gene] = recs[0][1]
+                    if len(recs) > 1:
+                        self.pf_multi_record_genes += 1
             pheno_file = os.path.join(sp_dir, "phenotypes.txt")
             muts = []
             if os.path.exists(pheno_file):
                 pf = pd.read_csv(pheno_file, sep="\t", dtype=str, keep_default_na=False)
                 pf.columns = [c.lstrip("#") for c in pf.columns]
+                expected_pf_cols = {"TypeGene", "Ref_codon", "Codon_pos", "Gene_accession",
+                                    "Res_codon", "Class", "Phenotype", "PMID",
+                                    "Mechanism of resistance"}
+                missing_pf = expected_pf_cols - set(pf.columns)
+                if missing_pf:
+                    raise ValueError(
+                        f"{pheno_file} is missing the column(s) "
+                        f"{', '.join(sorted(missing_pf))}; the bundled PointFinder "
+                        "phenotype table looks wrong or replaced.")
                 for _, row in pf.iterrows():
                     if row.get("TypeGene", "AA") != "AA":
                         self.pf_rows_skipped += 1
@@ -232,12 +340,15 @@ class ReferenceDB:
                         continue
                     acc = row.get("Gene_accession", "")
                     gene = acc.split("_")[0] if acc else ""
+                    digits = re.findall(r"\d+", row["Codon_pos"])
                     muts.append({
                         "gene": gene,
                         "acc": row.get("Gene_accession", ""),
-                        "codon": int(re.sub(r"\D", "", row["Codon_pos"]) or 0),
+                        # first integer only: a range like "3-5" must not become 35
+                        "codon": int(digits[0]) if digits else 0,
                         "ref_aa": row["Ref_codon"],
                         "res_aa": row["Res_codon"],
+                        "res_list": [a.strip() for a in row["Res_codon"].split(",") if a.strip()],
                         "class": row.get("Class", ""),
                         "phenotype": row["Phenotype"],
                         "pmids": row.get("PMID", ""),
@@ -245,6 +356,8 @@ class ReferenceDB:
                     })
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
+            self.pf_gene_counts[sp] = len(wts)
+            self.pf_rows_without_wt[sp] = sum(1 for m in muts if m["gene"] not in wts)
 
 # -----------------------------------------------------------------------------
 # Stage A: k-mer seeding index
@@ -254,7 +367,12 @@ for _c, _v in (("A", 0), ("C", 1), ("G", 2), ("T", 3)):
     _LUT[ord(_c)] = _v
 
 def _pack_kmers(codes):
-    """All forward k-mers packed into uint64 (0 for k-mers containing N)."""
+    """All forward k-mers packed into uint64, plus a bad mask.
+
+    A k-mer window that contains any non-ACGT code is flagged in `bad` (the
+    packed value itself still carries a digit-5 code, it is not zeroed);
+    callers drop bad windows before using the packed key.
+    """
     n = len(codes)
     if n < K:
         return None, None
@@ -272,7 +390,10 @@ def _pack_kmers(codes):
 class GenomeIndex:
     """Canonical k-mer index over a list of contigs: strand-resolved lookup in
     stage B. Memory scales with genome size; k-mers matching more than
-    MAX_POS_PER_KMER positions are treated as low-complexity noise and dropped."""
+    MAX_POS_PER_KMER positions are treated as low-complexity noise and dropped.
+    A k-mer whose packed value is 0 (A/T homopolymer windows) is excluded from
+    both the index and the queries: it carries no specificity and would only
+    ever hit the low-complexity cap."""
 
     def __init__(self, contigs):
         self.contigs = contigs
@@ -308,7 +429,12 @@ class GenomeIndex:
     def lookup(self, query_hashes):
         """Return (key_idx, pos, cidx) arrays for each matching query k-mer.
         K-mers matching more than MAX_POS_PER_KMER positions are dropped as
-        low-complexity noise."""
+        low-complexity noise, and a k-mer repeated thousands of times inside
+        the query itself is dropped too. Note: for each matched key this
+        returns the FIRST stored position (earliest contig, then earliest
+        offset, thanks to the stable sort), never all copies; candidates are
+        re-scored by alignment later, so multi-copy loci are still checked
+        through their other, unique k-mers."""
         if len(query_hashes) == 0 or len(self.keys) == 0:
             return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int32)
         qi = np.searchsorted(self.keys, query_hashes)
@@ -316,11 +442,19 @@ class GenomeIndex:
         hit = self.keys[qi_c] == query_hashes
         idx = np.flatnonzero(hit)
         if idx.size:
-            # seeds that light up thousands of positions (low-complexity k-mers)
-            # cost memory and add no specificity: drop them
+            # the documented low-complexity cap: a key matching more than
+            # MAX_POS_PER_KMER genome positions is noise. Each key's genome
+            # copies sit in one contiguous sorted run, so the run length comes
+            # from the searchsorted boundaries.
+            lo = np.searchsorted(self.keys, query_hashes[idx], side="left")
+            hi = np.searchsorted(self.keys, query_hashes[idx], side="right")
+            idx = idx[(hi - lo) <= MAX_POS_PER_KMER]
+            # pathological query guard: the same k-mer repeated thousands of
+            # times inside one allele sequence (assembler artifact) must not
+            # flood the seed list either
             uq, inv = np.unique(query_hashes[idx], return_inverse=True)
             cnt = np.bincount(inv)
-            idx = idx[cnt[inv] <= 2000]
+            idx = idx[cnt[inv] <= MAX_POS_PER_KMER]
         return idx, self.pos[qi_c[idx]], self.cidx[qi_c[idx]]
 
 def allele_kmers(seq, stride=1):
@@ -334,10 +468,19 @@ def allele_kmers(seq, stride=1):
     bad = bad | badr[::-1].copy()
     canon = np.minimum(packed, q)
     canon[bad] = 0
-    return canon[::stride]
+    out = canon[::stride]
+    # zero-valued keys (poly-A/poly-T windows and bad windows) can never match
+    # anything in the index, which excludes them by design: drop them up front
+    return out[out != 0]
 
-def _cluster_positions(positions, gap=800):
-    """Split sorted positions into clusters."""
+def _cluster_positions(positions, gap=None):
+    # gap=None forces every caller to pass SEED_CLUSTER_GAP_GENE or
+    # SEED_CLUSTER_GAP_POINT explicitly; a silent default could drift from the constants
+    """Split positions into clusters, merging anything within `gap` bp.
+
+    Returns (start, end, count) tuples over the sorted unique positions, where
+    count is the number of distinct seed positions in the cluster.
+    """
     if len(positions) == 0:
         return []
     positions = np.sort(np.unique(positions))
@@ -350,7 +493,7 @@ def _cluster_positions(positions, gap=800):
 # Stage B: alignment
 # -----------------------------------------------------------------------------
 # match/mismatch/gap scores tuned like BLASTN rewards-vs-penalties and verified
-# on the 7-record benchmark (they separate true alleles from ~80% homologs)
+# on the 6-record benchmark (they separate true alleles from ~80% homologs)
 _ALIGNER = PairwiseAligner(mode="local",
                            match_score=2.0, mismatch_score=-1.37,
                            open_gap_score=-5.13, extend_gap_score=-0.47)
@@ -362,11 +505,13 @@ _POINT_ALIGNER = PairwiseAligner(mode="local", match_score=2.0, mismatch_score=-
 
 def _align_stats(allele, region):
     """Local alignment allele vs region -> (identity, coverage, aligned_len, t_start, t_end)."""
-    a = _ALIGNER.align(allele, region)
     try:
-        aln = a[0]
+        aln = _ALIGNER.align(allele, region)[0]
     except (OverflowError, IndexError):
         # astronomically many optimal alignments (repetitive region): treat as no confident call
+        return 0.0, 0.0, 0, 0, 0
+    if len(aln.aligned[0]) == 0 or len(aln.aligned[1]) == 0:
+        # a local alignment can score <= 0 and carry no aligned blocks at all
         return 0.0, 0.0, 0, 0, 0
     matches = 0
     aligned = 0
@@ -391,8 +536,11 @@ def _region_stats(allele, contigs, ci, start, end):
     region = seq[lo:hi]
     fwd = _align_stats(allele, region)
     rev = _align_stats(_rc_cached(allele), region)
-    identity, coverage, aligned, t0, t1 = (fwd if (fwd[0], fwd[1]) >= (rev[0], rev[1]) else rev)
-    strand = "+" if (fwd[0], fwd[1]) >= (rev[0], rev[1]) else "-"
+    # one comparison decides both the strand and which stats travel onward, so
+    # the two can never drift apart in a future edit
+    fwd_better = (fwd[0], fwd[1]) >= (rev[0], rev[1])
+    identity, coverage, _aligned, t0, t1 = (fwd if fwd_better else rev)
+    strand = "+" if fwd_better else "-"
     # t0..t1 is already the forward-contig span where the matching orientation sits
     return {"identity": identity, "coverage": coverage,
             "contig": contigs[ci][0], "ci": ci, "start": lo + t0, "end": lo + t1,
@@ -401,7 +549,7 @@ def _region_stats(allele, contigs, ci, start, end):
 # -----------------------------------------------------------------------------
 # The detector
 # -----------------------------------------------------------------------------
-def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
+def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_FAMILY):
     """Stage A+B: k-mer seeding, then Smith-Waterman confirmation.
     max_alleles_per_family caps how many of a family's alleles (ranked by seed
     density) get aligned per candidate region. Returns (hits, scan_stats)."""
@@ -410,10 +558,12 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
     fam_ids, hashes = [], []
     for fi, (fam, idxs) in enumerate(families):
         seen = set()
-        stride = STRIDE_SMALL if len(idxs) <= 60 else (STRIDE_MEDIUM if len(idxs) <= 150 else STRIDE_LARGE)
+        stride = (STRIDE_SMALL if len(idxs) <= STRIDE_SMALL_MAX else
+                  (STRIDE_MEDIUM if len(idxs) <= STRIDE_MEDIUM_MAX else STRIDE_LARGE))
         for ai in idxs:
             for h in allele_kmers(refdb.alleles[ai]["seq"], stride=stride):
-                if h:
+                if h:   # belt and braces: allele_kmers drops zero keys, but the
+                        # index must never meet one even if that changes
                     seen.add(int(h))
         if not seen:
             continue
@@ -438,7 +588,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
     alignments_done = 0
     regions_skipped = 0
     clusters_skipped = 0
-    alleles_shortlisted = 0
+    shortlisted_ids = set()
     loci_deduped = 0
     for fi, plist in fam_positions.items():
         fam, idxs = families[fi]
@@ -451,31 +601,41 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
         scored = []
         for ai in idxs:
             allele = refdb.alleles[ai]
-            km = allele_kmers(allele["seq"], stride=1)
+            km = allele_kmers(allele["seq"], stride=1)   # full density: the ranking metric must not miss seeds
             m = genome_index.lookup(km)[0].size
             scored.append((m, ai))
-        scored.sort(reverse=True)
+        # rank by seed count, then by allele name so ties are reproducible no
+        # matter the order the database happened to load in
+        scored.sort(key=lambda t: (-t[0], refdb.alleles[t[1]]["name"]))
         scored = scored[:max_alleles_per_family]
-        alleles_shortlisted += len(scored[:MAX_ALLELE_SHORTLIST])
+        shortlist = scored[:MAX_ALLELE_SHORTLIST]
+        shortlisted_ids.update(ai for _, ai in shortlist)
         for ci, positions_c in by_contig.items():
             for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
                 span = c1 - c0
-                if cnt < MIN_FAMILY_SEEDS or span > 1.5 * fam_len + 1500:
+                if (cnt < MIN_FAMILY_SEEDS
+                        or span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD):
                     clusters_skipped += 1
                     continue
-                lo = max(0, c0 - REGION_FLANK_GENE); hi = c1 + fam_len + REGION_FLANK_GENE
                 seq = genome_index.contigs[ci][1]
+                lo = max(0, c0 - REGION_FLANK_GENE)
+                hi = min(len(seq), c1 + fam_len + REGION_FLANK_GENE)
                 region = seq[lo:hi]
                 if len(region) > MAX_REGION_BP:
                     regions_skipped += 1
                     continue
                 best = None
-                for _, ai in scored[:MAX_ALLELE_SHORTLIST]:
+                for _, ai in shortlist:
                     allele = refdb.alleles[ai]
                     alignments_done += 1
                     st = _region_stats(allele["seq"], genome_index.contigs, ci, lo, hi)
                     st["allele"] = allele
-                    if best is None or st["identity"] > best["identity"]:
+                    # higher identity wins; an identity tie goes to higher
+                    # coverage; equal on both keeps the earlier allele, which is
+                    # the higher seed-density rank from the shortlist sort
+                    if (best is None or st["identity"] > best["identity"]
+                            or (st["identity"] == best["identity"]
+                                and st["coverage"] > best["coverage"])):
                         best = st
                 if best and best["identity"] >= MIN_REPORT_IDENTITY:
                     a = best["allele"]
@@ -504,8 +664,6 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
     # dedupe: keep the best call per genomic locus. Same gene family merges on any
     # overlap; different families must overlap >=50% of the shorter span (co-located
     # distinct genes in integrons/transposons must both survive).
-    tier = {"detected": 2, "partial": 1, "low-confidence": 0}
-    rank = lambda h: (tier[h["call"]], h["identity_pct"], h["coverage_pct"])
     hits.sort(key=lambda h: (h["contig"], h["start"]))
     kept = []
     for h in hits:
@@ -524,8 +682,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
             kept.append(h)
         else:
             loci_deduped += 1
-        if drop_i is not None and drop_i < len(kept) and rank(h) > rank(kept[drop_i]):
-            old = kept[drop_i]
+        if drop_i is not None and _hit_rank(h) > _hit_rank(kept[drop_i]):
             kept[drop_i] = h
             # the promoted hit may now dominate other kept entries: re-check them
             # (the old code stopped after one swap, leaving a dominated call alive)
@@ -539,20 +696,20 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=60):
                     shorter = min(h["end"] - h["start"], k["end"] - k["start"])
                     if (ov > 0 and shorter
                             and (h["gene_family"] == k["gene_family"] or ov >= 0.5 * shorter)
-                            and rank(k) < rank(h)):
+                            and _hit_rank(k) < _hit_rank(h)):
                         continue      # dominated by the promoted hit: drop it
                 survivors.append(k)
             kept = survivors
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
              "families_without_genome_hits": len(families) - len(fam_positions),
-             "alleles_shortlisted": alleles_shortlisted,
+             "alleles_shortlisted": len(shortlisted_ids),
              "clusters_skipped": clusters_skipped,
              "alignments_done": alignments_done,
              "regions_skipped_too_large": regions_skipped,
              "seeds_looked_up": int(hash_cat.size),
              "loci_deduped": loci_deduped}
-    return sorted(kept, key=lambda h: (-tier[h["call"]], -h["identity_pct"], h["gene"])), stats
+    return sorted(kept, key=lambda h: (-_CALL_TIER[h["call"]], -h["identity_pct"], h["gene"])), stats
 
 
 def detect_point_mutations(genome_index, refdb):
@@ -566,16 +723,29 @@ def detect_point_mutations(genome_index, refdb):
     results = []
     mapped_genes = []
     p_regions_skipped = 0
+    p_span_skipped = 0
     p_weak_clusters_skipped = 0
+    genes_attempted = 0
+    genes_below_seed_floor = 0
+    genes_no_mapping = 0
+    codons_outside_alignment = 0
+    codons_with_ambiguity = 0
+    codons_untranslatable = 0
+    codons_read_wildtype = 0
+    genes_no_kmers = 0
+    genes_no_codon_rows = 0
+    point_alignments_failed = 0
     aligner = _POINT_ALIGNER
-    codon_table = {}
     for sp, wts in refdb.species_tables.items():
         for gene, seq in wts.items():
-            km = allele_kmers(seq, stride=3)
+            km = allele_kmers(seq, stride=POINT_KMER_STRIDE)
             if km.size == 0:
+                genes_no_kmers += 1
                 continue
+            genes_attempted += 1
             hit_idx, positions, cidx = genome_index.lookup(km)
             if hit_idx.size < MIN_POINT_SEEDS:
+                genes_below_seed_floor += 1
                 continue
             by_contig = defaultdict(list)
             for pos, ci in zip(positions, cidx):
@@ -585,37 +755,42 @@ def detect_point_mutations(genome_index, refdb):
             for ci, plist in by_contig.items():
                 for c0, c1, cnt in _cluster_positions(np.array(plist), gap=SEED_CLUSTER_GAP_POINT):
                     clusters.append((cnt, ci, c0, c1))
-            clusters.sort(reverse=True)
+            clusters.sort(reverse=True)   # strongest cluster first: best_cnt below
             best_cnt = clusters[0][0] if clusters else 0
             for cnt, ci, c0, c1 in clusters:
                 # weak secondary clusters only ever cross-map; never pay to align them
-                if cnt < max(15, 0.3 * best_cnt):
+                if cnt < max(MIN_POINT_CLUSTER_SEEDS,
+                             POINT_WEAK_CLUSTER_FRACTION * best_cnt):
                     p_weak_clusters_skipped += 1
                     continue
                 span = c1 - c0
                 if span > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
+                    p_span_skipped += 1
                     continue
                 lo = max(0, c0 - REGION_FLANK_POINT)
                 hi = min(len(genome_index.contigs[ci][1]), c1 + len(seq) + REGION_FLANK_POINT)
-                region = genome_index.contigs[ci][1][lo:hi]
-                if len(region) > MAX_REGION_BP:
+                if hi - lo > MAX_REGION_BP:   # span check before the slice: no copy on a skip
                     p_regions_skipped += 1
                     continue
                 st = _region_stats(seq, genome_index.contigs, ci, lo, hi)
-                if st["identity"] >= 0.80 and (mapped is None or st["identity"] > mapped["identity"]):
+                if (st["identity"] >= MIN_POINT_MAP_IDENTITY
+                        and (mapped is None or st["identity"] > mapped["identity"])):
                     mapped = st
-                    if st["identity"] >= 0.99 and st["coverage"] >= 0.9:
+                    if (st["identity"] >= MIN_SPECIES_EXACT_IDENTITY
+                            and st["coverage"] >= MIN_POINT_WT_COVERAGE):
                         break  # species-exact locus found; nothing better exists
             if not mapped:
+                genes_no_mapping += 1
                 continue
-            mapped_genes.append({"species_ref": sp, "gene": gene,
+            mapped_genes.append({"species_ref": sp.replace("_", " "), "gene": gene,
                                  "identity_pct": round(100 * mapped["identity"], 1),
                                  "coverage_pct": round(100 * mapped["coverage"], 1),
                                  "contig": mapped["contig"],
                                  "start": int(mapped["start"]), "end": int(mapped["end"])})
             # mutation readout needs a same-species mapping; cross-species
             # hits must never vote on resistance codons
-            if mapped["identity"] < 0.95 or mapped["coverage"] < 0.90:
+            if (mapped["identity"] < MIN_POINT_CALL_IDENTITY
+                    or mapped["coverage"] < MIN_POINT_CALL_COVERAGE):
                 continue
             # extract aligned genome stretch in reference orientation
             contig_seq = genome_index.contigs[mapped["ci"]][1]
@@ -628,10 +803,12 @@ def detect_point_mutations(genome_index, refdb):
             needed_starts = {(m["codon"] - 1) * 3 for m in muts
                              if m["gene"] == gene and m["codon"] > 0}
             if not needed_starts:
+                genes_no_codon_rows += 1
                 continue
             try:
                 aln = aligner.align(seq, seg)[0]
             except (OverflowError, IndexError):
+                point_alignments_failed += 1
                 continue
             wt_pos_to_seg = {}
             for (qs, qe), (ts, te) in zip(*aln.aligned):
@@ -647,17 +824,31 @@ def detect_point_mutations(genome_index, refdb):
                 wt_codon_start = (codon - 1) * 3
                 seg_idx = wt_pos_to_seg.get(wt_codon_start)
                 if seg_idx is None or seg_idx + 3 > len(seg):
+                    codons_outside_alignment += 1
                     continue
                 obs_codon = seg[seg_idx:seg_idx + 3]
-                if "N" in obs_codon or len(obs_codon) < 3:
+                # the codon's own contig coordinates, not just the gene span
+                if mapped["strand"] == "-":
+                    codon_start = mapped["end"] - (seg_idx + 3)
+                    codon_end = mapped["end"] - seg_idx
+                else:
+                    codon_start = mapped["start"] + seg_idx
+                    codon_end = mapped["start"] + seg_idx + 3
+                if any(c not in "ACGT" for c in obs_codon):
+                    # N and every other IUPAC code: Biopython can silently
+                    # resolve an ambiguous base into a lookalike amino acid,
+                    # which would read a guess as a wild-type call
+                    codons_with_ambiguity += 1
                     continue
                 try:
                     obs_aa = str(Seq(obs_codon).translate())
                 except Exception:
+                    codons_untranslatable += 1
                     continue
                 if obs_aa == m["ref_aa"]:
+                    codons_read_wildtype += 1
                     continue
-                if obs_aa not in [a.strip() for a in m["res_aa"].split(",")]:
+                if obs_aa not in m["res_list"]:
                     continue
                 results.append({
                         "species_ref": sp.replace("_", " "),
@@ -668,6 +859,7 @@ def detect_point_mutations(genome_index, refdb):
                         "identity_pct": round(100 * mapped["identity"], 1),
                         "coverage_pct": round(100 * mapped["coverage"], 1),
                         "start": int(mapped["start"]), "end": int(mapped["end"]),
+                        "codon_start": int(codon_start), "codon_end": int(codon_end),
                         "drug_class": m["class"],
                         "phenotype": m["phenotype"],
                         "pmids": m["pmids"],
@@ -681,7 +873,21 @@ def detect_point_mutations(genome_index, refdb):
         "genes_mapped": len(mapped_genes),
         "mutation_rows_skipped": int(getattr(refdb, "pf_rows_skipped", 0)),
         "regions_skipped_too_large": p_regions_skipped,
+        "span_skipped_too_large": p_span_skipped,
         "weak_clusters_skipped": p_weak_clusters_skipped,
+        "genes_attempted": genes_attempted,
+        "genes_below_seed_floor": genes_below_seed_floor,
+        "genes_no_mapping": genes_no_mapping,
+        "genes_no_kmers": genes_no_kmers,
+        "genes_no_codon_rows": genes_no_codon_rows,
+        "point_alignments_failed": point_alignments_failed,
+        "wildtype_genes_loaded": int(sum(getattr(refdb, "pf_gene_counts", {}).values())),
+        "codons_outside_alignment": codons_outside_alignment,
+        "codons_with_ambiguity": codons_with_ambiguity,
+        "codons_untranslatable": codons_untranslatable,
+        "codons_read_wildtype": codons_read_wildtype,
+        "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
+        "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }
     return results, mapped_genes, point_stats
 
@@ -691,29 +897,34 @@ def detect_point_mutations(genome_index, refdb):
 CARBAPENEM_OXA = {"blaOXA-48", "blaOXA-181", "blaOXA-232", "blaOXA-231",
                   "blaOXA-244", "blaOXA-245", "blaOXA-439", "blaOXA-483",
                   "blaOXA-23", "blaOXA-58"}
+CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 
 def is_critical(gene):
     """True for WHO critical-priority markers: carbapenemases and colistin genes,
-    plus gram-positive anchors (mecA/mecc, vanA/vanB, optrA/poxtA/cfr) and tet(X4)."""
+    plus gram-positive anchors (mecA/mecC, vanA/vanB, optrA/poxtA/cfr) and tet(X4)."""
     g = gene.lower()
     return (g.startswith(("blandm", "blakpc", "blavim", "blaimp", "mcr-"))
             or g in ("vana", "vanb", "meca", "mecc", "optra", "poxta", "cfr", "tet(x4)")
-            or gene in CARBAPENEM_OXA)
+            or g in CARBAPENEM_OXA_LOWER)
 
 def dedupe_mutations(muts):
-    """One call per (gene, change): species tables overlap (E. coli and K. pneumoniae
-    share gyrA numbering), so the same biological mutation fires from two tables."""
+    """One call per (gene, codon, change): species tables overlap (E. coli and
+    K. pneumoniae share gyrA numbering), so the same biological mutation fires
+    from two tables. The codon belongs in the key: the same gene+change at a
+    different codon in another species is a different mutation, not a twin.
+    Merged rows union phenotype, drug class, PMIDs, notes and species refs."""
     out = {}
     for mu in muts:
-        key = (mu["gene"], mu["change"])
+        key = (mu["gene"], mu.get("codon", 0), mu["change"])
         if key in out:
             have = {p.strip() for p in re.split(r",\s*", out[key]["phenotype"])}
             for p in re.split(r",\s*", mu["phenotype"]):
+                p = p.strip()
                 if p and p not in have:
                     out[key]["phenotype"] += ", " + p
                     have.add(p)
             have_c = {c.strip() for c in out[key].get("drug_class", "").split(",")}
-            for c in re.split(r",\s*", mu.get("drug_class", "")):
+            for c in (x.strip() for x in re.split(r",\s*", mu.get("drug_class", ""))):
                 if c and c not in have_c:
                     out[key]["drug_class"] = (out[key].get("drug_class", "") + ", " + c).strip(", ")
                     have_c.add(c)
@@ -723,15 +934,22 @@ def dedupe_mutations(muts):
                     out[key]["pmids"] = (out[key].get("pmids", "") + " " + q).strip()
                     pm_have.add(q)
             nt = mu.get("notes", "")
-            if nt and nt not in out[key].get("notes", ""):
+            have_nt = {t.strip() for t in out[key].get("notes", "").split(" | ")}
+            if nt and nt not in have_nt:
                 out[key]["notes"] = (out[key].get("notes", "") + " | " + nt).strip(" |")
+            sr = mu.get("species_ref", "")
+            have_sr = {s.strip() for s in out[key].get("species_ref", "").split("; ")}
+            if sr and sr not in have_sr:
+                out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
             continue
         out[key] = dict(mu)
     return sorted(out.values(), key=lambda m: (m["gene"], m["codon"]))
 
 def interpret(hits, mutations):
     """Bucket detector output into detected/partial/low-confidence/critical plus a
-    drug-class summary. UI-neutral: no rendering, only report structure."""
+    drug-class summary. UI-neutral: no rendering, only report structure.
+    Mutations come out sorted by (gene, codon, change); a class with no usable
+    drug_class string falls back to "unknown" rather than leaking phenotype text."""
     detected = [h for h in hits if h["call"] == "detected"]
     partial = [h for h in hits if h["call"] == "partial"]
     low = [h for h in hits if h["call"] == "low-confidence"]

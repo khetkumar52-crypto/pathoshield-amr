@@ -6,9 +6,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
@@ -19,7 +23,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install dependencies
-        run: pip install "biopython>=1.83" "pandas>=2.0" "numpy>=1.26" "gradio>=4.0" pyflakes
+        run: pip install -r requirements.txt pyflakes
       - name: Syntax check
         run: python -m py_compile pathoshield_engine.py app.py benchmark.py
       - name: Lint
@@ -28,3 +32,6 @@ jobs:
         run: python test_engine.py
       - name: Export tests
         run: python test_exports.py
+      # benchmark.py is deliberately NOT a CI step: it needs the reference
+      # databases and the example FASTAs, which CI does not download.
+      # Run it locally per CONTRIBUTING.md before any detection-behavior PR.

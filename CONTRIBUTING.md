@@ -18,14 +18,18 @@ FASTAs downloaded, see the README).
 
 ## House rules
 
-- Detection thresholds (90% identity AND 90% coverage; partial at 60% coverage)
-  follow the ResFinder convention. Propose changes with benchmark evidence.
+- Detection thresholds (90% identity AND 90% coverage for a call; partial when a
+  hit covers 60-90% of the allele at 90%+ identity, or 90%+ coverage at 60-90%
+  identity) follow the ResFinder convention. Propose changes with benchmark evidence.
 - Allele and mutation records come from the bundled databases; never hardcode
   a gene call. New tables belong in `refdb/` / `pfdb/` under the same file names.
+  If you change the databases, rebuild and commit the packed copies too:
+  `assets/refdb.tar.gz` and `assets/pfdb.tar.gz` (the Space boots from those,
+  not from the unpacked directories, which are gitignored).
 - Keep the web app offline: no new network calls, no telemetry.
 - Every user-visible claim in the UI should name its source (PMID or DOI).
 
 ## Report a bug
 
 Open an issue using the bug-report template and include the input FASTA
-(Trimmed is fine), the JSON export, and the versions shown in the footer.
+(trimmed is fine), the JSON export, and the versions shown in the footer.

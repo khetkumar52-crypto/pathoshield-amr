@@ -14,6 +14,7 @@ SAMPLE = {
     "partial": [],
     "low_confidence": [],
     "mutations": [{"gene": "gyrA", "codon": 83, "change": "S83L", "gene_ref": "gyrA_wt",
+                   "codon_start": 580, "codon_end": 582,
                    "identity_pct": 99.1, "coverage_pct": 99.9, "drug_class": "quinolone",
                    "phenotype": "ciprofloxacin", "pmids": "11223344", "notes": "specificity",
                    "contig": "c1", "start": 100, "end": 2800, "call": "detected"}],
@@ -24,7 +25,7 @@ SAMPLE = {
     "generated_human": "Thu Jan 01, 2026 00:00 UTC", "source": "test",
     "genome_bp": 1000, "contigs": 1, "contig_lengths": [1000],
     "ambiguous_bases_pct": 0.0, "seconds_alleles": 1.0, "seconds_point": 1.0,
-    "seconds_db": 1.0, "species_tables": ["Escherichia coli"],
+    "seconds_db": 1.0, "seconds_index": 0.5, "species_tables": ["Escherichia coli"],
     "point_scan_mode": "one", "point_stats": {"genes_mapped": 1},
     "mapped_genes": 1, "db_alleles_skipped": 0, "db_line": "test", "scan": {},
     "contigs_too_short_to_index": 0,
@@ -40,12 +41,48 @@ def test_csv_row_alignment():
         with open(p, encoding="utf-8-sig") as fh:
             rows = list(csv.reader(fh))
     header = rows[0]
-    assert len(header) == 14, header
+    assert len(header) == 16, header
     for r in rows[1:]:
         assert len(r) == len(header), (header, r)
     mut_row = rows[2]
     assert mut_row[1] == "gyrA" and mut_row[4] == "99.1"   # identity in identity_pct
     assert mut_row[9] == "11223344"                        # pmids stay in the pmids column
+    assert mut_row[13] == "580" and mut_row[14] == "582"   # codon columns stay aligned
+    gene_row = rows[1]
+    assert gene_row[13] == "" and gene_row[14] == ""       # gene rows blank the codon cols
+
+def test_fmt_loc_and_shorten():
+    """fmt_loc survives missing optional fields; _shorten truncates with a tooltip."""
+    import app as appmod
+    assert appmod.fmt_loc({"contig": "c1", "start": 5, "end": 700, "strand": "+"}) == "c1:5-700 (+)"
+    assert appmod.fmt_loc({}) == "?:? (?)"
+    assert appmod._shorten("ok") == "ok"
+    long = "x" * 200
+    short = appmod._shorten(long)
+    assert len(short) <= 140 and short.endswith("&hellip;"), short
+    assert appmod._shorten("") == ""
+
+def test_render_smoke():
+    """The results page builds from the sample report without crashing and the
+    verdict and machinery panels carry the interpolated threshold numbers."""
+    html = app.render_results(SAMPLE)
+    assert "Resistance genes found" in html
+    assert "&ge;90% identity" in html          # thresholds interpolated, not hardcoded
+    assert "How this result was computed" in html
+    assert "Copy-paste text summary" in html
+    assert "blaCTX-M-15" in html
+
+def test_error_card_title():
+    """A setup failure must not be blamed on the sequence."""
+    html, paths, secs = app._error_card("db problem", title="The reference databases could not be prepared")
+    assert "The reference databases could not be prepared" in html
+    assert paths is None and secs == ""
+
+def test_csv_tab_guard():
+    # a leading tab is also a spreadsheet formula hook
+    from app import _csv_safe
+    assert _csv_safe("\t=1+1").startswith("'")
+    assert _csv_safe("=1+1").startswith("'")
 
 def test_csv_formula_injection_guard():
     s = dict(SAMPLE)
@@ -79,13 +116,16 @@ def test_txt_carries_thresholds_names_and_timestamp():
         app._write_txt(SAMPLE, SAMPLE, p)
         with open(p, encoding="utf-8") as fh:
             body = fh.read()
-    assert "90% identity" in body and "Strongest call" in body
+    assert "90% identity" in body and "Highest-identity call" in body
     assert "gyrA S83L" in body and "00:00 UTC" in body
 
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
-               test_txt_carries_thresholds_names_and_timestamp):
+               test_txt_carries_thresholds_names_and_timestamp,
+               # these two were written but never wired in, so they could rot
+               test_fmt_loc_and_shorten, test_csv_tab_guard,
+               test_render_smoke, test_error_card_title):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

@@ -9,26 +9,40 @@ from pathoshield_engine import (ReferenceDB, GenomeIndex, read_fasta, detect_all
 
 TRUTH = {
     "pNDM-JN02_ndm1":  {"label": "pNDM-JN02 (KM210088)", "species": "escherichia_coli",
-                        "genes": ["blaNDM-1"], "note": "Acinetobacter plasmid, blaNDM-1"},
+                        "genes": ["blaNDM-1", "aph(3')-VI"],
+                        "note": "Acinetobacter plasmid, blaNDM-1 + aminoglycoside phosphotransferase"},
     "pEK499_esbl":     {"label": "pEK499 (NC_013122)", "species": "escherichia_coli",
-                        "genes": ["blaCTX-M", "blaTEM", "blaOXA", "aac(6')-Ib", "aadA", "sul", "tet"],
+                        "genes": ["blaCTX-M", "blaTEM", "blaOXA", "aac(6')-Ib", "aadA", "sul", "tet",
+                                  "catB3", "dfrA", "mph(A)"],
                         "note": "E. coli ST131 ESBL plasmid"},
     "pOXA48_oxa48":    {"label": "pOXA-48 (NZ_CP124814)", "species": "klebsiella",
                         "genes": ["blaOXA-48"], "note": "Citrobacter freundii plasmid"},
     "SCCmec_T2_mecA":  {"label": "SCCmec T2 (LC946664)", "species": "staphylococcus_aureus",
-                        "genes": ["mecA", "ant(4')-Ia"], "note": "S. aureus SCCmec element"},
+                        "genes": ["mecA", "ant(4')-Ia", "bleO"], "note": "S. aureus SCCmec element"},
     "pVANA_vanA":      {"label": "pACA-S-CCP522.4 (NZ_CP200476)", "species": "enterococcus_faecium",
-                        "genes": ["vanA"], "note": "E. faecium vanA plasmid"},
+                        "genes": ["vanA", "erm(B)"], "note": "E. faecium vanA plasmid"},
     "k12_control":     {"label": "E. coli K-12 segment (NC_000913.3:1-60000)", "species": "escherichia_coli",
                         "genes": [], "note": "negative control, no acquired genes"},
 }
 
+# ResFinder names differ from the literature names the truth table uses. Each
+# alias below is the same biological gene/operon under its database name.
+ALIASES = {
+    "ant(4')-Ia": ["aadD"],      # aadD encodes the ant(4')-Ia adenyltransferase
+    "vanA": ["VanHAX"],          # the bundled glycopeptide table stores the
+                                 # vanA operon as its VanHAX cluster record
+}
+
 def check_truth_shape():
     """The harness fails loudly if a truth row is malformed, instead of silently
-    comparing against nothing."""
+    comparing against nothing. Also validates the alias table: an alias whose
+    truth-gene key is misspelled would silently stop matching."""
+    all_genes = {g for meta in TRUTH.values() for g in meta["genes"]}
     for key, meta in TRUTH.items():
         assert meta.get("label"), f"TRUTH[{key}] missing label"
         assert isinstance(meta.get("genes"), list), f"TRUTH[{key}] genes must be a list"
+    for alias_key in ALIASES:
+        assert alias_key in all_genes, f"ALIASES key {alias_key!r} is not a truth gene"
 
 def load_truth_records():
     """examples/truth.json carries the NCBI record identity per sample; the harness
@@ -59,32 +73,49 @@ def run_record(meta, refdb):
     t0 = time.time()
     gi = GenomeIndex(contigs)
     hits, scan_stats = detect_alleles(gi, refdb)
+    t_gene = time.time() - t0
+    t1 = time.time()
     muts, mapped, pstats = detect_point_mutations(gi, refdb)
+    pdt = time.time() - t1
     muts = dedupe_mutations(muts)
     rep = interpret(hits, muts)
     dt = time.time() - t0
     det = rep["detected"]
     det_fams = sorted({h["allele"].rsplit("_", 1)[0] for h in det})
-    # compare against truth by prefix
+    # compare against truth by prefix, alias names included; remember which
+    # detected families matched so an alias-matched call is not also scored extra
     matched, missed = [], []
+    matched_fams = set()
     for tg in meta["genes"]:
-        tg_l = tg.lower()
-        if any(d.lower().startswith(tg_l) or tg_l in d.lower() for d in det_fams):
+        names = [tg.lower()] + [a.lower() for a in ALIASES.get(tg, [])]
+        hit_fams = {d for d in det_fams
+                    if any(d.lower().startswith(nm) or nm in d.lower() for nm in names)}
+        if hit_fams:
             matched.append(tg)
+            matched_fams |= hit_fams
         else:
             missed.append(tg)
     extra = [d for d in det_fams
-             if not any(d.lower().startswith(t.lower()) or t.lower() in d.lower()
-                        for t in meta["genes"])]
+             if d not in matched_fams
+             and not any(d.lower().startswith(t.lower()) or t.lower() in d.lower()
+                         for t in meta["genes"])]
     return {"key": meta["key"], "label": meta["label"], "bp": bp, "sec": round(dt, 1),
+            "gene_seconds": round(t_gene, 2),
             "expected": meta["genes"], "detected": det_fams,
             "matched": matched, "missed": missed, "extra": extra,
             "partials": len(rep["partial"]),
-            "mutations": [(m["gene"], m["change"]) for m in rep["mutations"]]}, dt
+            "mutations": [(m["gene"], m["change"]) for m in rep["mutations"]],
+            "point_tables_requested": len(pstats.get("tables_requested", [])),
+            "point_tables_missing": len(pstats.get("tables_missing", [])),
+            "point_seconds": round(pdt, 2)}, dt
 
 def main():
     check_truth_shape()
     truth_records = load_truth_records()
+    if truth_records:
+        missing_rec = [k for k in TRUTH if k not in truth_records]
+        assert not missing_rec, (f"examples/truth.json is missing records for: "
+                                 f"{', '.join(missing_rec)}")
     refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=[
         "escherichia_coli", "klebsiella", "staphylococcus_aureus", "enterococcus_faecium", "salmonella"])
     out, total_hits, total_missed, total_extra, t_all = [], 0, 0, 0, 0.0
@@ -114,13 +145,25 @@ def main():
                 f"matched={entry['matched']} missed={entry['missed']} extra={entry['extra']} "
                 f"partials={entry['partials']} muts={entry['mutations']}")
         old = prev.get(key)
+        if (old and "matched" in old and isinstance(old.get("mutations"), list)
+                and len(entry["mutations"]) < len(old["mutations"])):
+            line += f"  REGRESSION vs previous run (point mutations {len(old['mutations'])} -> {len(entry['mutations'])})"
+            regressed.append(key)
         if old and "matched" in old:
-            if len(entry["matched"]) < len(old["matched"]) or len(entry["missed"]) > len(old["missed"]):
-                line += f"  REGRESSION vs previous run (matched {len(old['matched'])})"
+            worse = []
+            if len(entry["matched"]) < len(old["matched"]):
+                worse.append(f"matched {len(old['matched'])} -> {len(entry['matched'])}")
+            if len(entry["missed"]) > len(old["missed"]):
+                worse.append(f"missed {len(old['missed'])} -> {len(entry['missed'])}")
+            if len(entry["extra"]) > len(old.get("extra", [])):
+                worse.append(f"extra {len(old.get('extra', []))} -> {len(entry['extra'])}")
+            if worse:
+                line += "  REGRESSION vs previous run (" + "; ".join(worse) + ")"
                 regressed.append(key)
         print(line)
     print(f"\nTOTALS: expected-genes matched {total_hits}, missed {total_missed}, "
-          f"extra calls {total_extra}, wall {t_all:.0f}s")
+          f"extra calls {total_extra}, wall {t_all:.0f}s "
+          "(extras are usually real alleles the truth table does not enumerate)")
     if regressed:
         print(f"REGRESSION on {len(regressed)} record(s): {', '.join(regressed)}")
     with open("benchmark_results.json", "w", encoding="utf-8") as fh:

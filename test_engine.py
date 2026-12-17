@@ -30,6 +30,37 @@ def test_read_fasta_empty_record_dropped():
     recs = read_fasta(">empty\n>real\nACGTACGTACGTACGT", is_path=False)
     assert len(recs) == 1 and recs[0][0] == "real"
 
+def test_parse_allele_name_two_part():
+    """A two-part header (gene_accession, no allele number) must keep the
+    accession out of the gene name."""
+    import pathoshield_engine as eng
+    fam, gene, acc = ReferenceDB.parse_allele_name("vanH_XX999999")
+    assert gene == "vanH" and acc == "XX999999", (fam, gene, acc)
+    fam2, gene2, acc2 = ReferenceDB.parse_allele_name("vanH")
+    assert gene2 == "vanH" and acc2 == "", (fam2, gene2, acc2)
+
+def test_parse_allele_name_digit_two_part():
+    """A two-part header whose second part is all digits carries an allele
+    number, not an accession (aadD_2 has no accession at all)."""
+    import pathoshield_engine as eng
+    fam, gene, acc = ReferenceDB.parse_allele_name("aadD_2")
+    assert (fam, gene, acc) == ("aadD", "aadD", ""), (fam, gene, acc)
+
+def test_dedupe_substring_notes_kept():
+    """A short note must not vanish because its text appears inside a longer
+    merged note (the old merge tested substring membership)."""
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "fluoroquinolone",
+            "pmids": "11111111", "notes": "S83", "species_ref": "escherichia coli"}
+    twin = dict(base, notes="S83 confers full fluoroquinolone resistance",
+                species_ref="klebsiella pneumoniae")
+    out = dedupe_mutations([base, twin])
+    assert len(out) == 1
+    assert "S83 confers full fluoroquinolone resistance" in out[0]["notes"]
+
+def test_is_critical_oxa_set():
+    assert is_critical("blaOXA-48") and is_critical("blaOXA-181")
+    assert is_critical("blaOXA-439") and not is_critical("blaOXA-1")
+
 def test_parse_allele_name():
     fam, gene, acc = ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127")
     assert (fam, gene, acc) == ("mcr-1", "mcr-1.1", "KP347127")
@@ -66,6 +97,40 @@ def test_is_critical_list():
     assert not is_critical("blaTEM-1")
     assert not is_critical("blaCTX-M-15")
 
+def test_revcomp_iupac():
+    # the full IUPAC table: R->Y, B<->V, H<->D, and U folds to T
+    assert revcomp("RYKM") == "KMRY"
+    assert revcomp("BDHV") == "BDHV"
+    assert revcomp("acgtU") == "Aacgt"  # case preserved; U folds to A (the complement of T)
+    assert revcomp("ACGTUN") == "NAACGT"
+
+def test_read_fasta_iupac_and_gaps():
+    recs = read_fasta(">x\nAC-GT.12 8nZZ\n", is_path=False)
+    assert recs == [("x", "ACGTNNN")]
+
+def test_dedupe_codon_key():
+    muts = [
+        {"gene": "gyrA", "change": "S83L", "codon": 83, "phenotype": "fluoroquinolone",
+         "species_ref": "escherichia coli", "pmids": "11111111"},
+        {"gene": "gyrA", "change": "S83L", "codon": 83, "phenotype": "fluoroquinolone",
+         "species_ref": "klebsiella pneumoniae", "pmids": "22222222"},
+        {"gene": "gyrA", "change": "S83L", "codon": 87, "phenotype": "fluoroquinolone",
+         "species_ref": "escherichia coli"},
+    ]
+    out = dedupe_mutations(muts)
+    # codon 83 merges across species; codon 87 stays a separate mutation
+    assert len(out) == 2
+    by_codon = {m["codon"]: m for m in out}
+    assert "escherichia coli; klebsiella pneumoniae" in by_codon[83]["species_ref"]
+    assert by_codon[83]["phenotype"].count("fluoroquinolone") == 1
+    assert by_codon[87]["species_ref"] == "escherichia coli"
+
+def test_dedupe_idempotent_codon():
+    muts = [{"gene": "gyrA", "change": "D87N", "codon": 87,
+             "species_ref": "escherichia coli"}]
+    once = dedupe_mutations(muts)
+    assert dedupe_mutations(once) == once
+
 def test_is_critical():
     assert is_critical("blaNDM-1") and is_critical("mcr-1.1") and is_critical("mecA")
     assert is_critical("blaOXA-23") and is_critical("tet(X4)")
@@ -74,6 +139,9 @@ def test_is_critical():
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")
+        return
+    if not os.path.exists("assets/demo_pmcr1.fasta"):
+        print("  (assets/demo_pmcr1.fasta missing; skipping engine smoke test)")
         return
     # pmcr1 demo plasmid must call mcr and nothing else
     recs = read_fasta("assets/demo_pmcr1.fasta", is_path=True)
@@ -101,7 +169,12 @@ if __name__ == "__main__":
                test_parse_allele_name, test_read_fasta_lowercase_input,
                test_read_fasta_oldstyle_comments,
                test_dedupe_mutations_merges_and_idempotent,
-               test_is_critical, test_engine_smoke):
+               test_is_critical, test_engine_smoke,
+               # these five existed but were never wired into the runner, so
+               # they could rot silently
+               test_parse_allele_name_two_part, test_revcomp_iupac,
+               test_read_fasta_iupac_and_gaps, test_dedupe_codon_key,
+               test_dedupe_idempotent_codon):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
