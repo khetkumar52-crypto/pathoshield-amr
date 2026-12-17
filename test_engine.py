@@ -141,6 +141,30 @@ def test_parse_allele_name_multi_digit_family():
 def test_revcomp_empty():
     assert revcomp("") == ""
 
+def test_phenotype_gap_counters():
+    """Alleles whose phenotype-table lookup misses must be counted, not left
+    silently empty, and blank/duplicate phenotype rows must stay counted."""
+    import tempfile as tf, shutil as sh
+    base = tf.mkdtemp()
+    try:
+        with open(os.path.join(base, "phenotypes.txt"), "w", encoding="utf-8") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+            fh.write("\tBetalactam\tx\ty\t1\n")
+            fh.write("blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t1234567\n")
+            fh.write("blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t7654321\n")
+        with open(os.path.join(base, "Betalactam.fsa"), "w", encoding="utf-8") as fh:
+            fh.write(">blaTEM-1_1_X5\n" + "ACGT" * 60 + "\n")
+            fh.write(">blaTEM-2_1_Y7\n" + "ACGT" * 60 + "\n")
+        ref = ReferenceDB(base, "pfdb")
+        assert ref.n_alleles == 2
+        assert ref.n_alleles_without_phenotype == 1
+        assert ref.pheno_rows_skipped_blank_key == 1
+        assert ref.pheno_rows_dup_key == 1
+        matched = [a for a in ref.alleles if a["name"] == "blaTEM-1_1_X5"][0]
+        assert matched["pheno"]["phenotype"] == "ampicillin"
+    finally:
+        sh.rmtree(base, ignore_errors=True)
+
 def test_dedupe_empty_phenotype_merge():
     """Merging a second species-table row into one whose phenotype column was
     empty must yield 'p', not a leading ', p'."""
@@ -258,7 +282,7 @@ if __name__ == "__main__":
                test_allele_kmers_short_seq, test_is_critical_case_insensitive,
                test_read_fasta_crlf, test_cluster_positions_empty,
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
-               test_dedupe_empty_phenotype_merge):
+               test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

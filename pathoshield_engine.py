@@ -254,6 +254,7 @@ class ReferenceDB:
         seen_names = set()
         classes = set()
         n_skipped_short = n_skipped_nheavy = n_skipped_dupe = 0
+        n_alleles_without_phenotype = 0
         for fn in fsa_files:
             cls = fn[:-4]
             if include_classes and cls not in include_classes:
@@ -271,13 +272,16 @@ class ReferenceDB:
                     continue
                 seen_names.add(name)
                 family, gene, accession = self.parse_allele_name(name)
+                pheno = self.phenotypes.get(name.strip(), {})
+                if not pheno:
+                    n_alleles_without_phenotype += 1
                 self.alleles.append({"name": name, "family": family, "gene": gene,
                                      "accession": accession, "seq": seq,
-                                     "cls": cls,
-                                     "pheno": self.phenotypes.get(name.strip(), {})})
+                                     "cls": cls, "pheno": pheno})
         self.n_alleles = len(self.alleles)
         self.pheno_rows_skipped_blank_key = n_pheno_rows_blank_key
         self.pheno_rows_dup_key = n_pheno_rows_dup_key
+        self.n_alleles_without_phenotype = n_alleles_without_phenotype
         self.classes = sorted(classes)
         self.n_skipped_alleles = n_skipped_short + n_skipped_nheavy + n_skipped_dupe
         self.db_skips = {"too_short": n_skipped_short, "n_heavy": n_skipped_nheavy,

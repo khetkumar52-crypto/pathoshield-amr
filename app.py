@@ -481,6 +481,9 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         "point_stats": point_stats,
         "mapped_genes": len(mapped),
         "db_alleles_skipped": int(getattr(refdb, "n_skipped_alleles", 0)),
+        "db_pheno_gaps": int(getattr(refdb, "n_alleles_without_phenotype", 0)),
+        "db_pheno_blank_keys": int(getattr(refdb, "pheno_rows_skipped_blank_key", 0)),
+        "db_pheno_dup_keys": int(getattr(refdb, "pheno_rows_dup_key", 0)),
         "db_line": (f"{refdb.n_alleles:,} bundled ResFinder alleles across {len(refdb.classes)} "
                     f"drug classes, plus CGE PointFinder tables"
                     + (f"; skipped at load: {int(getattr(refdb, 'n_skipped_alleles', 0))} "
@@ -876,6 +879,11 @@ def render_results(r):
                     if r.get("contigs_too_short_to_index") else "")
                  + (f" {r.get('db_alleles_skipped', 0)} database entries skipped (short, N-heavy or duplicate)."
                     if r.get("db_alleles_skipped") else "")
+                 + (f" {r.get('db_pheno_gaps', 0)} allele(s) with no phenotype-table match, "
+                    f"{r.get('db_pheno_blank_keys', 0)} blank-key and {r.get('db_pheno_dup_keys', 0)} "
+                    "duplicate phenotype row(s)."
+                    if (r.get("db_pheno_gaps") or r.get("db_pheno_blank_keys")
+                        or r.get("db_pheno_dup_keys")) else "")
                  + (f" Note: the index counted {r['scan'].get('genome_bp_indexed'):,} bp but the input "
                     f"carries {r['genome_bp']:,} bp."
                     if r.get("scan", {}).get("genome_bp_indexed") not in (None, r.get("genome_bp"))
