@@ -22,10 +22,14 @@ def pack_dir(src, dest):
     if not os.path.isdir(src) or not os.listdir(src):
         raise SystemExit(f"source directory missing or empty: {src}")
     prefix = os.path.basename(src.rstrip(os.sep))
+    # dotfiles (.DS_Store, ._* AppleDouble droppings) are OS junk, not database
+    # content: a contributor packing on macOS would otherwise ship them into the
+    # bundled archive forever
     members = sorted(
         os.path.join(prefix, os.path.relpath(os.path.join(root, name), src))
         for root, _dirs, files in os.walk(src)
-        for name in files)
+        for name in files
+        if not name.startswith("."))
     # the packed archive must not live inside the source tree: the next run
     # would walk the previous archive as a member and the file would grow
     # every rebuild

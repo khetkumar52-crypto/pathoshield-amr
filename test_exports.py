@@ -455,6 +455,25 @@ def test_machinery_survives_missing_scan_key():
     assert "the index counted 1,000 bp" in app.render_results(full)
 
 
+
+def test_rebuild_dbs_skips_dotfiles():
+    # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
+    # database archive a contributor packs on macOS
+    import tempfile, tarfile, rebuild_dbs
+    src = tempfile.mkdtemp(prefix="rbsrc_")
+    with open(os.path.join(src, "phenotypes.txt"), "w") as fh:
+        fh.write("col\n")
+    with open(os.path.join(src, ".DS_Store"), "wb") as fh:
+        fh.write(b"junk")
+    dest = os.path.join(tempfile.mkdtemp(prefix="rbdest_"), "out.tar.gz")
+    rebuild_dbs.pack_dir(src, dest)
+    with tarfile.open(dest, "r:gz") as tar:
+        names = tar.getnames()
+    assert names, "archive came out empty"
+    assert all(not os.path.basename(n).startswith(".") for n in names), names
+    assert any(n.endswith("phenotypes.txt") for n in names), names
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -477,7 +496,8 @@ if __name__ == "__main__":
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded,
                test_cite_html_escapes_before_separator,
                test_shorten_ellipsis_survives_escaping,
-               test_machinery_survives_missing_scan_key):
+               test_machinery_survives_missing_scan_key,
+               test_rebuild_dbs_skips_dotfiles):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
