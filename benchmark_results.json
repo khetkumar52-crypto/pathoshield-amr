@@ -1,13 +1,13 @@
 {
  "tool": "PathoShield 3.0.0",
- "generated": "2026-12-17T15:30:41+00:00",
+ "generated": "2026-12-17T15:34:08+00:00",
  "results": [
   {
    "key": "pNDM-JN02_ndm1",
    "label": "pNDM-JN02 (KM210088)",
    "bp": 41084,
-   "sec": 3.6,
-   "gene_seconds": 3.61,
+   "sec": 2.7,
+   "gene_seconds": 2.66,
    "expected": [
     "blaNDM-1",
     "aph(3')-VI"
@@ -26,14 +26,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.02
+   "point_seconds": 0.03
   },
   {
    "key": "pEK499_esbl",
    "label": "pEK499 (NC_013122)",
    "bp": 117536,
-   "sec": 25.0,
-   "gene_seconds": 24.95,
+   "sec": 13.7,
+   "gene_seconds": 13.66,
    "expected": [
     "blaCTX-M",
     "blaTEM",
@@ -82,8 +82,8 @@
    "key": "pOXA48_oxa48",
    "label": "pOXA-48 (NZ_CP124814)",
    "bp": 63589,
-   "sec": 6.5,
-   "gene_seconds": 6.5,
+   "sec": 8.3,
+   "gene_seconds": 8.26,
    "expected": [
     "blaOXA-48"
    ],
@@ -99,14 +99,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.02
+   "point_seconds": 0.09
   },
   {
    "key": "SCCmec_T2_mecA",
    "label": "SCCmec T2 (LC946664)",
    "bp": 34785,
-   "sec": 27.1,
-   "gene_seconds": 26.98,
+   "sec": 26.5,
+   "gene_seconds": 26.49,
    "expected": [
     "mecA",
     "ant(4')-Ia",
@@ -128,14 +128,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.08
+   "point_seconds": 0.03
   },
   {
    "key": "pVANA_vanA",
    "label": "pACA-S-CCP522.4 (NZ_CP200476)",
    "bp": 62059,
-   "sec": 22.2,
-   "gene_seconds": 22.2,
+   "sec": 23.1,
+   "gene_seconds": 23.08,
    "expected": [
     "vanA",
     "erm(B)"
@@ -154,14 +154,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.03
+   "point_seconds": 0.02
   },
   {
    "key": "k12_control",
    "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
    "bp": 60000,
-   "sec": 4.8,
-   "gene_seconds": 4.77,
+   "sec": 4.3,
+   "gene_seconds": 4.19,
    "expected": [],
    "detected": [],
    "matched": [],

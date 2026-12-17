@@ -225,6 +225,21 @@ def test_refdb_cache_reorder_shares_one_db():
     assert db1 is db2
     assert db1.pf_species_requested == sorted(db1.pf_species_requested)
 
+def test_csv_species_ref_injection_guarded():
+    """species_ref (CSV col 16) is free text the reference DB operator can
+    rebuild with any content, so it must get the same formula-injection guard
+    as the other text columns."""
+    report = {**SAMPLE,
+              "mutations": [{"gene": "gyrA", "change": "S83L", "gene_ref": "x",
+                             "phenotype": "resistant", "drug_class": "quinolone",
+                             "pmids": "", "species_ref": "@SUM(1+1)|cmd"}]}
+    p = os.path.join(tempfile.mkdtemp(), "r.csv")
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    mut = [r for r in rows if r and r[0] == "point_mutation"][0]
+    assert mut[16].startswith("'@"), mut[16]
+
+
 def test_csv_low_confidence_exported():
     """The TXT sends readers to the CSV for low-confidence clusters, so the CSV
     must actually carry them."""
@@ -619,6 +634,7 @@ if __name__ == "__main__":
                test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_ensure_dbs_keeps_old_db_when_swap_fails,
+               test_csv_species_ref_injection_guarded,
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,

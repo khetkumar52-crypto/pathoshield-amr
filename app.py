@@ -306,7 +306,10 @@ def _write_csv(report, meta, path):
         # the injection guard covers only free-text columns: strand is always
         # '+' or '-' from the engine's enum and the numeric columns are numbers,
         # so guarding them corrupted every minus-strand row into "'-"
-        TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10)
+        # species_ref (col 16) is free text from the reference database's
+        # phenotype tables, which the operator can rebuild with their own
+        # content: it gets the same injection guard as every other text column
+        TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10, 16)
 
         def guarded(row):
             return [str(_csv_safe(c)) if i in TEXT_COLS else str(c)
