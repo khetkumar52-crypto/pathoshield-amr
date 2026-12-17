@@ -291,8 +291,11 @@ class ReferenceDB:
             raise FileNotFoundError(
                 f"{pheno_path} is missing: the ResFinder database looks incomplete. "
                 "Re-extract the bundled refdb archive.")
+        # utf-8-sig: a phenotype table re-exported from Excel carries a BOM;
+        # plain utf-8 would weld it onto the first column name and the loader
+        # would then claim the column is missing
         pheno = pd.read_csv(pheno_path, sep="\t", dtype=str, keep_default_na=False,
-                            encoding="utf-8")
+                            encoding="utf-8-sig")
         expected_cols = {"Gene_accession no.", "Class", "Phenotype",
                          "Mechanism of resistance", "PMID"}
         missing_cols = expected_cols - set(pheno.columns)
@@ -390,7 +393,9 @@ class ReferenceDB:
             pheno_file = os.path.join(sp_dir, "phenotypes.txt")
             muts = []
             if os.path.exists(pheno_file):
-                pf = pd.read_csv(pheno_file, sep="\t", dtype=str, keep_default_na=False)
+                # utf-8-sig, same BOM reason as the ResFinder table above
+                pf = pd.read_csv(pheno_file, sep="\t", dtype=str, keep_default_na=False,
+                                 encoding="utf-8-sig")
                 pf.columns = [c.lstrip("#") for c in pf.columns]
                 expected_pf_cols = {"TypeGene", "Ref_codon", "Codon_pos", "Gene_accession",
                                     "Res_codon", "Class", "Phenotype", "PMID",

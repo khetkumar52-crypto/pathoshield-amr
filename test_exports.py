@@ -550,6 +550,24 @@ def test_html_partial_explainer_uses_reporting_floor():
     assert "60-90% identity" not in html, "stale 60% floor still in explainer"
 
 
+
+def test_reference_db_reads_bom_phenotype_table():
+    # a phenotypes.txt re-exported from Excel carries a UTF-8 BOM; the loader
+    # must read it instead of claiming the first column is missing
+    import tempfile as tf
+    from pathoshield_engine import ReferenceDB
+    d = tf.mkdtemp(prefix="bomref_")
+    with open(os.path.join(d, "phenotypes.txt"), "w", encoding="utf-8-sig") as fh:
+        fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        fh.write("mcr-1.1_1_KP347127\tcolistin\tresistant\tphosphoethanolamine transferase\t12345678\n")
+    with open(os.path.join(d, "testclass.fsa"), "w") as fh:
+        fh.write(">mcr-1.1_1_KP347127\n" + "ACGT" * 60 + "\n")
+    rdb = ReferenceDB(d)
+    assert rdb.n_alleles == 1, rdb.n_alleles
+    ph = rdb.phenotypes.get("mcr-1.1_1_KP347127")
+    assert ph and ph["class"] == "colistin", rdb.phenotypes
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -579,7 +597,8 @@ if __name__ == "__main__":
                test_dedupe_loci_promoted_hit_replaces_lower_ranked,
                test_dedupe_loci_promoted_hit_dropped_when_kept_outranks,
                test_txt_partial_threshold_line_matches_engine_rule,
-               test_html_partial_explainer_uses_reporting_floor):
+               test_html_partial_explainer_uses_reporting_floor,
+               test_reference_db_reads_bom_phenotype_table):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
