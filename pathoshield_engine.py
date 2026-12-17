@@ -725,7 +725,11 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                         "gene": a["gene"],
                         "allele": a["name"],
                         "accession": a["accession"],
-                        "drug_class": a["pheno"].get("class", a["cls"]),
+                        # `or` not .get(default): a phenotype row whose Class
+                        # column is present but BLANK must also fall back to
+                        # the file-name class, not ship drug_class "" (which
+                        # then reads as an "unknown" class in every report)
+                        "drug_class": a["pheno"].get("class") or a["cls"],
                         "phenotype": a["pheno"].get("phenotype", ""),
                         "mechanism": a["pheno"].get("mechanism", ""),
                         "pmids": a["pheno"].get("pmids", ""),

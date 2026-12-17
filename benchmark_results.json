@@ -1,13 +1,13 @@
 {
  "tool": "PathoShield 3.0.0",
- "generated": "2026-12-17T15:37:43+00:00",
+ "generated": "2026-12-17T15:48:21+00:00",
  "results": [
   {
    "key": "pNDM-JN02_ndm1",
    "label": "pNDM-JN02 (KM210088)",
    "bp": 41084,
-   "sec": 7.7,
-   "gene_seconds": 7.6,
+   "sec": 7.4,
+   "gene_seconds": 7.31,
    "expected": [
     "blaNDM-1",
     "aph(3')-VI"
@@ -32,8 +32,8 @@
    "key": "pEK499_esbl",
    "label": "pEK499 (NC_013122)",
    "bp": 117536,
-   "sec": 28.5,
-   "gene_seconds": 28.49,
+   "sec": 28.7,
+   "gene_seconds": 28.68,
    "expected": [
     "blaCTX-M",
     "blaTEM",
@@ -82,8 +82,8 @@
    "key": "pOXA48_oxa48",
    "label": "pOXA-48 (NZ_CP124814)",
    "bp": 63589,
-   "sec": 8.2,
-   "gene_seconds": 8.08,
+   "sec": 7.6,
+   "gene_seconds": 7.49,
    "expected": [
     "blaOXA-48"
    ],
@@ -99,14 +99,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.07
+   "point_seconds": 0.08
   },
   {
    "key": "SCCmec_T2_mecA",
    "label": "SCCmec T2 (LC946664)",
    "bp": 34785,
-   "sec": 30.6,
-   "gene_seconds": 30.54,
+   "sec": 28.6,
+   "gene_seconds": 28.57,
    "expected": [
     "mecA",
     "ant(4')-Ia",
@@ -128,14 +128,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.05
+   "point_seconds": 0.02
   },
   {
    "key": "pVANA_vanA",
    "label": "pACA-S-CCP522.4 (NZ_CP200476)",
    "bp": 62059,
-   "sec": 18.0,
-   "gene_seconds": 17.94,
+   "sec": 26.1,
+   "gene_seconds": 26.01,
    "expected": [
     "vanA",
     "erm(B)"
@@ -154,14 +154,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.06
+   "point_seconds": 0.08
   },
   {
    "key": "k12_control",
    "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
    "bp": 60000,
-   "sec": 3.1,
-   "gene_seconds": 3.02,
+   "sec": 6.3,
+   "gene_seconds": 6.21,
    "expected": [],
    "detected": [],
    "matched": [],
@@ -171,7 +171,7 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.06
+   "point_seconds": 0.08
   }
  ]
 }

@@ -255,6 +255,39 @@ def test_engine_smoke():
     for line in rep["by_class"]:
         assert isinstance(line["drugs"], list) and isinstance(line["genes"], list)
 
+
+def test_blank_class_falls_back_to_file_class():
+    """A phenotype row whose Class column is present but blank must fall back
+    to the .fsa file-name class: .get(key, default) does NOT fire on an
+    empty-string value, so the hit used to ship drug_class "" and read as an
+    unknown class in every report."""
+    import types
+    allele = {"name": "blankcls_1_ABCDEF", "family": "blankcls", "gene": "blankcls_1",
+              "accession": "ABCDEF",
+              "seq": ("ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
+                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"),
+              "cls": "aminoglycoside",
+              "pheno": {"class": "", "phenotype": "gentamicin", "mechanism": "",
+                        "pmids": ""}}
+    fam_index = {"blankcls": [0]}
+    refdb = types.SimpleNamespace(family_index=fam_index, alleles=[allele])
+    genome = ("TTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTT"
+              "TTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTT")
+    recs = [("g1", genome + allele["seq"] + genome)]
+    gi = GenomeIndex(recs)
+    hits, _ = detect_alleles(gi, refdb)
+    det = [h for h in hits if h["call"] == "detected"]
+    assert det, hits
+    assert all(h["drug_class"] == "aminoglycoside" for h in det), \
+        [h["drug_class"] for h in det]
+
+
 def test_by_class_merges_casing():
     """The same drug in two casings is one drug in the by-class summary."""
     hits = [{"call": "detected", "gene": "gyrA", "phenotype": "Ciprofloxacin", "drug_class": "quinolone"},
@@ -355,7 +388,8 @@ if __name__ == "__main__":
                test_is_critical_vanhax,
                test_canonical_kmers_strand_invariant,
                test_genome_index_finds_every_kmer_both_strands,
-               test_read_fasta_digit_only_record_dropped):
+               test_read_fasta_digit_only_record_dropped,
+               test_blank_class_falls_back_to_file_class):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
