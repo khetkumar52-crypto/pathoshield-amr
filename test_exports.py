@@ -130,6 +130,19 @@ def test_read_gzip_capped_refuses_bomb():
     assert app._read_gzip_capped(path, 1000) is None        # below cap: refused
     assert app._read_gzip_capped(path, 1 << 20) == payload  # above cap: full text
 
+def test_gzip_cap_counts_bytes_not_chars():
+    """The decompression cap is in bytes; a multi-byte-encoded file must not
+    slip past it because a text-mode read only counted characters."""
+    import gzip as gz, tempfile as tf
+    path = os.path.join(tf.mkdtemp(), "wide.fa.gz")
+    with gz.open(path, "wt", encoding="utf-8") as fh:
+        fh.write(">" + "\u00e9" * 6 + "\n")          # 6 chars, 12 UTF-8 bytes
+    assert app._read_gzip_capped(path, 10) is None      # 12 bytes > cap 10
+    with gz.open(path, "wt", encoding="utf-8") as fh:
+        fh.write(">" + "\u00e9" * 4 + "\n")          # 10 bytes == cap, allowed
+    assert app._read_gzip_capped(path, 10) is not None
+
+
 def test_locate_payload_tolerates_stray_files():
     """A wrapper archive with a README beside the payload folder still validates."""
     import tempfile as tf
@@ -631,7 +644,8 @@ if __name__ == "__main__":
                test_fmt_loc_and_shorten, test_csv_tab_guard,
                test_pmid_links_no_inner_digits, test_pmid_links_still_links,
                test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
-               test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
+               test_read_gzip_capped_refuses_bomb,
+               test_gzip_cap_counts_bytes_not_chars, test_locate_payload_tolerates_stray_files,
                test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_ensure_dbs_keeps_old_db_when_swap_fails,
                test_csv_species_ref_injection_guarded,

@@ -219,14 +219,16 @@ def load_refdb(species):
 def _read_gzip_capped(path, cap_bytes):
     """Decompress gzip text in chunks, refusing anything past cap_bytes. Reading
     the whole archive in one fh.read() trusted the 40 MB compressed-size check
-    while a decompression bomb (highly repetitive FASTA) expands 100x+."""
+    while a decompression bomb (highly repetitive FASTA) expands 100x+. The cap
+    counts real decompressed BYTES: a text-mode read returns characters, and a
+    multi-byte-encoded file slips ~4x past a character-counted cap."""
     chunks, total = [], 0
     with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
         while True:
             chunk = fh.read(1 << 20)
             if not chunk:
                 break
-            total += len(chunk)
+            total += len(chunk.encode("utf-8"))
             if total > cap_bytes:
                 return None
             chunks.append(chunk)
