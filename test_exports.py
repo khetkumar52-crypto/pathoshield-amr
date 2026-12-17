@@ -548,6 +548,52 @@ def test_machinery_survives_missing_scan_key():
 
 
 
+def test_finish_screen_survives_renderer_crash():
+    """A crash in the export/render tail must return the error card, not escape
+    run_screen as a raw component error (flaw 378)."""
+    def boom(report):
+        raise RuntimeError("boom")
+    orig = app.render_results
+    app.render_results = boom
+    try:
+        html, out_paths, secs = app._finish_screen(SAMPLE, SAMPLE, 0.0, 0.0, 0.0, 0.0)
+    finally:
+        app.render_results = orig
+    assert "ps-error" in html and "could not be assembled" in html, html[:200]
+    assert out_paths is None and secs == ""
+
+
+def test_finish_screen_writer_crash_cleans_written_files():
+    """A writer that dies mid-tail must leave NO orphan report files behind."""
+    before = {f for f in os.listdir(tempfile.gettempdir())
+              if f.startswith("pathoshield_report_")}
+    def bad(report, meta, path):
+        raise IOError("disk full")
+    orig_csv, orig_render = app._write_csv, app.render_results
+    app._write_csv = bad
+    try:
+        html, out_paths, secs = app._finish_screen(SAMPLE, SAMPLE, 0.0, 0.0, 0.0, 0.0)
+    finally:
+        app._write_csv, app.render_results = orig_csv, orig_render
+    after = {f for f in os.listdir(tempfile.gettempdir())
+             if f.startswith("pathoshield_report_")}
+    assert not (after - before), f"orphan report files left: {sorted(after - before)}"
+    assert "ps-error" in html and out_paths is None and secs == ""
+
+
+def test_finish_screen_success_writes_three_files():
+    """The happy path still writes JSON + CSV + TXT and returns real paths."""
+    html, out_paths, secs = app._finish_screen(SAMPLE, SAMPLE, 0.5, 1.0, 2.0, 3.0)
+    try:
+        assert out_paths is not None and len(out_paths) == 3
+        assert all(os.path.exists(p) for p in out_paths)
+        assert [p.rsplit(".", 1)[-1] for p in out_paths] == ["json", "csv", "txt"]
+        assert secs == "6.5s" and "ps-wrap" in html
+    finally:
+        for p in out_paths:
+            os.unlink(p)
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -695,7 +741,10 @@ if __name__ == "__main__":
                test_dedupe_loci_promoted_hit_dropped_when_kept_outranks,
                test_txt_partial_threshold_line_matches_engine_rule,
                test_html_partial_explainer_uses_reporting_floor,
-               test_reference_db_reads_bom_phenotype_table):
+               test_reference_db_reads_bom_phenotype_table,
+               test_finish_screen_survives_renderer_crash,
+               test_finish_screen_writer_crash_cleans_written_files,
+               test_finish_screen_success_writes_three_files):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

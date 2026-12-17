@@ -552,20 +552,51 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     report.update(meta)
     progress(1.0, desc="Done")
 
+    return _finish_screen(report, meta, t_db, t_index, t_alleles, t_point)
+
+
+def _finish_screen(report, meta, t_db, t_index, t_alleles, t_point):
+    """Write the three export files and render the results page.
+
+    Detection errors are caught upstream, but everything AFTER them (the JSON/
+    CSV/TXT writers, the prune pass, the HTML renderer) used to run uncaught:
+    one failure there escaped run_screen, the Space showed a raw component
+    error instead of the error card, and the half-written report files stayed
+    on disk as orphans. Failures here now return the error card and delete
+    every file this call wrote, so no broken half-report is ever offered as a
+    download."""
     stamp = (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "Z"
              + "-" + uuid.uuid4().hex[:6])
     out_paths = []
-    for suffix, writer in (("json", None), ("csv", _write_csv), ("txt", _write_txt)):
-        p = os.path.join(tempfile.gettempdir(),
-                         f"pathoshield_report_{stamp}.{suffix}")
-        if suffix == "json":
-            with open(p, "w") as fh:
-                fh.write(json.dumps(report, indent=1, default=str))
-        else:
-            writer(report, meta, p)
-        out_paths.append(p)
-    _prune_report_files(tempfile.gettempdir(), "pathoshield_report_", keep=30)
-    html = render_results(report)
+    wrote = []
+    try:
+        for suffix, writer in (("json", None), ("csv", _write_csv), ("txt", _write_txt)):
+            p = os.path.join(tempfile.gettempdir(),
+                             f"pathoshield_report_{stamp}.{suffix}")
+            wrote.append(p)      # before the write: a half-written file gets cleaned too
+            if suffix == "json":
+                with open(p, "w") as fh:
+                    fh.write(json.dumps(report, indent=1, default=str))
+            else:
+                writer(report, meta, p)
+        out_paths = wrote
+        _prune_report_files(tempfile.gettempdir(), "pathoshield_report_", keep=30)
+        html = render_results(report)
+    except Exception as e:
+        for p in wrote:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        brief = re.sub(r"(?<!\w)/(?:[\w.\-]+/)+[\w.\-]+", "<path>",
+                       f"{type(e).__name__}: {e}")
+        print(f"[PathoShield] report finishing error: {brief}")
+        return _error_card(
+            "The screen itself finished, but building the report files or the "
+            f"results page failed ({brief}). Your sequence was screened fine; "
+            "try again, and if it keeps failing please open an issue on the "
+            "GitHub repo with the file description.",
+            title="The report could not be assembled")
     total_secs = t_db + t_index + t_alleles + t_point
     secs = f"{total_secs:.1f}s" if total_secs < 10 else f"{total_secs:.0f}s"
     return html, out_paths, secs
