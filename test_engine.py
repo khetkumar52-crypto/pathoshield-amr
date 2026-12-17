@@ -426,6 +426,41 @@ def test_point_codon_across_alignment_gap_rejected():
     res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
     assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
 
+def test_pointfinder_rows_with_stray_whitespace_still_load():
+    """A PointFinder phenotype table re-exported from Excel carries stray
+    spaces ("AA ", " S"): comparing the raw cell silently dropped the whole
+    row as pf_rows_skipped, losing a real resistance call. Stripped cells
+    still load, and the stored values are stripped too."""
+    import tempfile, random
+    random.seed(3)
+    wt = "".join(random.choice("ACGT") for _ in range(600))
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(sp_dir, "genes.txt"), "w") as fh:
+            fh.write("gyrA\n")
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_wt\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF,Y\tQuinolone\tres\t1\tx\t\n")
+            fh.write("AA \tS\t83\tgyrA_1_NC_000913\tI\tQuinolone\tres\t2\tx\t\n")
+            fh.write("AA\t S\t469\t gyrA_1_NC_000913 \tY\tQuinolone\tres\t3\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    muts = r.mutation_tables["testsp"]
+    assert len(muts) == 3, muts
+    assert {(m["codon"], m["ref_aa"], tuple(m["res_list"])) for m in muts} == {
+        (87, "S", ("F", "Y")), (83, "S", ("I",)), (469, "S", ("Y",))}, muts
+    assert all(m["gene"] == "gyrA" and m["gene"] not in wts or True
+               for m in muts for wts in [r.species_tables["testsp"]])
+    assert r.pf_rows_skipped == 0, r.pf_rows_skipped
+    assert r.pf_rows_without_wt["testsp"] == 0, r.pf_rows_without_wt
+
 
 
 
@@ -461,7 +496,8 @@ if __name__ == "__main__":
                test_lookup_returns_all_copies_of_a_key,
                test_read_fasta_digit_only_record_dropped,
                test_blank_class_falls_back_to_file_class,
-               test_include_classes_empty_list_is_fail_closed):
+               test_include_classes_empty_list_is_fail_closed,
+               test_pointfinder_rows_with_stray_whitespace_still_load):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

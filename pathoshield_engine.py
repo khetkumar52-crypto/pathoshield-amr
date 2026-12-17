@@ -396,28 +396,32 @@ class ReferenceDB:
                         f"{', '.join(sorted(missing_pf))}; the bundled PointFinder "
                         "phenotype table looks wrong or replaced.")
                 for _, row in pf.iterrows():
-                    if row.get("TypeGene", "AA") != "AA":
+                    # strip() on every compared field: a table re-exported from
+                    # Excel carries stray spaces ("AA ", " S"), and comparing the
+                    # raw cell silently dropped the whole row as pf_rows_skipped,
+                    # losing a real resistance call
+                    if str(row.get("TypeGene", "AA")).strip() != "AA":
                         self.pf_rows_skipped += 1
                         continue
-                    if row.get("Ref_codon", "") not in _AA_LETTERS:
+                    if str(row.get("Ref_codon", "")).strip() not in _AA_LETTERS:
                         # 'ins' rows and nucleotide insertions: not codon-level
                         self.pf_rows_skipped += 1
                         continue
-                    acc = row.get("Gene_accession", "")
+                    acc = str(row.get("Gene_accession", "")).strip()
                     gene = acc.split("_")[0] if acc else ""
                     digits = re.findall(r"\d+", row["Codon_pos"])
                     muts.append({
                         "gene": gene,
-                        "acc": row.get("Gene_accession", ""),
+                        "acc": acc,
                         # first integer only: a range like "3-5" must not become 35
                         "codon": int(digits[0]) if digits else 0,
-                        "ref_aa": row["Ref_codon"],
-                        "res_aa": row["Res_codon"],
+                        "ref_aa": str(row["Ref_codon"]).strip(),
+                        "res_aa": str(row["Res_codon"]).strip(),
                         "res_list": [a.strip() for a in row["Res_codon"].split(",") if a.strip()],
-                        "class": row.get("Class", ""),
-                        "phenotype": row["Phenotype"],
-                        "pmids": row.get("PMID", ""),
-                        "notes": row.get("Notes", ""),
+                        "class": str(row.get("Class", "")).strip(),
+                        "phenotype": str(row["Phenotype"]).strip(),
+                        "pmids": str(row.get("PMID", "")).strip(),
+                        "notes": str(row.get("Notes", "")).strip(),
                     })
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
