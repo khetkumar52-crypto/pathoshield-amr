@@ -208,6 +208,9 @@ class ReferenceDB:
         return family, gene, accession
 
     def _load_resfinder(self, refdb_dir, include_classes):
+        if not os.path.isdir(refdb_dir):
+            raise ValueError(f"ResFinder directory {refdb_dir} does not exist; the reference "
+                             "database looks missing or unpacked to the wrong place")
         if include_classes is not None:
             known = {f[:-4] for f in os.listdir(refdb_dir)
                      if f.endswith(".fsa") and f != "all.fsa"}
@@ -245,9 +248,6 @@ class ReferenceDB:
                 "mechanism": row["Mechanism of resistance"].strip(),
                 "pmids": row["PMID"].strip(),
             }
-        if not os.path.isdir(refdb_dir):
-            raise ValueError(f"ResFinder directory {refdb_dir} does not exist; the reference "
-                             "database looks missing or unpacked to the wrong place")
         fsa_files = sorted(f for f in os.listdir(refdb_dir) if f.endswith(".fsa")
                            and f != "all.fsa")
         seen_names = set()
@@ -702,6 +702,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
             kept = survivors
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
+             "genome_bp_indexed": int(genome_index.total_bp),
              "families_without_genome_hits": len(families) - len(fam_positions),
              "alleles_shortlisted": len(shortlisted_ids),
              "clusters_skipped": clusters_skipped,
@@ -957,7 +958,7 @@ def interpret(hits, mutations):
     lines = []
     by_class = defaultdict(list)
     for h in detected:
-        by_class[h["drug_class"] or "unknown"].append(h)
+        by_class[h.get("drug_class") or "unknown"].append(h)
     for cls, hs in sorted(by_class.items()):
         drugs = sorted({d.strip() for h in hs for d in h["phenotype"].split(",") if d.strip()})
         genes = sorted({h["gene"] for h in hs})

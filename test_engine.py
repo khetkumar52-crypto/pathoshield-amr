@@ -33,7 +33,6 @@ def test_read_fasta_empty_record_dropped():
 def test_parse_allele_name_two_part():
     """A two-part header (gene_accession, no allele number) must keep the
     accession out of the gene name."""
-    import pathoshield_engine as eng
     fam, gene, acc = ReferenceDB.parse_allele_name("vanH_XX999999")
     assert gene == "vanH" and acc == "XX999999", (fam, gene, acc)
     fam2, gene2, acc2 = ReferenceDB.parse_allele_name("vanH")
@@ -42,7 +41,6 @@ def test_parse_allele_name_two_part():
 def test_parse_allele_name_digit_two_part():
     """A two-part header whose second part is all digits carries an allele
     number, not an accession (aadD_2 has no accession at all)."""
-    import pathoshield_engine as eng
     fam, gene, acc = ReferenceDB.parse_allele_name("aadD_2")
     assert (fam, gene, acc) == ("aadD", "aadD", ""), (fam, gene, acc)
 
@@ -136,6 +134,48 @@ def test_is_critical():
     assert is_critical("blaOXA-23") and is_critical("tet(X4)")
     assert not is_critical("blaTEM-1")
 
+def test_parse_allele_name_multi_digit_family():
+    fam, gene, acc = ReferenceDB.parse_allele_name("blaCTX-M-15_1_AB012345")
+    assert (fam, gene, acc) == ("blaCTX-M", "blaCTX-M-15", "AB012345")
+
+def test_revcomp_empty():
+    assert revcomp("") == ""
+
+def test_dedupe_empty_list():
+    assert dedupe_mutations([]) == []
+
+def test_interpret_empty():
+    rep = interpret([], [])
+    for key in ("detected", "partial", "critical", "low_confidence", "by_class", "mutations"):
+        assert key in rep and rep[key] == [], key
+
+def test_fmt_loc_string_coords():
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    assert appmod.fmt_loc({"contig": "c1", "start": "10", "end": "90"}) == "c1:? (?)"
+
+def test_db_complete_at_bare_pfdb(tmpdir="/tmp/r3_pftest"):
+    import shutil, tempfile
+    import app as appmod
+    _db_complete_at = appmod._db_complete_at
+    d = tempfile.mkdtemp(prefix="ps_pf_")
+    try:
+        os.makedirs(os.path.join(d, "docs"))
+        assert not _db_complete_at(d, "pfdb")          # bare docs/ is not a pfdb
+        os.makedirs(os.path.join(d, "escherichia_coli"))
+        open(os.path.join(d, "escherichia_coli", "phenotypes.txt"), "w").write("x")
+        assert _db_complete_at(d, "pfdb")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+def test_allele_kmers_short_seq():
+    from pathoshield_engine import allele_kmers, K
+    assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
+
+def test_is_critical_case_insensitive():
+    assert is_critical("MCR-1") and is_critical("VanA") and is_critical("MECA")
+
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")
@@ -174,7 +214,11 @@ if __name__ == "__main__":
                # they could rot silently
                test_parse_allele_name_two_part, test_revcomp_iupac,
                test_read_fasta_iupac_and_gaps, test_dedupe_codon_key,
-               test_dedupe_idempotent_codon):
+               test_dedupe_idempotent_codon,
+               test_parse_allele_name_multi_digit_family, test_revcomp_empty,
+               test_dedupe_empty_list, test_interpret_empty,
+               test_fmt_loc_string_coords, test_db_complete_at_bare_pfdb,
+               test_allele_kmers_short_seq, test_is_critical_case_insensitive):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

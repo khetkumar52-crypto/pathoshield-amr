@@ -62,6 +62,35 @@ def test_fmt_loc_and_shorten():
     assert len(short) <= 140 and short.endswith("&hellip;"), short
     assert appmod._shorten("") == ""
 
+def test_pmid_links_cap():
+    """More than four PMIDs collapse into a '+N more' tooltip."""
+    html = app._pmid_links("11111111; 22222222; 33333333; 44444444; 55555555")
+    assert html.count("pubmed.ncbi.nlm.nih.gov") == 4
+    assert "+1 more" in html
+
+def test_drug_chips_empty():
+    assert app._drug_chips("") == ""
+    assert app._drug_chips(None) == ""
+    assert "ps-drug" in app._drug_chips("ciprofloxacin, levofloxacin")
+
+def test_bar_clamps():
+    html = app._bar(150, "#f00")
+    assert "100.0%" in html
+    html = app._bar(-5, "#f00")
+    assert "0.0%" in html
+
+def test_shorten_boundary():
+    assert app._shorten("x" * 140) == "x" * 140
+    assert app._shorten("x" * 141).endswith("&hellip;")
+
+def test_pmid_links_empty():
+    assert app._pmid_links("") == ""
+    assert app._pmid_links(None) == ""
+
+def test_cite_html_middot():
+    html = app._cite_html("A 2012, J; B 2016, J")
+    assert "&middot;" in html and "A 2012, J" in html
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -77,6 +106,51 @@ def test_error_card_title():
     html, paths, secs = app._error_card("db problem", title="The reference databases could not be prepared")
     assert "The reference databases could not be prepared" in html
     assert paths is None and secs == ""
+
+def test_app_screen_smoke():
+    """Full pipeline through the app's run_screen on the demo plasmid: the meta
+    assembly, the three exports and the rendered page all build without error
+    (skipped when the databases are not extracted, like the engine smoke)."""
+    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
+        print("  (refdb/pfdb not extracted; skipping app screen smoke)")
+        return
+    if not os.path.exists("assets/demo_pmcr1.fasta"):
+        print("  (assets/demo_pmcr1.fasta missing; skipping app screen smoke)")
+        return
+    text = open("assets/demo_pmcr1.fasta", encoding="utf-8").read()
+    html, paths, secs = app.run_screen(text, "escherichia_coli",
+                                       source_name="smoke", progress=lambda *a, **k: None)
+    assert html and "ps-wrap" in html
+    assert paths and all(os.path.exists(p) for p in paths)
+    for p in paths:
+        os.unlink(p)                     # the temp reports are the test's own litter
+    assert secs.endswith("s")
+
+def test_csv_strand_not_corrupted():
+    """The injection guard must touch only free-text columns: every real
+    minus-strand hit exported as "'-" before this fix."""
+    s = dict(SAMPLE)
+    s["detected"] = [dict(SAMPLE["detected"][0], strand="-")]
+    s["mutations"] = [dict(SAMPLE["mutations"][0])]
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(s, s, p)
+        with open(p, encoding="utf-8-sig") as fh:
+            rows = list(csv.reader(fh))
+    assert rows[1][15] == "-", rows[1][15]
+    assert rows[1][4] == "99.2" and rows[1][11] == "10"   # numbers untouched
+
+def test_csv_contig_name_still_guarded():
+    """A contig name comes from the user's own FASTA header, so it keeps the
+    formula-injection guard."""
+    s = dict(SAMPLE)
+    s["detected"] = [dict(SAMPLE["detected"][0], contig="=SUM(A1)")]
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(s, s, p)
+        with open(p, encoding="utf-8-sig") as fh:
+            body = fh.read()
+    assert "'=SUM(A1)" in body
 
 def test_csv_tab_guard():
     # a leading tab is also a spreadsheet formula hook
@@ -125,7 +199,8 @@ if __name__ == "__main__":
                test_txt_carries_thresholds_names_and_timestamp,
                # these two were written but never wired in, so they could rot
                test_fmt_loc_and_shorten, test_csv_tab_guard,
-               test_render_smoke, test_error_card_title):
+               test_render_smoke, test_error_card_title, test_app_screen_smoke,
+               test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

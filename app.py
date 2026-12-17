@@ -194,6 +194,14 @@ def _write_csv(report, meta, path):
         w.writerow(["call", "gene", "allele", "accession", "identity_pct",
                     "coverage_pct", "drug_class", "phenotype", "mechanism", "pmids",
                     "contig", "start", "end", "codon_start", "codon_end", "strand"])
+        # the injection guard covers only free-text columns: strand is always
+        # '+' or '-' from the engine's enum and the numeric columns are numbers,
+        # so guarding them corrupted every minus-strand row into "'-"
+        TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10)
+
+        def guarded(row):
+            return [str(_csv_safe(c)) if i in TEXT_COLS else str(c)
+                    for i, c in enumerate(row)]
         for call, group in (("detected", report.get("detected", [])),
                             ("partial", report.get("partial", []))):
             for h in group:
@@ -201,7 +209,7 @@ def _write_csv(report, meta, path):
                        h["identity_pct"], h["coverage_pct"], h["drug_class"],
                        h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
                        h["contig"], h["start"], h["end"], "", "", h["strand"]]
-                w.writerow([_csv_safe(c) for c in row])
+                w.writerow(guarded(row))
         for m in report.get("mutations", []):
             row = ["point_mutation", m["gene"], m.get("change", ""),
                    m.get("gene_ref", ""), m.get("identity_pct", ""),
@@ -209,7 +217,7 @@ def _write_csv(report, meta, path):
                    m.get("phenotype", ""), m.get("notes", ""), _csv_pmids(m.get("pmids", "")),
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
                    m.get("codon_start", ""), m.get("codon_end", ""), ""]
-            w.writerow([_csv_safe(c) for c in row])
+            w.writerow(guarded(row))
 
 def _write_txt(report, meta, path):
     L = []
@@ -352,9 +360,9 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         return _error_card("The Space ran out of memory screening this input. "
                            "Try a smaller plasmid or contig subset first.")
     except Exception as e:
-        print(f"[PathoShield] unexpected engine error: {type(e).__name__}: {e}")
         brief = re.sub(r"(?<!\w)/(?:[\w.\-]+/)+[\w.\-]+", "<path>",
                        f"{type(e).__name__}: {e}")
+        print(f"[PathoShield] unexpected engine error: {brief}")
         return _error_card(f"The screening engine hit an unexpected error ({brief}). "
                            "If this input is a normal plasmid/genome FASTA, please open an "
                            "issue on the GitHub repo with the file description.")
@@ -762,7 +770,11 @@ def render_results(r):
                  + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
                     if r.get("contigs_too_short_to_index") else "")
                  + (f" {r.get('db_alleles_skipped', 0)} database entries skipped (short, N-heavy or duplicate)."
-                    if r.get("db_alleles_skipped") else ""))
+                    if r.get("db_alleles_skipped") else "")
+                 + (f" Note: the index counted {r['scan'].get('genome_bp_indexed'):,} bp but the input "
+                    f"carries {r['genome_bp']:,} bp."
+                    if r.get("scan", {}).get("genome_bp_indexed") not in (None, r.get("genome_bp"))
+                    else ""))
     pst = r.get("point_stats", {}) or {}
     if pst:
         machinery += (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
@@ -781,7 +793,9 @@ def render_results(r):
                          f" {pst.get('codons_untranslatable', 0)} untranslatable;"
                          f" {pst.get('genes_attempted', 0)} wild-type gene(s) attempted."
                          if pst.get('codons_read_wildtype') or pst.get('codons_outside_alignment')
-                         or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable') else ""))
+                         or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable') else "")
+                      + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
+                         f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):
         machinery += f" Note: {r['point_mode_note']}."
     extras.append(
@@ -876,6 +890,9 @@ EXAMPLES = {
         "label": "Full clinical isolate - E. hormaechei TV1575ECL (5.2 Mb)",
         "species": "escherichia_coli",
         "expected": "18 resistance-gene families incl. blaCTX-M-15 (takes about 1 min)",
+        # PointFinder ships no E. hormaechei table; E. coli is the closest
+        # bundled species and the example's species choice is deliberate
+        "species_note": "point-mutation table: closest bundled species (E. coli)",
     },
 }
 
