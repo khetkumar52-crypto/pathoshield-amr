@@ -94,40 +94,74 @@ def _locate_payload(tmp, target):
     return usable[0] if len(usable) == 1 else None
 
 def ensure_dbs():
-    """Extract bundled reference databases on first boot. Returns (ok, problem).
+    """Extract bundled reference databases on first boot.
+
+    Returns (ok, problem, pfdb_ok, pfdb_problem). A broken or missing
+    PointFinder archive only costs the point-mutation scan: the acquired-gene
+    scan runs on ResFinder alone, so pfdb trouble degrades the scan instead of
+    failing the whole screen. Only a ResFinder failure returns ok=False.
 
     Extraction happens in a temp directory and is validated before anything is
     moved into place, so a corrupt or partially extracted archive can never
     leave a half-built refdb/ or pfdb/ that later boots would trust. A wrapper
     directory inside the archive is tolerated; the payload is located either way.
     """
+    pfdb_ok, pfdb_problem = True, ""
     for archive, target in (("assets/refdb.tar.gz", REFDB), ("assets/pfdb.tar.gz", PFDB)):
         if os.path.isdir(target) and _db_complete_at(target, target):
             continue
+        fail = None
         if not os.path.exists(archive):
-            return False, f"{archive} is missing from the Space."
-        tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
-        try:
-            shutil.unpack_archive(archive, tmp)
-            root = _locate_payload(tmp, target)
-            if root is None:
-                return False, (f"{archive} did not contain a usable {target} database "
-                               "(its manifest or species tables are missing).")
-            staged = target + ".new"
-            shutil.rmtree(staged, ignore_errors=True)
-            shutil.move(root, staged)      # stage beside the target first: a move
-            shutil.rmtree(target, ignore_errors=True)   # failure then leaves the old db intact
-            shutil.move(staged, target)
-        except Exception as xe:
-            return False, (f"{archive} is present but could not be extracted "
-                           f"({type(xe).__name__}). The archive looks corrupt; rebuild it "
-                           "from refdb/ or pfdb/ and re-commit.")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-    return True, ""
+            fail = f"{archive} is missing from the Space."
+        else:
+            tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
+            try:
+                shutil.unpack_archive(archive, tmp)
+                root = _locate_payload(tmp, target)
+                if root is None:
+                    fail = (f"{archive} did not contain a usable {target} database "
+                            "(its manifest or species tables are missing).")
+                else:
+                    staged = target + ".new"
+                    shutil.rmtree(staged, ignore_errors=True)
+                    shutil.move(root, staged)      # stage beside the target first: a move
+                    shutil.rmtree(target, ignore_errors=True)   # failure then leaves the old db intact
+                    shutil.move(staged, target)
+            except Exception as xe:
+                fail = (f"{archive} is present but could not be extracted "
+                        f"({type(xe).__name__}). The archive looks corrupt; rebuild it "
+                        "from refdb/ or pfdb/ and re-commit.")
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        if fail is None:
+            continue
+        if target == REFDB:
+            return False, fail, False, ""
+        pfdb_ok, pfdb_problem = False, fail
+    return True, "", pfdb_ok, pfdb_problem
 
 _refdb_cache = {}
 _refdb_lock = threading.Lock()
+
+def refdb_cache_has(species):
+    """True when this exact species set is already loaded, so the caller can
+    report a cache hit from state instead of guessing from timing."""
+    key = tuple(sorted(species))
+    with _refdb_lock:
+        return key in _refdb_cache
+
+def _prune_report_files(directory, prefix, keep=30):
+    """Keep only the newest `keep` report files: a long-lived Space otherwise
+    accumulates one JSON/CSV/TXT triple per run until its disk fills."""
+    try:
+        files = [os.path.join(directory, f) for f in os.listdir(directory)
+                 if f.startswith(prefix)]
+        files.sort(key=os.path.getmtime, reverse=True)
+        for stale in files[keep:]:
+            os.remove(stale)
+        return max(0, len(files) - keep)
+    except OSError:
+        return 0
 
 def load_refdb(species):
     key = tuple(sorted(species))
@@ -314,7 +348,7 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     """Screen FASTA text; returns (results_html, report_files, runtime_text)."""
     if progress is None:              # a fresh Progress per call, never a module-level shared one
         progress = gr.Progress()
-    dbs_ok, dbs_problem = ensure_dbs()
+    dbs_ok, dbs_problem, pfdb_ok, pfdb_problem = ensure_dbs()
     if not dbs_ok:
         return _error_card(
             "PathoShield could not prepare its reference databases: " + dbs_problem,
@@ -353,8 +387,15 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     n_ambiguous = total_bp - sum(s.count(c) for _, s in contigs for c in "ACGT")
     pct_amb = 100.0 * n_ambiguous / total_bp
 
+    # a broken PointFinder archive skips the point scan without touching the
+    # acquired-gene scan, which needs only ResFinder
+    if not pfdb_ok:
+        species, point_mode = [], "skipped"
+        point_mode_note = ("the PointFinder database could not be prepared (" + pfdb_problem +
+                           "), so the point-mutation scan was skipped; the "
+                           "acquired-gene scan is unaffected")
     # species choice: one table (fast), all tables (slow), or an unrecognized value (skip)
-    if species_choice in PF_SPECIES:
+    elif species_choice in PF_SPECIES:
         species, point_mode, point_mode_note = [species_choice], "one", ""
     elif species_choice:
         species, point_mode = [], "skipped"
@@ -363,10 +404,12 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     else:
         species, point_mode, point_mode_note = list(PF_SPECIES), "all", ""
     progress(0.05, desc="Loading reference databases ...")
+    # read BEFORE the load: a wall-clock guess cannot tell a cache hit from a
+    # fast warm disk, so the flag comes from the cache itself
+    db_cached = refdb_cache_has(species)
     t_db = time.time()
     refdb = load_refdb(species)
     t_db = time.time() - t_db
-    db_cached = t_db < 0.05
 
     t_index = time.time()
     try:
@@ -462,6 +505,7 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         else:
             writer(report, meta, p)
         out_paths.append(p)
+    _prune_report_files(tempfile.gettempdir(), "pathoshield_report_", keep=30)
     html = render_results(report)
     total_secs = t_db + t_index + t_alleles + t_point
     secs = f"{total_secs:.1f}s" if total_secs < 10 else f"{total_secs:.0f}s"

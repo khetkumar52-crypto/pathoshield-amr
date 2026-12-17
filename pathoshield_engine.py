@@ -979,7 +979,13 @@ def interpret(hits, mutations):
     for h in detected:
         by_class[h.get("drug_class") or "unknown"].append(h)
     for cls, hs in sorted(by_class.items()):
-        drugs = sorted({d.strip() for h in hs for d in h["phenotype"].split(",") if d.strip()})
+        seen_d = {}
+        for h in hs:
+            for d in h["phenotype"].split(","):
+                d = d.strip()
+                if d and d.lower() not in seen_d:
+                    seen_d[d.lower()] = d   # the same drug in two casings is one drug
+        drugs = sorted(seen_d.values(), key=str.lower)
         genes = sorted({h["gene"] for h in hs})
         lines.append({"drug_class": cls, "drugs": drugs, "genes": genes})
     mutations = sorted(mutations, key=lambda m: (m.get("gene", ""), m.get("codon", 0),

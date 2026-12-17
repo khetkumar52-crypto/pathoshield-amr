@@ -139,6 +139,48 @@ def test_locate_payload_tolerates_stray_files():
     assert app._locate_payload(tmp, "refdb") == payload
     assert app._locate_payload(tf.mkdtemp(), "refdb") is None
 
+def test_prune_report_files_keeps_newest():
+    """Old report files are pruned so a long-lived Space cannot fill its disk."""
+    import tempfile as tf
+    d = tf.mkdtemp()
+    for i in range(5):
+        p = os.path.join(d, f"pathoshield_report_{i}.json")
+        open(p, "w").write("x")
+        os.utime(p, (1000 + i, 1000 + i))
+    removed = app._prune_report_files(d, "pathoshield_report_", keep=2)
+    left = sorted(os.listdir(d))
+    assert removed == 3
+    assert left == ["pathoshield_report_3.json", "pathoshield_report_4.json"]
+
+def test_ensure_dbs_degrades_when_pfdb_corrupt():
+    """A corrupt PointFinder archive skips the point scan; ResFinder still loads."""
+    import tarfile, tempfile as tf, shutil as sh
+    base = tf.mkdtemp()
+    old_cwd = os.getcwd()
+    try:
+        os.makedirs(os.path.join(base, "assets", "refdb-src"))
+        open(os.path.join(base, "assets", "refdb-src", "phenotypes.txt"), "w").close()
+        with tarfile.open(os.path.join(base, "assets", "refdb.tar.gz"), "w:gz") as tar:
+            tar.add(os.path.join(base, "assets", "refdb-src"), arcname="refdb")
+        open(os.path.join(base, "assets", "pfdb.tar.gz"), "wb").write(b"not a tar archive")
+        os.chdir(base)
+        ok, problem, pfdb_ok, pfdb_problem = app.ensure_dbs()
+        assert ok is True and problem == ""
+        assert pfdb_ok is False and "could not be extracted" in pfdb_problem
+        assert os.path.isfile(os.path.join(base, "refdb", "phenotypes.txt"))
+    finally:
+        os.chdir(old_cwd)
+        sh.rmtree(base, ignore_errors=True)
+
+def test_refdb_cache_reorder_shares_one_db():
+    """The same species set in a different order must reuse the cached DB."""
+    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
+        return
+    db1 = app.load_refdb(["escherichia_coli", "staphylococcus_aureus"])
+    db2 = app.load_refdb(["staphylococcus_aureus", "escherichia_coli"])
+    assert db1 is db2
+    assert db1.pf_species_requested == sorted(db1.pf_species_requested)
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -250,6 +292,8 @@ if __name__ == "__main__":
                test_pmid_links_no_inner_digits, test_pmid_links_still_links,
                test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
                test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
+               test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
+               test_refdb_cache_reorder_shares_one_db,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

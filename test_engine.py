@@ -220,6 +220,14 @@ def test_engine_smoke():
     for line in rep["by_class"]:
         assert isinstance(line["drugs"], list) and isinstance(line["genes"], list)
 
+def test_by_class_merges_casing():
+    """The same drug in two casings is one drug in the by-class summary."""
+    hits = [{"call": "detected", "gene": "gyrA", "phenotype": "Ciprofloxacin", "drug_class": "quinolone"},
+            {"call": "detected", "gene": "parC", "phenotype": "ciprofloxacin", "drug_class": "quinolone"}]
+    rep = interpret(hits, [])
+    line = [l for l in rep["by_class"] if l["drug_class"] == "quinolone"][0]
+    assert line["drugs"] == ["Ciprofloxacin"], line["drugs"]
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
@@ -238,7 +246,7 @@ if __name__ == "__main__":
                test_fmt_loc_string_coords, test_db_complete_at_bare_pfdb,
                test_allele_kmers_short_seq, test_is_critical_case_insensitive,
                test_read_fasta_crlf, test_cluster_positions_empty,
-               test_dedupe_drug_class_merge):
+               test_dedupe_drug_class_merge, test_by_class_merges_casing):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
