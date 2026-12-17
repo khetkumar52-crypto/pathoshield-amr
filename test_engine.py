@@ -279,6 +279,16 @@ def test_read_fasta_duplicate_names_still_unique_and_cheap():
     assert names == ["dup", "dup.2", "dup.3", "only"], names
 
 
+
+def test_is_critical_vanhax():
+    # the bundled CGE table stores the whole vanA operon as its merged VanHAX
+    # record; without this, the vanA plasmid example lost its CRITICAL badge
+    assert is_critical("VanHAX")
+    assert is_critical("vanhax")
+    assert is_critical("vanA")
+    assert not is_critical("vanC")
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
@@ -304,7 +314,8 @@ if __name__ == "__main__":
                test_dedupe_substring_notes_kept, test_is_critical_oxa_set,
                test_is_critical_list,
                test_read_fasta_header_description_not_glued,
-               test_read_fasta_duplicate_names_still_unique_and_cheap):
+               test_read_fasta_duplicate_names_still_unique_and_cheap,
+               test_is_critical_vanhax):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

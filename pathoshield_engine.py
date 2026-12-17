@@ -959,9 +959,11 @@ CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 def is_critical(gene):
     """True for WHO critical-priority markers: carbapenemases and colistin genes,
     plus gram-positive anchors (mecA/mecC, vanA/vanB, optrA/poxtA/cfr) and tet(X4)."""
+    # "vanhax" too: the bundled CGE table stores the whole vanA operon as its
+    # merged VanHAX record, and without it the vanA plasmid lost its CRITICAL badge
     g = gene.lower()
     return (g.startswith(("blandm", "blakpc", "blavim", "blaimp", "mcr-"))
-            or g in ("vana", "vanb", "meca", "mecc", "optra", "poxta", "cfr", "tet(x4)")
+            or g in ("vana", "vanb", "vanhax", "meca", "mecc", "optra", "poxta", "cfr", "tet(x4)")
             or g in CARBAPENEM_OXA_LOWER)
 
 def dedupe_mutations(muts):
