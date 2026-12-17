@@ -163,7 +163,14 @@ def _prune_report_files(directory, prefix, keep=30):
     try:
         files = [os.path.join(directory, f) for f in os.listdir(directory)
                  if f.startswith(prefix)]
-        files.sort(key=os.path.getmtime, reverse=True)
+        # a file vanishing between listdir and getmtime must not kill the
+        # whole prune pass: treat the vanished file as oldest (0)
+        def _mtime(p):
+            try:
+                return os.path.getmtime(p)
+            except OSError:
+                return 0.0
+        files.sort(key=_mtime, reverse=True)
         for stale in files[keep:]:
             os.remove(stale)
         return max(0, len(files) - keep)
