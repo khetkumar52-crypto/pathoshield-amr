@@ -266,7 +266,8 @@ def _write_csv(report, meta, path):
         w = csv.writer(fh)
         w.writerow(["call", "gene", "allele", "accession", "identity_pct",
                     "coverage_pct", "drug_class", "phenotype", "mechanism", "pmids",
-                    "contig", "start", "end", "codon_start", "codon_end", "strand"])
+                    "contig", "start", "end", "codon_start", "codon_end", "strand",
+                    "species_ref"])
         # the injection guard covers only free-text columns: strand is always
         # '+' or '-' from the engine's enum and the numeric columns are numbers,
         # so guarding them corrupted every minus-strand row into "'-"
@@ -284,7 +285,7 @@ def _write_csv(report, meta, path):
                 row = [call, h["gene"], h["allele"], h.get("accession", ""),
                        h["identity_pct"], h["coverage_pct"], h["drug_class"],
                        h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
-                       h["contig"], h["start"], h["end"], "", "", h["strand"]]
+                       h["contig"], h["start"], h["end"], "", "", h["strand"], ""]
                 w.writerow(guarded(row))
         for m in report.get("mutations", []):
             row = ["point_mutation", m["gene"], m.get("change", ""),
@@ -292,7 +293,8 @@ def _write_csv(report, meta, path):
                    m.get("coverage_pct", ""), m.get("drug_class", ""),
                    m.get("phenotype", ""), m.get("notes", ""), _csv_pmids(m.get("pmids", "")),
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
-                   m.get("codon_start", ""), m.get("codon_end", ""), ""]
+                   m.get("codon_start", ""), m.get("codon_end", ""), "",
+                   m.get("species_ref", "")]
             w.writerow(guarded(row))
 
 def _write_txt(report, meta, path):

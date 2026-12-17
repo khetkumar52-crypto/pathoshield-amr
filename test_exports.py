@@ -41,7 +41,8 @@ def test_csv_row_alignment():
         with open(p, encoding="utf-8-sig") as fh:
             rows = list(csv.reader(fh))
     header = rows[0]
-    assert len(header) == 16, header
+    assert len(header) == 17, header
+    assert header[-1] == "species_ref"                     # engine's species_ref is exported
     for r in rows[1:]:
         assert len(r) == len(header), (header, r)
     mut_row = rows[2]
@@ -50,6 +51,7 @@ def test_csv_row_alignment():
     assert mut_row[13] == "580" and mut_row[14] == "582"   # codon columns stay aligned
     gene_row = rows[1]
     assert gene_row[13] == "" and gene_row[14] == ""       # gene rows blank the codon cols
+    assert gene_row[16] == ""                              # species_ref is mutation-only
 
 def test_fmt_loc_and_shorten():
     """fmt_loc survives missing optional fields; _shorten truncates with a tooltip."""

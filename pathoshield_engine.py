@@ -946,7 +946,8 @@ def dedupe_mutations(muts):
             for p in re.split(r",\s*", mu["phenotype"]):
                 p = p.strip()
                 if p and p not in have:
-                    out[key]["phenotype"] += ", " + p
+                    cur = out[key]["phenotype"]
+                    out[key]["phenotype"] = (cur + ", " + p) if cur else p
                     have.add(p)
             have_c = {c.strip() for c in out[key].get("drug_class", "").split(",")}
             for c in (x.strip() for x in re.split(r",\s*", mu.get("drug_class", ""))):
