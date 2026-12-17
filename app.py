@@ -575,7 +575,11 @@ def _finish_screen(report, meta, t_db, t_index, t_alleles, t_point):
                              f"pathoshield_report_{stamp}.{suffix}")
             wrote.append(p)      # before the write: a half-written file gets cleaned too
             if suffix == "json":
-                with open(p, "w") as fh:
+                # encoding pinned like the CSV/TXT writers: open() without an
+                # encoding follows the machine's locale, so on a cp1252 host a
+                # non-ASCII contig name (or database string) either mojibake'd
+                # the JSON or killed the export with UnicodeEncodeError
+                with open(p, "w", encoding="utf-8") as fh:
                     fh.write(json.dumps(report, indent=1, default=str))
             else:
                 writer(report, meta, p)

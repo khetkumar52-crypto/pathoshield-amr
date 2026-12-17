@@ -594,6 +594,33 @@ def test_finish_screen_success_writes_three_files():
             os.unlink(p)
 
 
+def test_json_export_pins_utf8_regardless_of_locale():
+    """The JSON writer must pin encoding='utf-8': with the host locale at
+    cp1252, open() without an encoding either mojibakes or crashes on a
+    non-ASCII contig name (flaw 379)."""
+    import json as _json
+    import locale as _locale
+    rep = dict(SAMPLE)
+    rep["detected"] = [dict(SAMPLE["detected"][0], contig="متحور_1")]
+    orig = _locale.getpreferredencoding
+    _locale.getpreferredencoding = lambda *a, **k: "cp1252"
+    try:
+        html, out_paths, secs = app._finish_screen(rep, rep, 0.0, 0.0, 0.0, 0.0)
+    finally:
+        _locale.getpreferredencoding = orig
+    try:
+        assert out_paths is not None and len(out_paths) == 3, html[:200]
+        with open(out_paths[0], encoding="utf-8") as fh:
+            back = _json.load(fh)
+        assert back["detected"][0]["contig"] == "متحور_1"
+    finally:
+        for p in out_paths or []:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -744,7 +771,8 @@ if __name__ == "__main__":
                test_reference_db_reads_bom_phenotype_table,
                test_finish_screen_survives_renderer_crash,
                test_finish_screen_writer_crash_cleans_written_files,
-               test_finish_screen_success_writes_three_files):
+               test_finish_screen_success_writes_three_files,
+               test_json_export_pins_utf8_regardless_of_locale):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
