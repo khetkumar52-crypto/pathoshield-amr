@@ -494,14 +494,11 @@ class GenomeIndex:
         self.total_bp = sum(len(s) for _, s in contigs)
 
     def lookup(self, query_hashes):
-        """Return (key_idx, pos, cidx) arrays for each matching query k-mer.
-        K-mers matching more than MAX_POS_PER_KMER positions are dropped as
-        low-complexity noise, and a k-mer repeated thousands of times inside
-        the query itself is dropped too. Note: for each matched key this
-        returns the FIRST stored position (earliest contig, then earliest
-        offset, thanks to the stable sort), never all copies; candidates are
-        re-scored by alignment later, so multi-copy loci are still checked
-        through their other, unique k-mers."""
+        """Return (key_idx, pos, cidx) arrays for every stored position of
+        each matching query k-mer. K-mers matching more than
+        MAX_POS_PER_KMER positions are dropped as low-complexity noise, and
+        a k-mer repeated thousands of times inside the query itself is
+        dropped too."""
         if len(query_hashes) == 0 or len(self.keys) == 0:
             return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int32)
         qi = np.searchsorted(self.keys, query_hashes)
@@ -515,14 +512,35 @@ class GenomeIndex:
             # from the searchsorted boundaries.
             lo = np.searchsorted(self.keys, query_hashes[idx], side="left")
             hi = np.searchsorted(self.keys, query_hashes[idx], side="right")
-            idx = idx[(hi - lo) <= MAX_POS_PER_KMER]
+            keep = (hi - lo) <= MAX_POS_PER_KMER
+            idx, lo, hi = idx[keep], lo[keep], hi[keep]
             # pathological query guard: the same k-mer repeated thousands of
             # times inside one allele sequence (assembler artifact) must not
             # flood the seed list either
-            uq, inv = np.unique(query_hashes[idx], return_inverse=True)
-            cnt = np.bincount(inv)
-            idx = idx[cnt[inv] <= MAX_POS_PER_KMER]
-        return idx, self.pos[qi_c[idx]], self.cidx[qi_c[idx]]
+            if idx.size:
+                _, inv = np.unique(query_hashes[idx], return_inverse=True)
+                cnt = np.bincount(inv)
+                keep = cnt[inv] <= MAX_POS_PER_KMER
+                idx, lo, hi = idx[keep], lo[keep], hi[keep]
+        if idx.size == 0:
+            return (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64),
+                    np.zeros(0, dtype=np.int32))
+        # emit EVERY stored position of each matched key, not just the first.
+        # The old first-position-only lookup left every copy of a gene beyond
+        # the earliest contig with zero seeds, so an identical plasmid +
+        # chromosome copy pair (or a duplicated integron cassette) reported
+        # one locus and silently dropped the rest.
+        counts = hi - lo
+        total = int(counts.sum())
+        key_idx = np.repeat(idx, counts)
+        starts = np.zeros(len(counts), dtype=np.int64)
+        np.cumsum(counts[:-1], out=starts[1:])
+        delta = np.ones(total, dtype=np.int64)
+        delta[0] = lo[0]
+        if len(counts) > 1:
+            delta[starts[1:]] = lo[1:] - (hi[:-1] - 1)
+        seq_idx = np.cumsum(delta)
+        return key_idx, self.pos[seq_idx], self.cidx[seq_idx]
 
 def allele_kmers(seq, stride=1):
     codes = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
@@ -671,7 +689,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         for ai in idxs:
             allele = refdb.alleles[ai]
             km = allele_kmers(allele["seq"], stride=1)   # full density: the ranking metric must not miss seeds
-            m = genome_index.lookup(km)[0].size
+            # distinct matched k-mers, not total copies: the ranking metric
+            # must stay independent of how many genome copies an allele has
+            m = np.unique(genome_index.lookup(km)[0]).size
             scored.append((m, ai))
         # rank by seed count, then by allele name so ties are reproducible no
         # matter the order the database happened to load in

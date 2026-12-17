@@ -855,6 +855,36 @@ def test_reference_db_reads_bom_phenotype_table():
     assert ph and ph["class"] == "colistin", rdb.phenotypes
 
 
+def test_identical_multicopy_loci_both_reported():
+    """An identical gene copy on a second contig must be reported too. The old
+    lookup handed every copy beyond the earliest contig zero seeds, so a
+    plasmid + chromosome copy pair of the same resistance gene reported one
+    locus and silently dropped the rest."""
+    import numpy as np
+    from pathoshield_engine import ReferenceDB, GenomeIndex, detect_alleles
+    if not os.path.isdir("refdb"):
+        print("  (refdb not extracted; skipping multicopy screen)")
+        return
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=[])
+    cands = [a for a in db.alleles if 700 <= len(a["seq"]) <= 1000
+             and all(c in "ACGT" for c in a["seq"])]
+    cands.sort(key=lambda a: -len(a["seq"]))
+    al = cands[0]
+    rng = np.random.default_rng(7)
+    def backbone(n):
+        return "".join(rng.choice(list("ACGT")) for _ in range(n))
+    contigs = [("plasmid", backbone(400) + al["seq"] + backbone(400)),
+               ("chromosome", backbone(400) + al["seq"] + backbone(400))]
+    gi = GenomeIndex(contigs)
+    hits, stats = detect_alleles(gi, db)
+    fam = [h for h in hits if h["gene_family"] == al["family"]]
+    assert len(fam) == 2, [(h["contig"], h["call"]) for h in fam]
+    assert {h["contig"] for h in fam} == {"plasmid", "chromosome"}
+    assert all(h["call"] == "detected" for h in fam), \
+        [(h["contig"], h["call"]) for h in fam]
+
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -900,7 +930,8 @@ if __name__ == "__main__":
                test_db_load_failure_returns_clean_error_card,
                test_db_load_memory_error_returns_memory_card,
                test_read_upload_normalizes_non_path_payloads,
-               test_upload_name_tolerates_payload_shapes):
+               test_upload_name_tolerates_payload_shapes,
+               test_identical_multicopy_loci_both_reported):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

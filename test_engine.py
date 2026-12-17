@@ -373,6 +373,24 @@ def test_genome_index_finds_every_kmer_both_strands():
 
 
 
+def test_lookup_returns_all_copies_of_a_key():
+    """A k-mer present on two contigs must yield TWO lookup entries, one per
+    copy. The old first-position-only lookup gave every copy beyond the
+    earliest contig zero seeds, so identical multi-copy loci (a plasmid and a
+    chromosome copy of the same gene) went unreported."""
+    import numpy as np
+    from pathoshield_engine import GenomeIndex, allele_kmers
+    rng = np.random.default_rng(11)
+    flank = "".join(rng.choice(list("ACGT"), size=30))
+    w = "".join(rng.choice(list("ACGT"), size=15))
+    h = int(allele_kmers(w)[0])
+    gi = GenomeIndex([("a", flank + w), ("b", flank + w)])
+    idx, pos, cidx = gi.lookup(np.array([h], dtype=np.uint64))
+    assert len(idx) == 2, (len(idx), pos, cidx)
+    assert set(int(x) for x in pos) == {30}, pos
+    assert set(int(x) for x in cidx) == {0, 1}, cidx
+
+
 def test_read_fasta_digit_only_record_dropped():
     # a header whose only "sequence" is digits/gap chars joins to an empty
     # string: it must be dropped (not committed as a 0-bp contig) and must not
@@ -440,6 +458,7 @@ if __name__ == "__main__":
                test_is_critical_vanhax,
                test_canonical_kmers_strand_invariant,
                test_genome_index_finds_every_kmer_both_strands,
+               test_lookup_returns_all_copies_of_a_key,
                test_read_fasta_digit_only_record_dropped,
                test_blank_class_falls_back_to_file_class,
                test_include_classes_empty_list_is_fail_closed):
