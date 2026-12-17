@@ -185,8 +185,13 @@ def read_fasta(path_or_text, is_path=True):
             # sequence commits its name, so an empty record never burns the
             # clean base name for the record that follows it
             if name is not None and chunks:
-                contigs.append((name, "".join(chunks)))
-                used_names.add(name)
+                seq = "".join(chunks)
+                # a record whose lines were only digits/gap chars joins to an
+                # empty string: it is an empty record and must not be committed
+                # (or it would burn its clean base name and pollute the counts)
+                if seq:
+                    contigs.append((name, seq))
+                    used_names.add(name)
             # parse the ORIGINAL header line: the whitespace-stripped copy has
             # the id and its free-text description glued together, so
             # ">contig_1 Escherichia coli plasmid" used to become the contig
@@ -209,17 +214,11 @@ def read_fasta(path_or_text, is_path=True):
             text = line.upper().translate(_STRIP_TABLE)
             chunks.append(_NOT_IUPAC.sub("N", text))
     if name is not None and chunks:
-        contigs.append((name, "".join(chunks)))
-        used_names.add(name)
+        seq = "".join(chunks)
+        if seq:               # same digit/gap-only rule as the mid-loop flush
+            contigs.append((name, seq))
+            used_names.add(name)
     return contigs
-
-def _unique_name(base, used):
-    """base, then base.2, base.3, ... the first suffix not in use."""
-    n = 2
-    while f"{base}.{n}" in used:
-        n += 1
-    return f"{base}.{n}"
-
 
 def write_fasta(path, records, width=70):
     """Write records as a wrapped FASTA file (default 70 columns)."""

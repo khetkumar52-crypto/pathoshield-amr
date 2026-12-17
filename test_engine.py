@@ -316,6 +316,16 @@ def test_genome_index_finds_every_kmer_both_strands():
         assert cidx.min() == 0 and pos.min() >= 0 and pos.max() <= len(seq) - 15
 
 
+
+def test_read_fasta_digit_only_record_dropped():
+    # a header whose only "sequence" is digits/gap chars joins to an empty
+    # string: it must be dropped (not committed as a 0-bp contig) and must not
+    # burn its clean base name for the record that follows
+    from pathoshield_engine import read_fasta
+    seqs = read_fasta(">a\n12345\n---\n>b\nACGTACGTAA\n>c\nGGTTAACC\n", is_path=False)
+    assert [n for n, _ in seqs] == ["b", "c"], seqs
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
@@ -344,7 +354,8 @@ if __name__ == "__main__":
                test_read_fasta_duplicate_names_still_unique_and_cheap,
                test_is_critical_vanhax,
                test_canonical_kmers_strand_invariant,
-               test_genome_index_finds_every_kmer_both_strands):
+               test_genome_index_finds_every_kmer_both_strands,
+               test_read_fasta_digit_only_record_dropped):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
