@@ -480,7 +480,9 @@ class GenomeIndex:
             # complementing A<->T and C<->G is (3 - code) for ACGT, then reverse
             codes_r = np.where(codes <= 3, 3 - codes, codes)[::-1]
             pr, badr = _pack_kmers(codes_r)
-            # Q[i] = reverse-strand kmer hash for fwd position i
+            # Q[i] = reverse-strand kmer hash for fwd window i: pr holds the
+            # revcomp hashes of fwd windows n-K..0, so pr[::-1][i] is window i's
+            # own revcomp partner
             q = pr[::-1].copy()
             bad = badf | badr[::-1].copy()
             canon = np.minimum(pf, q)
@@ -535,7 +537,7 @@ def allele_kmers(seq, stride=1):
         return np.zeros(0, dtype=np.uint64)
     codes_r = np.where(codes <= 3, 3 - codes, codes)[::-1]
     pr, badr = _pack_kmers(codes_r)
-    q = pr[::-1].copy()
+    q = pr[::-1].copy()   # pr[::-1][i] is fwd window i's own revcomp hash
     bad = bad | badr[::-1].copy()
     canon = np.minimum(packed, q)
     canon[bad] = 0

@@ -289,6 +289,33 @@ def test_is_critical_vanhax():
     assert not is_critical("vanC")
 
 
+
+def test_canonical_kmers_strand_invariant():
+    # a canonical k-mer key must be identical for a sequence and its reverse
+    # complement; the old pairing mixed two different windows per key
+    import numpy as np
+    from pathoshield_engine import allele_kmers, revcomp
+    rng = np.random.default_rng(42)
+    seq = "".join(rng.choice(list("ACGT"), size=400))
+    a = np.sort(allele_kmers(seq))
+    b = np.sort(allele_kmers(revcomp(seq)))
+    assert a.size > 0 and np.array_equal(a, b), (a.size, b.size)
+
+def test_genome_index_finds_every_kmer_both_strands():
+    # every valid seed of an allele must hit a genome built from that allele,
+    # on the plus strand and on a revcomp'd genome
+    import numpy as np
+    from pathoshield_engine import GenomeIndex, allele_kmers, revcomp
+    rng = np.random.default_rng(7)
+    seq = "".join(rng.choice(list("ACGT"), size=300))
+    for contig_seq in (seq, revcomp(seq)):
+        gi = GenomeIndex([("c1", contig_seq)])
+        q = allele_kmers(seq)
+        idx, pos, cidx = gi.lookup(q)
+        assert len(idx) == len(q), (contig_seq[:12], len(idx), len(q))
+        assert cidx.min() == 0 and pos.min() >= 0 and pos.max() <= len(seq) - 15
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
@@ -315,7 +342,9 @@ if __name__ == "__main__":
                test_is_critical_list,
                test_read_fasta_header_description_not_glued,
                test_read_fasta_duplicate_names_still_unique_and_cheap,
-               test_is_critical_vanhax):
+               test_is_critical_vanhax,
+               test_canonical_kmers_strand_invariant,
+               test_genome_index_finds_every_kmer_both_strands):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
