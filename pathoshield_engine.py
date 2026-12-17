@@ -70,6 +70,57 @@ def _hit_rank(h):
     coverage. Callers compare with > so a strictly better call replaces an
     earlier one and equal calls keep their first position."""
     return (_CALL_TIER[h["call"]], h["identity_pct"], h["coverage_pct"])
+def _dedupe_loci(hits):
+    """Keep the best call per genomic locus. Same gene family merges on any
+    overlap; different families must overlap >=50% of the shorter span
+    (co-located distinct genes in integrons/transposons must both survive).
+    Returns (kept, loci_deduped)."""
+    kept = []
+    loci_deduped = 0
+    for h in hits:
+        drop_i = None
+        for i, k in enumerate(kept):
+            if k["contig"] != h["contig"]:
+                continue
+            ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
+            if ov <= 0:
+                continue
+            shorter = min(h["end"] - h["start"], k["end"] - k["start"])
+            if h["gene_family"] == k["gene_family"] or (shorter and ov >= 0.5 * shorter):
+                drop_i = i
+                break
+        if drop_i is None:
+            kept.append(h)
+            continue
+        loci_deduped += 1
+        if _hit_rank(h) <= _hit_rank(kept[drop_i]):
+            continue          # the kept call outranks h: h simply dies
+        # h takes the slot, then the overlap is re-checked BOTH ways. The
+        # promoted hit may dominate other kept entries, and a kept entry may in
+        # turn dominate the promoted hit: the old code compared h against only
+        # the FIRST overlap, so a higher-ranked kept locus h never met could
+        # keep living beside a call it should have replaced.
+        old = kept[drop_i]
+        kept[drop_i] = h
+        survivors, h_dominated = [], False
+        for k in kept:
+            if k is h:
+                survivors.append(k)
+                continue
+            if k["contig"] == h["contig"]:
+                ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
+                shorter = min(h["end"] - h["start"], k["end"] - k["start"])
+                if ov > 0 and shorter and (h["gene_family"] == k["gene_family"] or ov >= 0.5 * shorter):
+                    if _hit_rank(k) < _hit_rank(h):
+                        continue      # dominated by the promoted hit: drop it
+                    h_dominated = True  # k outranks h: the slot goes back
+            survivors.append(k)
+        if h_dominated:
+            kept[drop_i] = old    # revert: the old call stays, h is dropped
+        else:
+            kept = survivors
+    return kept, loci_deduped
+
 # Full IUPAC complement: A<->T, C<->G, U->A, R<->Y, K<->M, W->W, S->S,
 # V<->B, H<->D, N->N. The old table mapped only ACGT+N, so revcomp left
 # R/Y/B/D/H/K/M/S/V/W untouched, which is not the complement and could
@@ -688,45 +739,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                 elif best is not None:
                     regions_below_identity += 1
 
-    # dedupe: keep the best call per genomic locus. Same gene family merges on any
-    # overlap; different families must overlap >=50% of the shorter span (co-located
-    # distinct genes in integrons/transposons must both survive).
+    # dedupe: keep the best call per genomic locus (see _dedupe_loci)
     hits.sort(key=lambda h: (h["contig"], h["start"]))
-    kept = []
-    for h in hits:
-        drop_i = None
-        for i, k in enumerate(kept):
-            if k["contig"] != h["contig"]:
-                continue
-            ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
-            if ov <= 0:
-                continue
-            shorter = min(h["end"] - h["start"], k["end"] - k["start"])
-            if h["gene_family"] == k["gene_family"] or (shorter and ov >= 0.5 * shorter):
-                drop_i = i
-                break
-        if drop_i is None:
-            kept.append(h)
-        else:
-            loci_deduped += 1
-        if drop_i is not None and _hit_rank(h) > _hit_rank(kept[drop_i]):
-            kept[drop_i] = h
-            # the promoted hit may now dominate other kept entries: re-check them
-            # (the old code stopped after one swap, leaving a dominated call alive)
-            survivors = []
-            for k in kept:
-                if k is h:
-                    survivors.append(k)
-                    continue
-                if k["contig"] == h["contig"]:
-                    ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
-                    shorter = min(h["end"] - h["start"], k["end"] - k["start"])
-                    if (ov > 0 and shorter
-                            and (h["gene_family"] == k["gene_family"] or ov >= 0.5 * shorter)
-                            and _hit_rank(k) < _hit_rank(h)):
-                        continue      # dominated by the promoted hit: drop it
-                survivors.append(k)
-            kept = survivors
+    kept, loci_deduped = _dedupe_loci(hits)
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
              "genome_bp_indexed": int(genome_index.total_bp),

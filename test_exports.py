@@ -474,6 +474,51 @@ def test_rebuild_dbs_skips_dotfiles():
     assert any(n.endswith("phenotypes.txt") for n in names), names
 
 
+
+def _mk_hit(fam, call, ident, start, end, contig="c1", gene="g"):
+    return {"gene_family": fam, "gene": gene, "allele": "a", "accession": "X",
+            "identity_pct": ident, "coverage_pct": 100.0, "contig": contig,
+            "start": start, "end": end, "call": call}
+
+def test_dedupe_loci_same_family_any_overlap_merges():
+    from pathoshield_engine import _dedupe_loci
+    a = _mk_hit("fam1", "partial", 80.0, 0, 100)
+    b = _mk_hit("fam1", "detected", 95.0, 50, 150)
+    kept, n = _dedupe_loci([a, b])
+    assert n == 1 and len(kept) == 1 and kept[0] is b, (n, kept)
+
+def test_dedupe_loci_different_families_half_overlap_rule():
+    from pathoshield_engine import _dedupe_loci
+    a = _mk_hit("fam1", "partial", 80.0, 0, 100)
+    # 50% overlap of the shorter span: different families merge at the line
+    b = _mk_hit("fam2", "detected", 95.0, 50, 150)
+    kept, n = _dedupe_loci([a, b])
+    assert n == 1 and len(kept) == 1 and kept[0] is b, (n, kept)
+    # just under the line: co-located distinct genes both survive
+    c = _mk_hit("fam2", "detected", 95.0, 55, 155)
+    kept2, n2 = _dedupe_loci([a, c])
+    assert n2 == 0 and len(kept2) == 2, (n2, kept2)
+
+def test_dedupe_loci_promoted_hit_replaces_lower_ranked():
+    from pathoshield_engine import _dedupe_loci
+    a = _mk_hit("fam1", "partial", 80.0, 0, 100)
+    h = _mk_hit("fam1", "detected", 95.0, 40, 140)
+    kept, n = _dedupe_loci([a, h])
+    assert n == 1 and kept == [h], (n, kept)
+
+def test_dedupe_loci_promoted_hit_dropped_when_kept_outranks():
+    # defence-in-depth: if the caller ever feeds overlapping kept candidates
+    # (the live pipeline sorts + keeps a disjoint set, so this cannot arise
+    # there), a promoted hit that a higher-ranked kept locus dominates must
+    # give the slot back instead of leaving two overlapping calls alive
+    from pathoshield_engine import _dedupe_loci
+    f = _mk_hit("fam2", "partial", 80.0, 5, 15)
+    g = _mk_hit("fam1", "detected", 99.0, 0, 4)
+    h = _mk_hit("fam1", "detected", 95.0, 3, 14)
+    kept, n = _dedupe_loci([f, g, h])
+    assert kept == [f, g] and n == 1, (n, kept)  # only h was deduped
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -497,7 +542,11 @@ if __name__ == "__main__":
                test_cite_html_escapes_before_separator,
                test_shorten_ellipsis_survives_escaping,
                test_machinery_survives_missing_scan_key,
-               test_rebuild_dbs_skips_dotfiles):
+               test_rebuild_dbs_skips_dotfiles,
+               test_dedupe_loci_same_family_any_overlap_merges,
+               test_dedupe_loci_different_families_half_overlap_rule,
+               test_dedupe_loci_promoted_hit_replaces_lower_ranked,
+               test_dedupe_loci_promoted_hit_dropped_when_kept_outranks):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
