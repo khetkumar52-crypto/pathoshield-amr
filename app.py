@@ -317,7 +317,8 @@ def _write_txt(report, meta, path):
                  % (best["allele"], best["identity_pct"], best["coverage_pct"]))
     for c in report.get("by_class", []):
         if isinstance(c, dict):
-            L.append("  %s: %s" % (c.get("drug_class", ""), ", ".join(c.get("genes", []))))
+            L.append("  %s: %s" % (c.get("drug_class", "") or "unknown class",
+                                    ", ".join(c.get("genes", []))))
         else:
             L.append("  %s" % c)
     if muts:
@@ -748,7 +749,8 @@ def render_results(r):
         by_class = [c for c in r.get("by_class", []) if isinstance(c, dict)]
         for c in by_class:
             plain.append(f'- Looks resistant to <b>{_esc(", ".join(c.get("drugs", [])) or "(see alleles)")}</b> '
-                         f'because of <b>{_esc(", ".join(c.get("genes", [])))}</b> ({_esc(c.get("drug_class", ""))}).')
+                         f'because of <b>{_esc(", ".join(c.get("genes", [])))}</b> '
+                         f'({_esc(c.get("drug_class", "") or "unknown class")}).')
     for m in muts[:6]:
         ph = m.get("phenotype", "") or "drug"
         plain.append(f'- A point mutation <b>{_esc(m["gene"])} {_esc(m.get("change", ""))}</b> is linked to '

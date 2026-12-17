@@ -286,6 +286,17 @@ def test_locate_payload_ambiguity_is_honest():
     finally:
         sh.rmtree(base, ignore_errors=True)
 
+def test_txt_unknown_class_named():
+    """A by-class row with no drug class printed '  : gene' with an empty
+    class name; the summary must say 'unknown class' instead."""
+    import tempfile as tf
+    rep = dict(SAMPLE, by_class=[{"drug_class": "", "genes": ["blaTEM-1"]}],
+               detected=[], partial=[], low_confidence=[], mutations=[])
+    p = os.path.join(tf.mkdtemp(), "r.txt")
+    app._write_txt(rep, SAMPLE, p)
+    body = open(p, encoding="utf-8").read()
+    assert "unknown class: blaTEM-1" in body, body
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -404,6 +415,7 @@ if __name__ == "__main__":
                test_readme_audit_links_resolve,
                test_rebuild_dbs_deterministic,
                test_locate_payload_ambiguity_is_honest,
+               test_txt_unknown_class_named,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()
