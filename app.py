@@ -53,6 +53,8 @@ SPECIES_LABELS = {
 }
 
 MAX_UPLOAD_MB = 40             # upload size guard
+MAX_DECOMPRESSED_MB = 200      # gzip cap: 40 MB of .gz can expand >100x, so the
+                               # decompressed text is capped before it eats the Space's RAM
 QUEUE_MAX = 8                  # gradio queue depth; requests past this are turned away
                                # (nothing already running is ever dropped)
 MAX_GENOME_BP = 40_000_000  # sequence size guard (plasmid/isolate screener, not a pangenome tool)
@@ -80,6 +82,17 @@ def _db_complete_at(root, target):
     return any(os.path.isfile(os.path.join(root, d, "phenotypes.txt"))
                for d in os.listdir(root))
 
+def _locate_payload(tmp, target):
+    """Where the usable database root sits inside a freshly extracted archive:
+    the extraction dir itself when complete, else its single usable
+    subdirectory. A wrapper archive that carries a README or LICENSE beside the
+    payload folder used to fail validation on the stray-file count alone."""
+    if _db_complete_at(tmp, target):
+        return tmp
+    usable = [os.path.join(tmp, d) for d in os.listdir(tmp)
+              if _db_complete_at(os.path.join(tmp, d), target)]
+    return usable[0] if len(usable) == 1 else None
+
 def ensure_dbs():
     """Extract bundled reference databases on first boot. Returns (ok, problem).
 
@@ -96,11 +109,8 @@ def ensure_dbs():
         tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
         try:
             shutil.unpack_archive(archive, tmp)
-            root = tmp
-            subs = os.listdir(tmp)
-            if subs and not _db_complete_at(tmp, target) and len(subs) == 1:
-                root = os.path.join(tmp, subs[0])
-            if not _db_complete_at(root, target):
+            root = _locate_payload(tmp, target)
+            if root is None:
                 return False, (f"{archive} did not contain a usable {target} database "
                                "(its manifest or species tables are missing).")
             staged = target + ".new"
@@ -124,8 +134,27 @@ def load_refdb(species):
     with _refdb_lock:
         if key not in _refdb_cache:
             _refdb_cache.clear()  # one live db at a time; memory matters on free CPU tiers
-            _refdb_cache[key] = ReferenceDB(REFDB, PFDB, pointfinder_species=species)
+            # sorted order: pf_species_requested then always mirrors the cache key,
+            # so two callers passing the same set in different orders share one
+            # record of what was requested instead of keeping whichever came first
+            _refdb_cache[key] = ReferenceDB(REFDB, PFDB, pointfinder_species=list(key))
         return _refdb_cache[key]
+
+def _read_gzip_capped(path, cap_bytes):
+    """Decompress gzip text in chunks, refusing anything past cap_bytes. Reading
+    the whole archive in one fh.read() trusted the 40 MB compressed-size check
+    while a decompression bomb (highly repetitive FASTA) expands 100x+."""
+    chunks, total = [], 0
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap_bytes:
+                return None
+            chunks.append(chunk)
+    return "".join(chunks)
 
 def read_upload(path):
     """FASTA from file upload: plain text or gzip (detected by content, not extension).
@@ -146,8 +175,11 @@ def read_upload(path):
         with open(path, "rb") as fh:
             magic = fh.read(2)
         if magic == b"\x1f\x8b":                 # gzip by content: a renamed .gz still parses
-            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            text = _read_gzip_capped(path, MAX_DECOMPRESSED_MB * 1_000_000)
+            if text is None:
+                return None, (f"That gzip file expands to more than {MAX_DECOMPRESSED_MB} MB of "
+                              "sequence text. Uncompress it, split the assembly, and upload "
+                              "one part at a time.")
         else:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
@@ -315,7 +347,10 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     # every IUPAC ambiguity code counts as ambiguous, not just N: R/Y/K/M...
     # are equally unreadable to the k-mer scanner. read_fasta uppercases, so a
     # single uppercase alphabet covers both cases.
-    n_ambiguous = sum(s.count(c) for _, s in contigs for c in "NRYSWKMBDHV")
+    # one C-speed pass per base letter instead of eleven: after read_fasta's
+    # cleanup the only letters left are ACGT plus IUPAC codes, so the ambiguous
+    # bases are exactly the bases that are NOT A, C, G or T
+    n_ambiguous = total_bp - sum(s.count(c) for _, s in contigs for c in "ACGT")
     pct_amb = 100.0 * n_ambiguous / total_bp
 
     # species choice: one table (fast), all tables (slow), or an unrecognized value (skip)
@@ -550,7 +585,7 @@ def _pmid_links(pmids, cap=4):
     exports. Accepts the same shapes the CSV writer accepts."""
     if isinstance(pmids, (list, tuple)):      # same input shapes the CSV writer accepts
         pmids = "; ".join(str(x) for x in pmids)
-    ids = re.findall(r"\d{6,9}", pmids or "")
+    ids = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids or "")   # boundaries: never a fake PMID from a longer digit run
     out = [f'<a href="https://pubmed.ncbi.nlm.nih.gov/{p}/" target="_blank" '
            f'rel="noopener noreferrer">PMID {p}</a>' for p in ids[:cap]]
     if len(ids) > cap:
@@ -667,6 +702,13 @@ def render_results(r):
         plain.insert(0, f'- <b style="color:#fecaca">Stop and pay attention:</b> {_esc(", ".join(h["gene"] for h in crit))} '
                         'means last-resort antibiotics (carbapenems, colistin, vancomycin, '
                         'methicillin, linezolid or tigecycline) may fail against this isolate.')
+    if part and not det and not muts:
+        if len(part) == 1:
+            plain.append("- One partial look-alike was found. It is usually a harmless relative "
+                         "of a resistance gene, and the collapsed table below lists it.")
+        else:
+            plain.append("- A few partial look-alikes were found; these are usually harmless relatives "
+                         "of resistance genes, but the collapsed table below lists every one.")
     if not plain:
         plain.append("- Nothing flagged. This looks like a susceptible profile at the genotype level, "
                      "but only a lab culture test (AST) can confirm that.")
@@ -761,9 +803,12 @@ def render_results(r):
     scan = r.get("scan", {}) or {}
     machinery = (f"Seeded {scan.get('families_with_seeds', '?')} of {scan.get('families_total', '?')} "
                  f"gene families; aligned {scan.get('alignments_done', '?')} allele-vs-region pairs "
+                 f"(each scored forward and reverse, {scan.get('alignments_run', '?')} alignments total) "
                  f"from {scan.get('alleles_shortlisted', '?')} shortlisted alleles; "
                  f"{scan.get('regions_skipped_too_large', 0)} region(s) skipped for size; "
-                 f"{scan.get('clusters_skipped', 0)} weak seed cluster(s) skipped; "
+                 f"{scan.get('clusters_skipped', 0)} seed cluster(s) skipped "
+                 f"({scan.get('clusters_skipped_too_few_seeds', 0)} too few seeds, "
+                 f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "
                  f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
                  f"(multi-copy genes report their best locus); "
                  f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."

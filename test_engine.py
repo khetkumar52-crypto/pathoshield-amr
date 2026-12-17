@@ -176,6 +176,24 @@ def test_allele_kmers_short_seq():
 def test_is_critical_case_insensitive():
     assert is_critical("MCR-1") and is_critical("VanA") and is_critical("MECA")
 
+def test_read_fasta_crlf():
+    recs = read_fasta(">x\r\nACGTACGTACGTACGT\r\n", is_path=False)
+    assert recs == [("x", "ACGTACGTACGTACGT")]
+
+def test_cluster_positions_empty():
+    from pathoshield_engine import _cluster_positions
+    assert _cluster_positions([], gap=100) == []
+
+def test_dedupe_drug_class_merge():
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "ciprofloxacin",
+            "drug_class": "quinolone", "pmids": "11111111", "notes": "",
+            "species_ref": "escherichia coli"}
+    twin = dict(base, drug_class="quinolone, fluoroquinolone",
+                species_ref="klebsiella pneumoniae")
+    out = dedupe_mutations([base, twin])
+    classes = [c.strip() for c in out[0]["drug_class"].split(",")]
+    assert "fluoroquinolone" in classes and classes.count("quinolone") == 1
+
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")
@@ -218,7 +236,9 @@ if __name__ == "__main__":
                test_parse_allele_name_multi_digit_family, test_revcomp_empty,
                test_dedupe_empty_list, test_interpret_empty,
                test_fmt_loc_string_coords, test_db_complete_at_bare_pfdb,
-               test_allele_kmers_short_seq, test_is_critical_case_insensitive):
+               test_allele_kmers_short_seq, test_is_critical_case_insensitive,
+               test_read_fasta_crlf, test_cluster_positions_empty,
+               test_dedupe_drug_class_merge):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

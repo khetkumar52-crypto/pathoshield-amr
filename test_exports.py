@@ -91,6 +91,54 @@ def test_cite_html_middot():
     html = app._cite_html("A 2012, J; B 2016, J")
     assert "&middot;" in html and "A 2012, J" in html
 
+def test_pmid_links_no_inner_digits():
+    """A long digit run (not a PMID) must not have a fake PMID carved out of its middle."""
+    html = app._pmid_links("assembly 1234567890123 note")
+    assert "pubmed.ncbi.nlm.nih.gov" not in html
+
+def test_pmid_links_still_links():
+    html = app._pmid_links("12345678")
+    assert "PMID 12345678" in html
+
+def test_ambiguous_count_fast_matches_loop():
+    """The 4-pass ACGT-subtraction counts exactly what the 11-pass loop counts."""
+    seqs = [("a", "ACGTNRYSWKMBDHVACGT"), ("b", "AAAA")]
+    total = sum(len(s) for _, s in seqs)
+    old_loop = sum(s.count(c) for _, s in seqs for c in "NRYSWKMBDHV")
+    fast = total - sum(s.count(c) for _, s in seqs for c in "ACGT")
+    assert old_loop == fast == 11   # NRYSWKMBDHV is 11 codes, not 10
+
+def test_render_singular_partial():
+    """One partial hit reads as one look-alike, not 'a few look-alikes'."""
+    row = {"gene": "gyrA", "allele": "gyrA_1_AB000000", "accession": "", "identity_pct": 80.0,
+           "coverage_pct": 95.0, "drug_class": "quinolone", "phenotype": "", "mechanism": "",
+           "pmids": "", "contig": "c1", "start": 1, "end": 100, "strand": "+"}
+    report = {**SAMPLE, "detected": [], "mutations": [], "critical": [], "partial": [row],
+              "low_confidence": []}
+    html = app.render_results(report)
+    assert "One partial look-alike" in html and "A few partial look-alikes" not in html
+
+def test_read_gzip_capped_refuses_bomb():
+    """A gzip that expands past the cap returns None instead of eating RAM."""
+    import gzip as gz, tempfile as tf
+    payload = "ACGT" * 1000          # 4000 chars of highly repetitive sequence
+    path = os.path.join(tf.mkdtemp(), "bomb.fa.gz")
+    with gz.open(path, "wt", encoding="utf-8") as fh:
+        fh.write(payload)
+    assert app._read_gzip_capped(path, 1000) is None        # below cap: refused
+    assert app._read_gzip_capped(path, 1 << 20) == payload  # above cap: full text
+
+def test_locate_payload_tolerates_stray_files():
+    """A wrapper archive with a README beside the payload folder still validates."""
+    import tempfile as tf
+    tmp = tf.mkdtemp()
+    payload = os.path.join(tmp, "refdb")
+    os.makedirs(payload)
+    open(os.path.join(payload, "phenotypes.txt"), "w").close()
+    open(os.path.join(tmp, "README.md"), "w").close()
+    assert app._locate_payload(tmp, "refdb") == payload
+    assert app._locate_payload(tf.mkdtemp(), "refdb") is None
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -199,6 +247,9 @@ if __name__ == "__main__":
                test_txt_carries_thresholds_names_and_timestamp,
                # these two were written but never wired in, so they could rot
                test_fmt_loc_and_shorten, test_csv_tab_guard,
+               test_pmid_links_no_inner_digits, test_pmid_links_still_links,
+               test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
+               test_read_gzip_capped_refuses_bomb, test_locate_payload_tolerates_stray_files,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

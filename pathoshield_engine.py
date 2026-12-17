@@ -65,9 +65,10 @@ _AA_LETTERS = set("ACDEFGHIKLMNPQRSTVWY")
 _CALL_TIER = {"detected": 2, "partial": 1, "low-confidence": 0}
 
 def _hit_rank(h):
-    """Sort rank for dedupe and for the final report order: better call tier
-    first, then identity desc, then coverage desc (identity wins ties so a
-    higher-quality call of the same tier sorts first)."""
+    """Sort rank for dedupe and for the final report order: higher tuple wins,
+    which means better call tier first, then higher identity, then higher
+    coverage. Callers compare with > so a strictly better call replaces an
+    earlier one and equal calls keep their first position."""
     return (_CALL_TIER[h["call"]], h["identity_pct"], h["coverage_pct"])
 # Full IUPAC complement: A<->T, C<->G, U->A, R<->Y, K<->M, W->W, S->S,
 # V<->B, H<->D, N->N. The old table mapped only ACGT+N, so revcomp left
@@ -587,7 +588,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     hits = []
     alignments_done = 0
     regions_skipped = 0
-    clusters_skipped = 0
+    clusters_skipped_seeds = 0
+    clusters_skipped_span = 0
     shortlisted_ids = set()
     loci_deduped = 0
     for fi, plist in fam_positions.items():
@@ -613,9 +615,11 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         for ci, positions_c in by_contig.items():
             for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
                 span = c1 - c0
-                if (cnt < MIN_FAMILY_SEEDS
-                        or span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD):
-                    clusters_skipped += 1
+                if cnt < MIN_FAMILY_SEEDS:
+                    clusters_skipped_seeds += 1
+                    continue
+                if span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
+                    clusters_skipped_span += 1
                     continue
                 seq = genome_index.contigs[ci][1]
                 lo = max(0, c0 - REGION_FLANK_GENE)
@@ -705,8 +709,13 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "genome_bp_indexed": int(genome_index.total_bp),
              "families_without_genome_hits": len(families) - len(fam_positions),
              "alleles_shortlisted": len(shortlisted_ids),
-             "clusters_skipped": clusters_skipped,
+             "clusters_skipped": clusters_skipped_seeds + clusters_skipped_span,
+             "clusters_skipped_too_few_seeds": clusters_skipped_seeds,
+             "clusters_skipped_too_wide": clusters_skipped_span,
              "alignments_done": alignments_done,
+             # each candidate pair is aligned forward AND reverse, so the true
+             # Smith-Waterman count is double the pair count
+             "alignments_run": 2 * alignments_done,
              "regions_skipped_too_large": regions_skipped,
              "seeds_looked_up": int(hash_cat.size),
              "loci_deduped": loci_deduped}
@@ -733,6 +742,8 @@ def detect_point_mutations(genome_index, refdb):
     codons_with_ambiguity = 0
     codons_untranslatable = 0
     codons_read_wildtype = 0
+    codons_zero_codon_rows = 0
+    codons_read_stop = 0
     genes_no_kmers = 0
     genes_no_codon_rows = 0
     point_alignments_failed = 0
@@ -756,7 +767,10 @@ def detect_point_mutations(genome_index, refdb):
             for ci, plist in by_contig.items():
                 for c0, c1, cnt in _cluster_positions(np.array(plist), gap=SEED_CLUSTER_GAP_POINT):
                     clusters.append((cnt, ci, c0, c1))
-            clusters.sort(reverse=True)   # strongest cluster first: best_cnt below
+            # strongest cluster first: best_cnt below; equal counts break the
+            # tie toward the lowest contig index then earliest start, so the
+            # tie-break is a position rule, not an artifact of tuple order
+            clusters.sort(key=lambda t: (-t[0], t[1], t[2]))
             best_cnt = clusters[0][0] if clusters else 0
             for cnt, ci, c0, c1 in clusters:
                 # weak secondary clusters only ever cross-map; never pay to align them
@@ -821,6 +835,7 @@ def detect_point_mutations(genome_index, refdb):
                     continue
                 codon = m["codon"]
                 if codon <= 0:
+                    codons_zero_codon_rows += 1
                     continue
                 wt_codon_start = (codon - 1) * 3
                 seg_idx = wt_pos_to_seg.get(wt_codon_start)
@@ -849,6 +864,8 @@ def detect_point_mutations(genome_index, refdb):
                 if obs_aa == m["ref_aa"]:
                     codons_read_wildtype += 1
                     continue
+                if obs_aa == "*":
+                    codons_read_stop += 1   # premature stop: never a resistance call, but say it happened
                 if obs_aa not in m["res_list"]:
                     continue
                 results.append({
@@ -887,6 +904,8 @@ def detect_point_mutations(genome_index, refdb):
         "codons_with_ambiguity": codons_with_ambiguity,
         "codons_untranslatable": codons_untranslatable,
         "codons_read_wildtype": codons_read_wildtype,
+        "codons_zero_codon_rows": codons_zero_codon_rows,
+        "codons_read_stop": codons_read_stop,
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }
