@@ -1,0 +1,4 @@
+# gradio itself is provided by the HF Space runtime (sdk: gradio in README.md)
+biopython>=1.83
+pandas>=2.0
+numpy>=1.26

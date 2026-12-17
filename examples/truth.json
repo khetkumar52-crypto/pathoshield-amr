@@ -1,0 +1,72 @@
+{
+ "pNDM-JN02_ndm1": {
+  "record": "KM210088 (KM210088, 41084 bp)",
+  "def": "Acinetobacter sp. JN247 plasmid pNDM-JN02, complete sequence. ACCESSION   KM210088 VERSION",
+  "genes": [
+   "MPHA",
+   "aaca",
+   "blaN",
+   "cata",
+   "catc",
+   "catg",
+   "catt"
+  ]
+ },
+ "pEK499_esbl": {
+  "record": "NC_013122 (NC_013122, 117536 bp)",
+  "def": "Escherichia coli plasmid pEK499, complete sequence. ACCESSION   NC_013122 VERSION     NC_0",
+  "genes": [
+   "AAC(6')",
+   "AACA",
+   "ANT(3",
+   "CatB",
+   "EREA",
+   "QEPA",
+   "Sul1",
+   "TetR",
+   "blaT",
+   "sul1",
+   "tetR"
+  ]
+ },
+ "pOXA48_oxa48": {
+  "record": "NZ_CP124814 (NZ_CP124814, 63589 bp)",
+  "def": "Citrobacter freundii strain CF12 plasmid pOXA-48, complete",
+  "genes": [
+   "TETW"
+  ]
+ },
+ "SCCmec_T2_mecA": {
+  "record": "LC946664 (LC946664, 34785 bp)",
+  "def": "Staphylococcus aureus T2 genes for SCCmec gene cluster, complete",
+  "genes": [
+   "ANT(4",
+   "aaca",
+   "cata",
+   "catc",
+   "catg",
+   "catt",
+   "mecA"
+  ]
+ },
+ "pVANA_vanA": {
+  "record": "NZ_CP200476 (NZ_CP200476, 62059 bp)",
+  "def": "Enterococcus faecium isolate CHP98 plasmid pACA-S-CCP522.4,",
+  "genes": [
+   "VanA",
+   "VanH",
+   "VanR",
+   "VanS",
+   "VanX",
+   "VanY",
+   "VanZ",
+   "vanA",
+   "vanR",
+   "vanZ"
+  ]
+ },
+ "k12_control": {
+  "record": "NC_000913.3 (E. coli K-12 MG1655 chr 1..60000)",
+  "genes": []
+ }
+}

@@ -1,0 +1,150 @@
+[
+ {
+  "key": "pNDM-JN02_ndm1",
+  "label": "pNDM-JN02 (KM210088)",
+  "bp": 41084,
+  "sec": 3.7,
+  "expected": [
+   "blaNDM-1"
+  ],
+  "detected": [
+   "aph(3')-VI_1",
+   "blaNDM-18_1"
+  ],
+  "matched": [
+   "blaNDM-1"
+  ],
+  "missed": [],
+  "extra": [
+   "aph(3')-VI_1"
+  ],
+  "partials": 0,
+  "mutations": []
+ },
+ {
+  "key": "pEK499_esbl",
+  "label": "pEK499 (NC_013122)",
+  "bp": 117536,
+  "sec": 17.3,
+  "expected": [
+   "blaCTX-M",
+   "blaTEM",
+   "blaOXA",
+   "aac(6')-Ib",
+   "aadA",
+   "sul",
+   "tet"
+  ],
+  "detected": [
+   "aac(6')-Ib-cr_1",
+   "aadA5_1",
+   "blaCTX-M-15_1",
+   "blaOXA-1_1",
+   "blaTEM-104_1",
+   "catB3_1",
+   "dfrA17_1",
+   "mph(A)_1",
+   "sul1_2",
+   "tet(A)_6"
+  ],
+  "matched": [
+   "blaCTX-M",
+   "blaTEM",
+   "blaOXA",
+   "aac(6')-Ib",
+   "aadA",
+   "sul",
+   "tet"
+  ],
+  "missed": [],
+  "extra": [
+   "catB3_1",
+   "dfrA17_1",
+   "mph(A)_1"
+  ],
+  "partials": 0,
+  "mutations": []
+ },
+ {
+  "key": "pOXA48_oxa48",
+  "label": "pOXA-48 (NZ_CP124814)",
+  "bp": 63589,
+  "sec": 3.5,
+  "expected": [
+   "blaOXA-48"
+  ],
+  "detected": [
+   "blaOXA-48_1"
+  ],
+  "matched": [
+   "blaOXA-48"
+  ],
+  "missed": [],
+  "extra": [],
+  "partials": 0,
+  "mutations": []
+ },
+ {
+  "key": "SCCmec_T2_mecA",
+  "label": "SCCmec T2 (LC946664)",
+  "bp": 34785,
+  "sec": 17.2,
+  "expected": [
+   "mecA",
+   "ant(4')-Ia"
+  ],
+  "detected": [
+   "aadD_2",
+   "bleO_1",
+   "mecA_1_NC"
+  ],
+  "matched": [
+   "mecA"
+  ],
+  "missed": [
+   "ant(4')-Ia"
+  ],
+  "extra": [
+   "aadD_2",
+   "bleO_1"
+  ],
+  "partials": 0,
+  "mutations": []
+ },
+ {
+  "key": "pVANA_vanA",
+  "label": "pACA-S-CCP522.4 (NZ_CP200476)",
+  "bp": 62059,
+  "sec": 15.2,
+  "expected": [
+   "vanA"
+  ],
+  "detected": [
+   "VanHAX_2",
+   "erm(B)_10"
+  ],
+  "matched": [],
+  "missed": [
+   "vanA"
+  ],
+  "extra": [
+   "VanHAX_2",
+   "erm(B)_10"
+  ],
+  "partials": 0,
+  "mutations": []
+ },
+ {
+  "key": "k12_control",
+  "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
+  "bp": 60000,
+  "sec": 2.0,
+  "expected": [],
+  "detected": [],
+  "matched": [],
+  "missed": [],
+  "extra": [],
+  "partials": 0,
+  "mutations": []
+ }
+]

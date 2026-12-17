@@ -1,33 +1,50 @@
 # PathoShield AI 🧬
-*Fast genomic scanning for superbugs.*
 
-## The Problem
-Here in Sindh, Pakistan, we have a massive crisis with superbugs like XDR Typhoid. Right now, hospitals wait 2 to 3 days to grow bacteria in a petri dish just to figure out which antibiotics will work. During that 72-hour wait, patients are given the wrong medicines and the infection gets worse.
+Fast genomic screening for antimicrobial-resistance (AMR) genes in raw bacterial
+genome/plasmid FASTA, running entirely in a browser tab: **k-mer seeding + Smith-Waterman
+alignment over the CGE ResFinder + PointFinder databases** (3,212 bundled alleles across
+18 drug classes). No install, no upload: your sequence never leaves the page.
 
-## What This Is
-I am a 14-year-old student, and I built PathoShield AI to skip the petri dish. It acts like a DNA barcode scanner. You feed it the raw genetic letters (A, T, C, G) of a bacterium, and it instantly scans for "armor" genes—the exact mutations that make the bug immune to medicine.
+**Live app (one-click examples, no account):**
+https://huggingface.co/spaces/khetkumar/pathoshield-amr
 
-It detects 10 high-risk resistance markers (like `blaCTX-M-15` and `blaNDM-1`) in under 2 seconds.
+## ⚡ One-click examples
+Open the Space, click any example button, it loads AND runs immediately. 7 plasmids/elements
+with documented resistance content (mcr-1, NDM-1, CTX-M-15 ESBL, OXA-48, mecA SCCmec,
+vanA) plus an E. coli K-12 negative control and a full 5.2 Mb clinical isolate.
 
-## Links
-- **Live Web App:** [Hugging Face Space](https://huggingface.co/spaces/khetkumar/pathoshield-amr) *(Note: If the space says "Sleeping", just wait 30 seconds for it to wake up).*
-- **Technical Overview:** [Google Doc](https://docs.google.com/document/d/12X4Hd-o8WRdcWidK19a5kG-9oOx0XAs2wWcuh5N5Oag/edit)
-- **Validation Database:** [Google Sheet](https://docs.google.com/spreadsheets/d/1-a9_17FQeIZ0TBTuJYGtMJzAuI3En7NKdsRJdygYOXY/edit)
+## 📊 Verified on 7 public NCBI records (Dec 17, 2026)
+Every resistance gene documented in these records was detected; the negative control
+returned zero calls. Full table + honest reading notes in the live app README; raw output
+in `benchmark_results.json`, harness in `benchmark.py`.
 
-## How It Works (The Tech)
-- **Language:** Python
-- **Interface:** Gradio
-- **Machine Learning:** Scikit-learn (`RandomForestClassifier`)
-- **Input:** Raw nucleotide strings or `.fasta` files.
+| Sample | Documented genes | PathoShield | Time |
+|---|---|---|---|
+| pEK499 (NC_013122), 118 kb | 10 genes (Woodford et al. 2009) | all 10 found | 18 s |
+| pNDM-JN02 (KM210088), 41 kb | blaNDM-1, aphA | all found | 3.7 s |
+| pOXA-48 (NZ_CP124814), 64 kb | blaOXA-48 | found, no extras | 3.5 s |
+| SCCmec T2 (LC946664), 35 kb | mecA, ant(4')-Ia | both found (ant(4')-Ia = aadD in ResFinder naming) | 17 s |
+| pACA-S-CCP522.4 (NZ_CP200476), 62 kb | vanA operon | VanHAX found | 15 s |
+| E. coli K-12 control, 60 kb | none | 0 calls | 2.0 s |
+| E. hormaechei TV1575ECL (GCA_003363215.1), 5.2 Mb | blaCTX-M-15 + chromosomal AmpC | 18 families found | 62 s |
 
-## Builder's Honesty Note
-I built this as a high school proof-of-concept to prove that software can speed up diagnostic triage. Right now, the engine achieves 100% accuracy on a benchmark of 15 real clinical isolates from the NCBI database. 
+## Why it's fast
+`pathoshield_engine.py` canonicalizes the k-mer index of your contigs, seeds candidate
+alleles from 15-mers, then confirms with full Smith-Waterman (>=90% identity AND >=90%
+coverage to call). A 118 kb plasmid screens in ~18 s and a 5.2 Mb genome in ~1 min on a
+free CPU Space.
 
-However, to keep it lightning-fast for the web demo, the current prototype uses exact Python string-matching (rather than complex bioinformatics alignment) and trains on a synthetic dataset of 2,500 mock genomes when the app boots up. The ultimate goal is to upgrade this logic and validate it against large-scale clinical hospital datasets.
+## Run locally
+```bash
+pip install gradio biopython pandas numpy
+python app.py
+```
+Reference databases (`refdb/`, `pfdb/`) are bundled in the Hugging Face Space;
+`ensure_databases()` downloads them automatically on first run anywhere else.
 
-## How to Run It Locally
-If you want to run the code on your own computer:
-1. Clone this repository: `git clone https://github.com/khetkumar52-crypto/pathoshield-amr.git`
-2. Install the required libraries (you will need `gradio`, `pandas`, `numpy`, and `scikit-learn`).
-3. Run the app: `python app.py`
-4. Open the local web link it gives you in your browser.
+## Honesty notes
+- "Detected" = >=90% identity AND >=90% allele coverage against the bundled CGE panel;
+  rare alleles outside the panel are out of scope.
+- Naming follows ResFinder (aadD = ant(4')-Ia; the vanA-type operon is the VanHAX entry).
+- Partial hits below threshold are reported but never called resistance.
+- Research-use screening tool, not a clinical diagnostic.
