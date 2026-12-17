@@ -7,9 +7,6 @@ from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_all
                                 detect_point_mutations, dedupe_mutations, interpret,
                                 revcomp, is_critical, PATHOSHIELD_VERSION)
 
-def approx(a, b, tol=1e-6):
-    assert abs(a - b) < tol, f"{a} != {b}"
-
 def test_revcomp():
     assert revcomp("ACGTN") == "NACGT"
     assert revcomp("AACG") == "CGTT"    # non-palindromic example, case preserved
@@ -33,6 +30,42 @@ def test_read_fasta_empty_record_dropped():
     recs = read_fasta(">empty\n>real\nACGTACGTACGTACGT", is_path=False)
     assert len(recs) == 1 and recs[0][0] == "real"
 
+def test_parse_allele_name():
+    fam, gene, acc = ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127")
+    assert (fam, gene, acc) == ("mcr-1", "mcr-1.1", "KP347127")
+    fam, gene, acc = ReferenceDB.parse_allele_name("oddheader")
+    assert gene == "oddheader" and acc == ""
+
+def test_read_fasta_lowercase_input():
+    recs = read_fasta(">x\nacgtacgtacgtacgt\n", is_path=False)
+    assert recs[0][1] == "ACGTACGTACGTACGT"
+
+def test_read_fasta_oldstyle_comments():
+    raw = ";comment line\n>x\nACGTACGTACGTACGT\n;y mid-file\n>y\nACGTACGTACGTACGT\n"
+    recs = read_fasta(raw, is_path=False)
+    assert [r[0] for r in recs] == ["x", "y"]
+    assert all(r[1] == "ACGTACGTACGTACGT" for r in recs)
+
+def test_dedupe_mutations_merges_and_idempotent():
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "quinolone",
+            "drug_class": "quinolone", "pmids": "11111111", "notes": "first",
+            "species_ref": "escherichia coli"}
+    twin = dict(base, phenotype="fluoroquinolone", pmids="22222222", notes="second",
+                species_ref="klebsiella pneumoniae")
+    out = dedupe_mutations([base, twin])
+    assert len(out) == 1
+    assert "quinolone" in out[0]["phenotype"] and "fluoroquinolone" in out[0]["phenotype"]
+    assert "11111111" in out[0]["pmids"] and "22222222" in out[0]["pmids"]
+    assert "first" in out[0]["notes"] and "second" in out[0]["notes"]
+    assert dedupe_mutations(out) == out
+
+def test_is_critical_list():
+    for g in ("blaNDM", "blaKPC", "blaVIM", "blaIMP", "mcr-1", "vanA", "vanB",
+              "mecA", "mecC", "optrA", "poxtA", "cfr", "tet(X4)"):
+        assert is_critical(g), g
+    assert not is_critical("blaTEM-1")
+    assert not is_critical("blaCTX-M-15")
+
 def test_is_critical():
     assert is_critical("blaNDM-1") and is_critical("mcr-1.1") and is_critical("mecA")
     assert is_critical("blaOXA-23") and is_critical("tet(X4)")
@@ -52,8 +85,9 @@ def test_engine_smoke():
     assert any(f.startswith("mcr") for f in fams), fams
     assert stats["families_total"] > 0 and stats["alignments_done"] > 0
     assert "loci_deduped" in stats
-    muts, _ = detect_point_mutations(gi, refdb)
-    assert dedupe_mutations(muts) == muts or True
+    muts, _, _ = detect_point_mutations(gi, refdb)
+    once = dedupe_mutations(muts)
+    assert dedupe_mutations(once) == once      # dedupe is idempotent
     rep = interpret(hits, muts)
     for key in ("detected", "partial", "critical", "low_confidence", "by_class", "mutations"):
         assert key in rep
@@ -64,6 +98,9 @@ if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
                test_read_fasta_fastq_guard, test_read_fasta_empty_record_dropped,
+               test_parse_allele_name, test_read_fasta_lowercase_input,
+               test_read_fasta_oldstyle_comments,
+               test_dedupe_mutations_merges_and_idempotent,
                test_is_critical, test_engine_smoke):
         fn()
         print(f"  PASS {fn.__name__}")

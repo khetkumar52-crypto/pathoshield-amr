@@ -1,4 +1,6 @@
-# gradio itself is provided by the HF Space runtime (sdk: gradio in README.md)
+# On the HF Space (sdk: gradio in README.md) the runtime supplies gradio itself;
+# this pin covers local installs and CI. Keep the floor aligned with what the UI uses.
+gradio>=4.0
 biopython>=1.83
 pandas>=2.0
 numpy>=1.26

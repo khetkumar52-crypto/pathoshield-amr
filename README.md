@@ -1,5 +1,5 @@
 ---
-title: PathoShield 2.1
+title: PathoShield 2.2
 emoji: 🧬
 colorFrom: blue
 colorTo: indigo
@@ -15,15 +15,24 @@ tags:
   - bioinformatics
 ---
 
-# PathoShield 2.1 — AMR screening from raw genome sequence
+# PathoShield 2.2 — AMR screening from raw genome sequence
 
-**What's new in 2.1** (after a 150-item self-audit): rebuilt results page (progress bars,
-drug-class color chips, plain-language reading, partial and low-confidence sections,
-runtime pills, copy-paste summary), CSV and TXT exports alongside JSON, honest reporting
-of every dropped or skipped event, memory-efficient reverse complements, faster alignment
-bookkeeping, a benchmark harness that reads a single truth file, regression tests,
-CI, MIT license, and full documentation of every known limitation.
+[![CI](https://github.com/khetkumar52-crypto/pathoshield-amr/actions/workflows/ci.yml/badge.svg)](https://github.com/khetkumar52-crypto/pathoshield-amr/actions/workflows/ci.yml)
 
+**What's new in 2.2** (second 150-item self-audit, zero repeats of 2.1): the CRITICAL
+badge is now actually rendered in the tables, evidence (PMIDs) and database notes are
+new columns, gzip inputs are detected by magic bytes not extension, CSV exports are
+Excel-safe (BOM + formula-injection guard) and row-aligned, uploads refuse zip/tar
+archives with a plain message, the point-mutation scan reports its machinery (tables
+missing, rows skipped, weak clusters skipped), thread-safe database loading, a benchmark
+that guards per-record errors and flags regressions against the previous run, the queue
+limit documented, accessibility fixes (focus outline, column scopes), repo health files
+(CONTRIBUTING, SECURITY, issue/PR templates), and export-format tests.
+
+**What changed in 2.1**: rebuilt results page, CSV and TXT exports alongside JSON,
+honest reporting of every dropped or skipped event, memory-efficient reverse
+complements, a benchmark harness reading one truth file, regression tests, CI,
+MIT license, and full documentation of every known limitation.
 Paste or upload a FASTA (contigs or complete genome). PathoShield screens it against
 curated reference databases of acquired antimicrobial resistance genes (ResFinder-style
 alleles) and species-specific resistance point mutations (PointFinder-style), then
@@ -112,17 +121,23 @@ Honest reading notes:
 
 ## 🧪 Run it locally
 ```bash
-git clone https://github.com/khetkumar52-crypto/pathoshield
-cd pathoshield
-pip install biopython numpy pandas
-python test_engine.py        # regression tests (engine-only parts run without the databases)
+git clone https://github.com/khetkumar52-crypto/pathoshield-amr
+cd pathoshield-amr
+pip install -r requirements.txt          # includes gradio>=4.0 for the web app
+python test_engine.py                    # engine tests (run without the databases)
+python test_exports.py                   # export-format tests
 ```
 Databases: download the CGE ResFinder and PointFinder archives once and extract them as
 `refdb/` and `pfdb/` next to the code (the Hugging Face Space ships them pre-bundled).
 Then `python app.py` starts the same interface on localhost.
 
+Tested on Python 3.11 and 3.12 (CI matrix).
+
 ## 📚 References
 - ResFinder: Zankari E, et al. J Antimicrob Chemother 2013 (PMID 23749022; CGE, DTU Denmark)
 - PointFinder: Clausen PTLC, et al. J Antimicrob Chemother 2016 (PMID 27378281)
 - pEK499 gene content: Woodford N, et al. Antimicrob Agents Chemother 2009, doi:10.1128/aac.00688-09
-- The flaw-audit trail for this release: [FLAW_AUDIT.md](FLAW_AUDIT.md) (150 items, all fixed)
+- Flaw-audit trails: [FLAW_AUDIT.md](FLAW_AUDIT.md) (2.1, 150 items, all fixed) and
+  [FLAW_AUDIT_2.md](FLAW_AUDIT_2.md) (2.2, 150 more, none repeated)
+- Credits: built on CGE ResFinder / PointFinder reference data (DTU, Denmark), Biopython,
+  Pandas, NumPy, and Gradio.

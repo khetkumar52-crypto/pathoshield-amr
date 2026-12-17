@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """PathoShield benchmark: engine vs documented AMR gene content of public NCBI records."""
 import json, os, sys, time
+from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import (ReferenceDB, GenomeIndex, read_fasta, detect_alleles,
-                                detect_point_mutations, dedupe_mutations, interpret)
+                                detect_point_mutations, dedupe_mutations, interpret,
+                                PATHOSHIELD_VERSION)
 
 TRUTH = {
     "pNDM-JN02_ndm1":  {"label": "pNDM-JN02 (KM210088)", "species": "escherichia_coli",
@@ -21,55 +23,112 @@ TRUTH = {
                         "genes": [], "note": "negative control, no acquired genes"},
 }
 
-def norm(g):
-    return g.lower().replace("bla", "").replace("-", "")
+def check_truth_shape():
+    """The harness fails loudly if a truth row is malformed, instead of silently
+    comparing against nothing."""
+    for key, meta in TRUTH.items():
+        assert meta.get("label"), f"TRUTH[{key}] missing label"
+        assert isinstance(meta.get("genes"), list), f"TRUTH[{key}] genes must be a list"
 
-def family_of(allele_name):
-    a = allele_name.lower()
-    for fam in ("blactx-m", "blatem", "bloxa", "blaoxa", "blandm", "mcr-", "van", "mec",
-                "aac(6')", "aac(3)", "aph(", "ant(", "sul", "tet", "qnr", "dfr", "erm",
-                "cat", "qepa", "oqxa", "oqxb", "flo", "ble", "mph", "ere", "lnu", "fos",
-                "nim", "vga", "lsa", "cfr", "optr", "poxt", "tet(", "aad", "sat", "str"):
-        if a.startswith(fam) or (fam in a and fam.startswith("bla")):
-            if fam in a:
-                return fam
-    return a.split("_")[0]
+def load_truth_records():
+    """examples/truth.json carries the NCBI record identity per sample; the harness
+    checks every TRUTH key exists there so record data is never duplicated here."""
+    tp = os.path.join("examples", "truth.json")
+    if not os.path.exists(tp):
+        print("WARNING: examples/truth.json not found; record identities not cross-checked")
+        return {}
+    with open(tp, encoding="utf-8") as fh:
+        return json.load(fh)
+
+def load_previous():
+    """Previous run's results, for cross-release regression comparison."""
+    try:
+        with open("benchmark_results.json", encoding="utf-8") as fh:
+            prev = json.load(fh)
+        rows = prev.get("results") if isinstance(prev, dict) else prev
+        if isinstance(rows, list):
+            return {r["key"]: r for r in rows if isinstance(r, dict) and "key" in r}
+    except Exception:
+        pass
+    return {}
+
+def run_record(meta, refdb):
+    path = os.path.join("examples", meta["key"] + ".fasta")
+    contigs = read_fasta(path, is_path=True)
+    bp = sum(len(s) for _, s in contigs)
+    t0 = time.time()
+    gi = GenomeIndex(contigs)
+    hits, scan_stats = detect_alleles(gi, refdb)
+    muts, mapped, pstats = detect_point_mutations(gi, refdb)
+    muts = dedupe_mutations(muts)
+    rep = interpret(hits, muts)
+    dt = time.time() - t0
+    det = rep["detected"]
+    det_fams = sorted({h["allele"].rsplit("_", 1)[0] for h in det})
+    # compare against truth by prefix
+    matched, missed = [], []
+    for tg in meta["genes"]:
+        tg_l = tg.lower()
+        if any(d.lower().startswith(tg_l) or tg_l in d.lower() for d in det_fams):
+            matched.append(tg)
+        else:
+            missed.append(tg)
+    extra = [d for d in det_fams
+             if not any(d.lower().startswith(t.lower()) or t.lower() in d.lower()
+                        for t in meta["genes"])]
+    return {"key": meta["key"], "label": meta["label"], "bp": bp, "sec": round(dt, 1),
+            "expected": meta["genes"], "detected": det_fams,
+            "matched": matched, "missed": missed, "extra": extra,
+            "partials": len(rep["partial"]),
+            "mutations": [(m["gene"], m["change"]) for m in rep["mutations"]]}, dt
 
 def main():
+    check_truth_shape()
+    truth_records = load_truth_records()
     refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=[
         "escherichia_coli", "klebsiella", "staphylococcus_aureus", "enterococcus_faecium", "salmonella"])
     out, total_hits, total_missed, total_extra, t_all = [], 0, 0, 0, 0.0
+    prev = load_previous()
+    regressed = []
     for key, meta in TRUTH.items():
+        meta = dict(meta, key=key)
+        rec = truth_records.get(key, {})
+        if rec and rec.get("record"):
+            meta["record"] = rec["record"]
         path = os.path.join("examples", key + ".fasta")
-        contigs = read_fasta(path, is_path=True)
-        bp = sum(len(s) for _, s in contigs)
-        t0 = time.time()
-        gi = GenomeIndex(contigs)
-        hits = detect_alleles(gi, refdb)
-        muts, mapped = detect_point_mutations(gi, refdb)
-        muts = dedupe_mutations(muts)
-        rep = interpret(hits, muts)
-        dt = time.time() - t0
-        det = rep["detected"]
-        det_fams = sorted({h["allele"].rsplit("_",1)[0] for h in det})
-        # compare against truth by prefix
-        matched, missed = [], []
-        for tg in meta["genes"]:
-            tg_l = tg.lower()
-            if any(d.lower().startswith(tg_l) or tg_l in d.lower() for d in det_fams):
-                matched.append(tg)
-            else:
-                missed.append(tg)
-        extra = [d for d in det_fams if not any(d.lower().startswith(t.lower()) or t.lower() in d.lower() for t in meta["genes"])]
-        out.append({"key": key, "label": meta["label"], "bp": bp, "sec": round(dt,1),
-                    "expected": meta["genes"], "detected": det_fams,
-                    "matched": matched, "missed": missed, "extra": extra,
-                    "partials": len(rep["partial"]), "mutations": [(m["gene"], m["change"]) for m in rep["mutations"]]})
-        total_hits += len(matched); total_missed += len(missed); total_extra += len(extra); t_all += dt
-        print(f"{meta['label']:42s} {bp:>7,}bp {dt:5.1f}s  matched={matched} missed={missed} extra={extra} partials={len(rep['partial'])} muts={[(m['gene'],m['change']) for m in rep['mutations']]}")
-    print(f"\nTOTALS: expected-genes matched {total_hits}, missed {total_missed}, extra calls {total_extra}, wall {t_all:.0f}s")
-    json.dump(out, open("benchmark_results.json", "w"), indent=1)
+        if not os.path.exists(path):
+            print(f"SKIP {key}: {path} missing (example files not downloaded)")
+            out.append({"key": key, "label": meta["label"], "error": "example file missing"})
+            continue
+        try:
+            entry, dt = run_record(meta, refdb)
+        except Exception as e:
+            print(f"ERROR {key}: {type(e).__name__}: {e}")
+            out.append({"key": key, "label": meta["label"],
+                        "error": f"{type(e).__name__}: {e}"})
+            continue
+        out.append(entry)
+        total_hits += len(entry["matched"]); total_missed += len(entry["missed"])
+        total_extra += len(entry["extra"]); t_all += dt
+        line = (f"{meta['label']:42s} {entry['bp']:>7,}bp {dt:5.1f}s  "
+                f"matched={entry['matched']} missed={entry['missed']} extra={entry['extra']} "
+                f"partials={entry['partials']} muts={entry['mutations']}")
+        old = prev.get(key)
+        if old and "matched" in old:
+            if len(entry["matched"]) < len(old["matched"]) or len(entry["missed"]) > len(old["missed"]):
+                line += f"  REGRESSION vs previous run (matched {len(old['matched'])})"
+                regressed.append(key)
+        print(line)
+    print(f"\nTOTALS: expected-genes matched {total_hits}, missed {total_missed}, "
+          f"extra calls {total_extra}, wall {t_all:.0f}s")
+    if regressed:
+        print(f"REGRESSION on {len(regressed)} record(s): {', '.join(regressed)}")
+    with open("benchmark_results.json", "w", encoding="utf-8") as fh:
+        json.dump({"tool": f"PathoShield {PATHOSHIELD_VERSION}",
+                   "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "results": out}, fh, indent=1)
     print("wrote benchmark_results.json")
+    return 1 if regressed else 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

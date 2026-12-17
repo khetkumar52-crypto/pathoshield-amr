@@ -4,3 +4,4 @@ refdb/
 pfdb/
 .gradio/
 *.log
+benchmark_results.json

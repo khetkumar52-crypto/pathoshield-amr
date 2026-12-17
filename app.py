@@ -1,9 +1,11 @@
 """
-PathoShield 2.0 - AMR screening from raw genome sequence
+PathoShield - AMR screening from raw genome sequence
 Research-use screening tool. Not a clinical diagnostic.
+Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 """
 import functools
-import os, json, gzip, time, tempfile, shutil
+import os, csv, gzip, json, re, time, tempfile, shutil, threading
+from datetime import datetime, timezone
 import gradio as gr
 
 try:
@@ -16,203 +18,637 @@ if spaces is not None:
     def _zerogpu_stub():  # satisfies ZeroGPU's startup check; never called
         return None
 
+import pathoshield_engine as eng
 from pathoshield_engine import (
+    PATHOSHIELD_VERSION,
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
 )
 
+# ------------------------------------------------------------------ constants
 PF_SPECIES = [
     "escherichia_coli", "klebsiella", "staphylococcus_aureus",
-    "enterococcus_faecium", "salmonella",
+    "enterococcus_faecium", "enterococcus_faecalis", "salmonella",
+    "campylobacter", "neisseria_gonorrhoeae", "helicobacter_pylori",
+    "mycobacterium_tuberculosis",
 ]
 SPECIES_LABELS = {
     "escherichia_coli": "Escherichia coli",
     "klebsiella": "Klebsiella pneumoniae",
     "staphylococcus_aureus": "Staphylococcus aureus",
     "enterococcus_faecium": "Enterococcus faecium",
+    "enterococcus_faecalis": "Enterococcus faecalis",
     "salmonella": "Salmonella enterica",
+    "campylobacter": "Campylobacter (jejuni/coli)",
+    "neisseria_gonorrhoeae": "Neisseria gonorrhoeae",
+    "helicobacter_pylori": "Helicobacter pylori",
+    "mycobacterium_tuberculosis": "Mycobacterium tuberculosis",
 }
 
+MAX_UPLOAD_MB = 40
+MAX_UPLOAD_MB = 40             # upload size guard
+QUEUE_MAX = 8                  # gradio queue depth; older results are dropped past this
+MAX_GENOME_BP = 40_000_000  # sequence size guard (plasmid/isolate screener, not a pangenome tool)
+
 REFDB, PFDB = "refdb", "pfdb"
+CGE_CITE = ("CGE ResFinder: Zankari et al. 2012, J Antimicrob Chemother, "
+            "doi:10.1093/jac/dks261 &middot; CGE PointFinder: Zankari et al. 2017, "
+            "J Antimicrob Chemother, doi:10.1093/jac/dix093")
 
 def ensure_dbs():
-    """Extract bundled reference databases on first boot."""
+    """Extract bundled reference databases on first boot. Returns (ok, problem)."""
     for archive, target in (("assets/refdb.tar.gz", REFDB), ("assets/pfdb.tar.gz", PFDB)):
-        if not os.path.isdir(target) and os.path.exists(archive):
+        if os.path.isdir(target):
+            continue
+        if not os.path.exists(archive):
+            return False, f"{archive} is missing from the Space."
+        try:
             shutil.unpack_archive(archive, ".")
-    return os.path.isdir(REFDB) and os.path.isdir(PFDB)
+        except Exception:
+            return False, f"{archive} is present but could not be extracted (corrupt upload?)."
+    if not (os.path.isdir(REFDB) and os.path.isdir(PFDB)):
+        return False, "Reference database folders did not appear after extraction."
+    return True, ""
 
 _refdb_cache = {}
+_refdb_lock = threading.Lock()
 
 def load_refdb(species):
     key = tuple(sorted(species))
-    if key not in _refdb_cache:
-        _refdb_cache.clear()  # one live db at a time; memory matters on free CPU tiers
-        _refdb_cache[key] = ReferenceDB(REFDB, PFDB, pointfinder_species=species)
-    return _refdb_cache[key]
+    with _refdb_lock:
+        if key not in _refdb_cache:
+            _refdb_cache.clear()  # one live db at a time; memory matters on free CPU tiers
+            _refdb_cache[key] = ReferenceDB(REFDB, PFDB, pointfinder_species=species)
+        return _refdb_cache[key]
 
 def read_upload(path):
-    """FASTA from file upload, plain or gzip."""
+    """FASTA from file upload: plain text or gzip (detected by content, not extension).
+    Bad inputs get a friendly message, never a raw exception string."""
     if path is None:
         return None, "No file uploaded."
-    name = path.rsplit("/", 1)[-1].lower()
+    name = os.path.basename(path).lower()
+    if name.endswith((".zip", ".tar", ".tar.gz", ".tgz")):
+        return None, ("That is an archive, not a sequence file. Unzip it and upload the "
+                      ".fasta/.fna inside (gzip-compressed FASTA, .fasta.gz, is fine).")
     try:
-        if name.endswith(".gz"):
-            with gzip.open(path, "rt") as fh:
+        size_mb = os.path.getsize(path) / 1e6
+        if size_mb > MAX_UPLOAD_MB:
+            return None, (f"That file is {size_mb:.0f} MB. PathoShield screens genomes and plasmids, "
+                          f"so uploads are capped at {MAX_UPLOAD_MB} MB. If this is a whole-genome "
+                          "shotgun run, screen one assembly at a time.")
+        with open(path, "rb") as fh:
+            magic = fh.read(2)
+        if magic == b"\x1f\x8b":                 # gzip by content: a renamed .gz still parses
+            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
         else:
-            with open(path, "r", errors="replace") as fh:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
-    except Exception as e:
-        return None, f"Could not read the file: {e}"
-    if not text.startswith(">"):
+    except Exception:
+        return None, ("That file could not be read as text or gzip. Upload an uncompressed "
+                      "or gzip-compressed FASTA (.fasta, .fna, .fsa, .fasta.gz).")
+    if text.startswith("\ufeff"):
+        text = text.lstrip("\ufeff")            # Windows/Excel BOM before the first '>' header
+    if not text.lstrip().startswith(">"):
+        if text.lstrip().startswith("@"):
+            return None, ("That looks like FASTQ (reads with quality scores), not FASTA. "
+                          "PathoShield needs an assembled genome or plasmid: a FASTA with '>' headers.")
         return None, "That does not look like FASTA (no '>' header line)."
     return text, None
+
+# ------------------------------------------------------------------ outputs
 
 def fmt_loc(hit):
     return f'{hit["contig"]}:{hit["start"]:,}-{hit["end"]:,} ({hit["strand"]})'
 
-def run_screen(fasta_text, species_choice, progress=gr.Progress()):
-    if not ensure_dbs():
-        raise gr.Error("Reference databases missing from the Space. Re-upload assets.")
-    species = [species_choice] if species_choice in PF_SPECIES else list(PF_SPECIES)
-    refdb = load_refdb(species)
+def _csv_safe(value):
+    """Neutralize spreadsheet formula injection: cells starting with = + - @."""
+    s = str(value)
+    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
 
-    contigs = read_fasta(fasta_text, is_path=False)
+def _csv_pmids(pmids):
+    if isinstance(pmids, (list, tuple)):
+        return "; ".join(str(p_) for p_ in pmids)
+    return str(pmids or "")
+
+def _write_csv(report, meta, path):
+    # utf-8-sig: the BOM makes Excel read the file as UTF-8 instead of mojibake
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(["call", "gene", "allele", "accession", "identity_pct",
+                    "coverage_pct", "drug_class", "phenotype", "mechanism", "pmids",
+                    "contig", "start", "end", "strand"])
+        for call, group in (("detected", report.get("detected", [])),
+                            ("partial", report.get("partial", []))):
+            for h in group:
+                row = [call, h["gene"], h["allele"], h.get("accession", ""),
+                       h["identity_pct"], h["coverage_pct"], h["drug_class"],
+                       h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
+                       h["contig"], h["start"], h["end"], h["strand"]]
+                w.writerow([_csv_safe(c) for c in row])
+        for m in report.get("mutations", []):
+            row = ["point_mutation", m["gene"], m.get("change", ""),
+                   m.get("gene_ref", ""), m.get("identity_pct", ""),
+                   m.get("coverage_pct", ""), m.get("drug_class", ""),
+                   m.get("phenotype", ""), m.get("notes", ""), _csv_pmids(m.get("pmids", "")),
+                   m.get("contig", ""), m.get("start", ""), m.get("end", ""), ""]
+            w.writerow([_csv_safe(c) for c in row])
+
+def _write_txt(report, meta, path):
+    L = []
+    L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
+    L.append("Input: %s" % meta.get("source", "pasted sequence"))
+    L.append("Generated: %s" % meta.get("generated_human", meta.get("generated", "")))
+    L.append("")
+    det = report.get("detected", [])
+    crit = report.get("critical", [])
+    muts = report.get("mutations", [])
+    part = report.get("partial", [])
+    if crit:
+        L.append("CRITICAL PRIORITY MARKERS: " + ", ".join(h["gene"] for h in crit))
+    if det:
+        L.append("Acquired resistance genes detected: %d" % len(det))
+        best = max(det, key=lambda h: h["identity_pct"])
+        L.append("Strongest call: %s at %s%% identity, %s%% allele coverage"
+                 % (best["allele"], best["identity_pct"], best["coverage_pct"]))
+    for c in report.get("by_class", []):
+        if isinstance(c, dict):
+            L.append("  %s: %s" % (c.get("drug_class", ""), ", ".join(c.get("genes", []))))
+        else:
+            L.append("  %s" % c)
+    if muts:
+        L.append("Resistance point mutations: %d" % len(muts))
+        for m in muts:
+            L.append("  %s %s (%s)" % (m["gene"], m.get("change", ""), m.get("drug_class", "")))
+    psm = meta.get("point_scan_mode", "none")
+    if psm and psm != "none":
+        L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
+                 % (psm, (meta.get("point_stats", {}) or {}).get("genes_mapped", 0)))
+    if part:
+        L.append("Partial hits (not calls): %d" % len(part))
+        for h in part:
+            L.append("  %s (%s%% id, %s%% cov)" % (h["allele"], h["identity_pct"], h["coverage_pct"]))
+    low = report.get("low_confidence", [])
+    if low:
+        L.append("Low-confidence clusters (hidden from calls): %d" % len(low))
+        for h in low:
+            L.append("  %s (%s%% id, %s%% cov)" % (h["allele"], h["identity_pct"], h["coverage_pct"]))
+    L.append("")
+    th = meta.get("thresholds", {})
+    L.append("Call thresholds: >=%.0f%% identity AND >=%.0f%% allele coverage (CGE ResFinder convention)."
+             % (100 * th.get("min_identity", 0.90), 100 * th.get("min_coverage", 0.90)))
+    L.append("Ambiguous (N) bases in input: %s%%" % meta.get("ambiguous_bases_pct", 0))
+    L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
+    L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
+    with open(path, "w") as fh:
+        fh.write("\n".join(L) + "\n")
+
+# ------------------------------------------------------------------ screening
+
+def run_screen(fasta_text, species_choice, source_name=None, progress=gr.Progress()):
+    """Screen FASTA text; returns (results_html, report_files, runtime_text)."""
+    dbs_ok, dbs_problem = ensure_dbs()
+    if not dbs_ok:
+        raise gr.Error("Reference databases are not ready: " + dbs_problem)
+
+    # ---- input guards run FIRST: bad input never pays the database-load cost
+    try:
+        contigs = read_fasta(fasta_text, is_path=False)
+    except ValueError as e:
+        return _error_card(str(e))
+    except Exception:
+        return _error_card("The sequence text could not be parsed. Is it plain FASTA text?")
     if not contigs:
-        raise gr.Error("Could not parse any contig. FASTA needs a '>' header line, "
-                       "e.g. >contig_1, followed by the sequence.")
+        return _error_card(
+            "No sequence found. A FASTA file starts with a '>' header line (like >contig_1) "
+            "followed by the sequence on the next lines.")
     total_bp = sum(len(s) for _, s in contigs)
     if total_bp < 500:
-        raise gr.Error(f"Only {total_bp:,} bp of sequence. A real genome or plasmid is needed.")
-    progress(0.1, desc=f"Indexing {total_bp:,} bp ...")
-    gi = GenomeIndex(contigs)
+        return _error_card(
+            f"Only {total_bp:,} bp of sequence came through. A real plasmid or genome is "
+            "thousands to millions of letters long - check the file wasn't truncated.")
+    if total_bp > MAX_GENOME_BP:
+        return _error_card(
+            f"That is {total_bp/1e6:.1f} million bp. PathoShield is built for plasmids and "
+            f"bacterial isolate assemblies (up to {MAX_GENOME_BP//1_000_000} Mb); larger "
+            "pangenomes or eukaryote genomes need a different tool.")
 
-    progress(0.3, desc="Scanning for acquired resistance genes ...")
-    t0 = time.time()
-    hits = detect_alleles(gi, refdb)
-    t_alleles = time.time() - t0
+    n_ambiguous = sum(s.upper().count("N") for _, s in contigs)   # lowercase 'n' counts too
+    pct_amb = 100.0 * n_ambiguous / total_bp
+    short_contigs = sum(1 for _, s in contigs if len(s) < eng.K)
 
-    progress(0.7, desc="Reading resistance point mutations ...")
-    t1 = time.time()
-    muts, mapped = detect_point_mutations(gi, refdb)
-    muts = dedupe_mutations(muts)
-    t_point = time.time() - t1
+    # species choice: one table (fast), all tables (slow), or an unrecognized value (skip)
+    if species_choice in PF_SPECIES:
+        species, point_mode = [species_choice], "one"
+    elif species_choice:
+        species, point_mode = [], "skipped"
+    else:
+        species, point_mode = list(PF_SPECIES), "all"
+    t_db = time.time()
+    refdb = load_refdb(species)
+    t_db = time.time() - t_db
 
-    report = interpret(hits, muts)
-    # reconcile engine report keys with the renderer
-    report["critical_warnings"] = report.pop("critical")
-    report["point_mutations"] = report.pop("mutations")
-    report["drug_class_summary"] = [
-        f'{c["drug_class"]}: {c["genes"]}' for c in report.pop("by_class")]
-    report.update({
+    try:
+        progress(0.1, desc=f"Indexing {total_bp:,} bp ...")
+        gi = GenomeIndex(contigs)
+
+        progress(0.3, desc="Scanning for acquired resistance genes ...")
+        t0 = time.time()
+        hits, scan_stats = detect_alleles(gi, refdb)
+        t_alleles = time.time() - t0
+
+        progress(0.7, desc="Reading resistance point mutations ...")
+        t1 = time.time()
+        muts, mapped, point_stats = detect_point_mutations(gi, refdb)
+        muts = dedupe_mutations(muts)
+        t_point = time.time() - t1
+
+        report = interpret(hits, muts)
+        # present rows in a stable, scannable order: drug class, then strongest evidence first
+        report["detected"] = sorted(report["detected"],
+                                    key=lambda h: (h.get("drug_class", ""), -h["identity_pct"]))
+        report["partial"] = sorted(report["partial"],
+                                   key=lambda h: (h.get("drug_class", ""), -h["identity_pct"]))
+    except MemoryError:
+        return _error_card("The Space ran out of memory screening this input. "
+                           "Try a smaller plasmid or contig subset first.")
+    except Exception as e:
+        return _error_card(f"The screening engine hit an unexpected error: {e}. "
+                           "If this input is a normal plasmid/genome FASTA, please open an "
+                           "issue on the GitHub repo with the file description.")
+
+    gen_dt = datetime.now(timezone.utc)
+    meta = {
+        "tool": f"PathoShield {PATHOSHIELD_VERSION}",
+        "generated": gen_dt.isoformat(timespec="seconds"),
+        "generated_human": gen_dt.strftime("%a %b %d, %Y %H:%M UTC"),
+        "source": source_name or "pasted sequence",
         "genome_bp": total_bp, "contigs": len(contigs),
+        "contig_lengths": [len(s) for _, s in contigs],
+        "ambiguous_bases_pct": round(pct_amb, 2),
         "seconds_alleles": round(t_alleles, 1), "seconds_point": round(t_point, 1),
+        "seconds_db": round(t_db, 1),
         "species_tables": [SPECIES_LABELS[s] for s in species],
-        "engine": "PathoShield 2.0",
+        "point_scan_mode": point_mode,
+        "point_stats": point_stats,
+        "mapped_genes": len(mapped),
+        "db_alleles_skipped": int(getattr(refdb, "n_skipped_alleles", 0)),
+        "db_line": (f"{refdb.n_alleles:,} bundled ResFinder alleles across {len(refdb.classes)} "
+                    "drug classes, plus CGE PointFinder tables"),
+        "scan": scan_stats,
+        "contigs_too_short_to_index": short_contigs,
         "thresholds": {"min_identity": 0.90, "min_coverage": 0.90,
                        "partial_coverage": 0.60,
                        "partial_rule": "cov>=0.60 and (id>=0.90 or cov>=0.90)"},
         "references": "CGE ResFinder + PointFinder allele and phenotype tables",
+        "citations": CGE_CITE,
         "disclaimer": "Research-use in silico screen. Not a clinical diagnostic. "
                       "Every call is hypothesis-level and needs phenotypic AST confirmation.",
-    })
+    }
+    report.update(meta)
     progress(1.0, desc="Done")
-    out_path = os.path.join(tempfile.gettempdir(), f"pathoshield_report_{int(time.time())}.json")
-    with open(out_path, "w") as fh:
-        fh.write(json.dumps(report, indent=1, default=str))
-    return (render_results(report), out_path, f"{t_alleles + t_point:.0f}s")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "Z"
+    out_paths = []
+    for suffix, writer in (("json", None), ("csv", _write_csv), ("txt", _write_txt)):
+        p = os.path.join(tempfile.gettempdir(),
+                         f"pathoshield_report_{stamp}.{suffix}")
+        if suffix == "json":
+            with open(p, "w") as fh:
+                fh.write(json.dumps(report, indent=1, default=str))
+        else:
+            writer(report, meta, p)
+        out_paths.append(p)
+    html = render_results(report)
+    secs = f"{t_db + t_alleles + t_point:.0f}s"
+    return html, out_paths, secs
+
+def _error_card(message, hint=None):
+    hint = hint or ("Tip: the one-click example buttons below run a full screen with "
+                    "no setup, so you can see what a correct run looks like.")
+    html = (f'''
+    <div class="ps-wrap"><div class="ps-card ps-error" role="alert">
+      <div class="ps-err-title">&#9940; The sequence could not be screened</div>
+      <p>{_esc(message)}</p>
+      <p class="ps-note">{_esc(hint)}</p>
+    </div></div>''')
+    return html, None, ""
 
 # ------------------------------------------------------------------ rendering
 from html import escape as _esc
 
-def render_results(r):
-    css = """
-    <style>
-      .ps-wrap { font-family: 'Segoe UI', sans-serif; }
-      .ps-verdict { border-radius: 12px; padding: 18px 22px; margin-bottom: 14px; }
-      .ps-crit { background: #3d0a0a; border: 1px solid #e05252; color: #ffd9d9; }
-      .ps-clean { background: #0d2b1a; border: 1px solid #3fae6a; color: #d3f5e0; }
-      .ps-verdict h3 { margin: 0 0 6px 0; font-size: 1.15em; }
-      .ps-verdict p { margin: 0; font-size: 0.95em; line-height: 1.45; }
-      .ps-chips { margin: 10px 0 18px 0; }
-      .ps-chip { display: inline-block; background: #1d2b3a; border: 1px solid #3a5a7a;
-                 color: #cfe4ff; border-radius: 999px; padding: 4px 14px; margin: 3px 6px 3px 0;
-                 font-size: 0.85em; }
-      .ps-note { color: #9fb3c8; font-size: 0.85em; margin-top: 4px; }
-      table.ps { width: 100%; border-collapse: collapse; font-size: 0.9em; margin: 8px 0 4px 0; }
-      table.ps th { background: #16222f; color: #bcd3ea; text-align: left; padding: 8px 10px;
-                    border-bottom: 2px solid #33506e; }
-      table.ps td { padding: 7px 10px; border-bottom: 1px solid #223244; color: #e4edf5; }
-      .ps-crit-row td { background: #33121a; }
-      .ps-partial td { color: #c8a24b; }
-      h4.ps-h { color: #8fc7ff; margin: 18px 0 2px 0; }
-    </style>"""
-    crit = r.get("critical_warnings", [])
-    chips = "".join(f'<span class="ps-chip">{_esc(c)}</span>'
-                    for c in r.get("drug_class_summary", []))
-    meta = (f'{r["genome_bp"]:,} bp &middot; {r["contigs"]} contig(s) &middot; '
-            f'gene scan {r["seconds_alleles"]}s &middot; point-mutation scan {r["seconds_point"]}s')
 
-    if crit:
-        names = _esc(", ".join(h["gene"] for h in crit))
-        verdict = (f'<div class="ps-verdict ps-crit"><h3>&#9888; Critical resistance marker'
-                   f'{"s" if len(crit) > 1 else ""} detected: {names}</h3>'
-                   f'<p>Markers of high public-health concern were found. '
-                   f'See the acquired-gene table below for allele, identity and evidence.</p></div>')
-    elif r.get("detected"):
-        verdict = ('<div class="ps-verdict ps-clean"><h3>&#10003; Resistant phenotype markers '
-                   'detected</h3><p>No critical-priority markers (carbapenemases, mcr, mecA, vanA/B), '
-                   'but acquired resistance genes were found. Review the table below.</p></div>')
-    elif r.get("partial"):
-        verdict = ('<div class="ps-verdict ps-clean"><h3>&#10003; No resistance call</h3>'
-                   f'<p>Nothing reached the call threshold (&ge;90% identity, &ge;90% coverage), '
-                   f'but {len(r["partial"])} partial similarity hit'
-                   f'{"s" if len(r["partial"]) > 1 else ""} are listed below. A partial hit '
-                   f'often means a relative or homolog, not a resistance gene.</p></div>')
-    else:
-        verdict = ('<div class="ps-verdict ps-clean"><h3>&#10003; No acquired resistance genes '
-                   'detected</h3><p>No resistance allele reached the reporting threshold '
-                   '(&ge;90% identity, &ge;90% allele coverage) and no resistance point mutation was '
-                   'read out. Point-mutation mapping is organism-dependent.</p></div>')
+CLASS_COLORS = [
+    ("beta-lactam", "#f472b6"), ("aminoglycoside", "#a78bfa"), ("quinolone", "#fb923c"),
+    ("tetracycline", "#4ade80"), ("sulphonamide", "#facc15"), ("trimethoprim", "#22d3ee"),
+    ("macrolide", "#fb7185"), ("colistin", "#f87171"), ("glycopeptide", "#818cf8"),
+    ("phenicol", "#38bdf8"), ("mupirocin", "#e879f9"), ("fosfomycin", "#2dd4bf"),
+    ("rifampicin", "#fda4af"), ("nitroimidazole", "#fbbf24"), ("oxazolidinone", "#93c5fd"),
+    ("fusidic", "#c4b5fd"), ("pseudomonic", "#e879f9"), ("misc", "#94a3b8"),
+]
+def _class_color(cls):
+    c = (cls or "").lower()
+    for key, color in CLASS_COLORS:
+        if key in c:
+            return color
+    return "#94a3b8"
 
+CSS = """
+<style>
+  .ps-wrap { font-family: 'Segoe UI', system-ui, sans-serif; color: #e6eef7;
+             background: #0b1220; border-radius: 14px; padding: 18px 18px 14px 18px; }
+  .ps-card { border-radius: 12px; padding: 16px 20px; margin-bottom: 12px;
+             border: 1px solid #24344d; background: #101b2d; }
+  .ps-verdict-crit { border-color: #b91c1c; background: #2a0d12; }
+  .ps-verdict-warn { border-color: #b45309; background: #241705; }
+  .ps-verdict-clean { border-color: #15803d; background: #0c2416; }
+  .ps-verdict h2 { margin: 0 0 4px 0; font-size: 1.35em; line-height: 1.3; }
+  .ps-verdict p { margin: 0; font-size: 0.98em; line-height: 1.5; color: #cbd9e8; }
+  .ps-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px 0; }
+  .ps-pill { background: #16233a; border: 1px solid #2c4260; border-radius: 999px;
+             padding: 6px 14px; font-size: 0.9em; color: #cfe0f2; }
+  .ps-pill b { color: #ffffff; }
+  .ps-chip { display: inline-block; border-radius: 999px; padding: 4px 12px; margin: 3px 6px 3px 0;
+             font-size: 0.88em; color: #0b1220; font-weight: 600; }
+  .ps-h { color: #7dd3fc; margin: 20px 0 6px 0; font-size: 1.12em; }
+  .ps-sub { color: #8fa8c0; font-size: 0.88em; margin: 2px 0 8px 0; }
+  .ps-scroll { overflow-x: auto; border: 1px solid #1d2c44; border-radius: 10px; }
+  table.ps { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 0.95em; }
+  table.ps th { background: #16233a; color: #a9c4de; text-align: left; padding: 9px 12px;
+                border-bottom: 2px solid #2c4260; white-space: nowrap; }
+  table.ps td { padding: 9px 12px; border-bottom: 1px solid #1a2740; color: #dbe7f3;
+                vertical-align: top; }
+  table.ps tr:nth-child(even) td { background: #0e1828; }
+  .ps-gene { font-weight: 700; color: #ffffff; font-size: 1.02em; }
+  .ps-badge { display: inline-block; border-radius: 6px; padding: 2px 8px; font-size: 0.78em;
+              font-weight: 700; margin-right: 6px; vertical-align: 1px; }
+  .ps-badge-crit { background: #dc2626; color: #fff; }
+  .ps-allele { font-family: ui-monospace, monospace; font-size: 0.92em; color: #93c5fd; }
+  .ps-loc { font-family: ui-monospace, monospace; font-size: 0.88em; color: #9fb3c8; white-space: nowrap; }
+  .ps-bar { background: #1b2a42; border-radius: 6px; height: 14px; width: 130px;
+            position: relative; overflow: hidden; }
+  .ps-bar span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -52%);
+                 font-size: 0.78em; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000; }
+  .ps-bar-fill { height: 100%; border-radius: 6px 0 0 6px; }
+  .ps-drug { display: inline-block; background: #182a44; border: 1px solid #27476e;
+             color: #bcd7f2; border-radius: 6px; padding: 1px 7px; margin: 1px 3px 1px 0;
+             font-size: 0.85em; }
+  .ps-note { color: #8fa8c0; font-size: 0.87em; line-height: 1.45; }
+  .ps-error { border-color: #b91c1c; background: #2a0d12; }
+  .ps-err-title { font-weight: 700; font-size: 1.1em; margin-bottom: 6px; color: #fecaca; }
+  details.ps-d { border: 1px solid #1d2c44; border-radius: 10px; margin: 10px 0; }
+  details.ps-d summary { cursor: pointer; padding: 10px 14px; color: #7dd3fc; font-weight: 600; }
+  details.ps-d > div { padding: 4px 14px 12px 14px; }
+  pre.ps-plain { background: #0a1120; border: 1px solid #1d2c44; border-radius: 8px;
+                 padding: 12px; color: #cfe0f2; font-size: 0.85em; overflow-x: auto;
+                 white-space: pre-wrap; }
+  .ps-foot { color: #6f8aa6; font-size: 0.82em; margin-top: 14px; line-height: 1.5; }
+  .ps-foot a { color: #7dd3fc; }
+  details.ps-d summary:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+  @media (max-width: 640px) { .ps-bar { width: 90px; } table.ps { min-width: 680px; } }
+</style>"""
+
+def _bar(pct, color):
+    pct = max(0, min(100, pct))
+    return (f'<div class="ps-bar"><div class="ps-bar-fill" style="width:{pct:.0f}%;'
+            f'background:{color}"></div><span>{pct:.1f}%</span></div>')
+
+def _drug_chips(phenotype):
+    return "".join(f'<span class="ps-drug">{_esc(d.strip())}</span>'
+                   for d in (phenotype or "").split(",") if d.strip())
+
+def _pmid_links(pmids, cap=4):
+    ids = re.findall(r"\d{6,9}", pmids or "")
+    out = [f'<a href="https://pubmed.ncbi.nlm.nih.gov/{p}/" target="_blank" '
+           f'rel="noopener noreferrer">PMID {p}</a>' for p in ids[:cap]]
+    if len(ids) > cap:
+        out.append(f'<span class="ps-note" title="{_esc(", ".join("PMID " + p for p in ids[cap:]))}">'
+                   f'+{len(ids) - cap} more</span>')
+    return " &middot; ".join(out)
+
+def _gene_rows(hits, critical_genes):
     rows = []
-    for h in r.get("detected", []):
-        cls = ' class="ps-crit-row"' if any(h["gene"] == c["gene"] for c in crit) else ""
-        rows.append(f'<tr{cls}><td><b>{_esc(h["gene"])}</b></td><td>{_esc(h["allele"])}</td>'
-                    f'<td>{h["identity_pct"]}%</td><td>{h["coverage_pct"]}%</td>'
-                    f'<td>{_esc(h["drug_class"])}</td><td>{_esc(h["phenotype"])}</td>'
-                    f'<td>{_esc(fmt_loc(h))}</td></tr>')
-    partials = r.get("partial", [])
-    for h in partials[:15]:
-        rows.append(f'<tr class="ps-partial"><td>{_esc(h["gene"])}</td><td>{_esc(h["allele"])}</td>'
-                    f'<td>{h["identity_pct"]}%</td><td>{h["coverage_pct"]}%</td>'
-                    f'<td>{_esc(h["drug_class"])}</td><td>partial hit - not called</td>'
-                    f'<td>{_esc(fmt_loc(h))}</td></tr>')
-    if len(partials) > 15:
-        rows.append(f'<tr class="ps-partial"><td colspan="7">... and {len(partials) - 15} '
-                    f'more partial hits (see JSON report)</td></tr>')
-    gene_tbl = ("<table class='ps'><tr><th>Gene</th><th>Reference allele</th><th>Identity</th>"
-                "<th>Coverage</th><th>Drug class</th><th>Phenotype</th><th>Location</th></tr>"
-                + "".join(rows) + "</table>"
-                + ("<p class='ps-note'>Partial = below the full call threshold, not a "
-                   "resistance call: either coverage below 90% (a truncated gene) or identity "
-                   "between 70 and 90% (a divergent homolog).</p>" if partials else "")
-                ) if rows else "<p class='ps-note'>None.</p>"
+    for h in hits:
+        crit = h["gene"] in critical_genes
+        badge = '<span class="ps-badge ps-badge-crit">CRITICAL</span>' if crit else ""
+        color = _class_color(h.get("drug_class", ""))
+        sub = _esc(h.get("accession", ""))
+        if h.get("mechanism"):
+            sub += (("<br>" if sub else "") + '<span class="ps-note">'
+                    + _esc(h["mechanism"]) + "</span>")
+        rows.append(
+            "<tr>"
+            f'<td>{badge}<span class="ps-gene">{_esc(h["gene"])}</span></td>'
+            f'<td><span class="ps-allele">{_esc(h["allele"])}</span>'
+            + (f'<br><span class="ps-note">{sub}</span>' if sub else "") + '</td>'
+            f'<td>{_bar(h["identity_pct"], color)}</td>'
+            f'<td>{_bar(h["coverage_pct"], "#34d399")}</td>'
+            f'<td><span class="ps-chip" style="background:{color}">{_esc(h.get("drug_class", "") or "?")}</span></td>'
+            f'<td>{_drug_chips(h.get("phenotype", "")) or "&ndash;"}</td>'
+            f'<td>{_pmid_links(h.get("pmids", "")) or "&ndash;"}</td>'
+            f'<td><span class="ps-loc">{_esc(fmt_loc(h))}</span></td>'
+            "</tr>")
+    return rows
 
-    mrows = []
-    for m in r.get("point_mutations", []):
-        mrows.append(f'<tr><td><b>{_esc(m["gene"])}</b></td><td>{_esc(m["change"])}</td>'
-                     f'<td>{_esc(m["drug_class"])}</td><td>{_esc(m["phenotype"])}</td>'
-                     f'<td>PMID {_esc(m["pmids"])}</td></tr>')
-    mut_tbl = ("<table class='ps'><tr><th>Gene</th><th>Change</th><th>Drug class</th>"
-               "<th>Phenotype</th><th>Evidence</th></tr>" + "".join(mrows) + "</table>") \
-        if mrows else "<p class='ps-note'>No resistance point mutation detected.</p>"
+def render_results(r):
+    crit = r.get("critical", [])
+    det = r.get("detected", [])
+    part = r.get("partial", [])
+    low = r.get("low_confidence", [])
+    muts = r.get("mutations", [])
+    crit_genes = {h["gene"] for h in crit}
+    n_classes = len({h.get("drug_class", "") for h in det if h.get("drug_class")})
 
-    return (css + f'<div class="ps-wrap">{verdict}'
-            f'<div class="ps-chips">{chips}</div><p class="ps-note">{meta}</p>'
-            f'<h4 class="ps-h">Acquired resistance genes</h4>{gene_tbl}'
-            f'<h4 class="ps-h">Resistance point mutations</h4>{mut_tbl}</div>')
+    # ---- verdict banner
+    if crit:
+        names = ", ".join(h["gene"] for h in crit)
+        verdict = (f'<div class="ps-card ps-verdict-crit"><h2>&#9888; Critical resistance marker'
+                   f'{"s" if len(crit) > 1 else ""} detected</h2>'
+                   f'<p><b style="color:#fecaca">{_esc(names)}</b><br>'
+                   'Markers of high public-health concern (carbapenemases, colistin, vancomycin '
+                   'or methicillin resistance). Check the table below for the exact allele and evidence.</p></div>')
+        vcls = "ps-verdict-crit"
+    elif det:
+        verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance genes found'
+                   f'</h2><p><b style="color:#fde68a">{len(det)} acquired gene{"s" if len(det) > 1 else ""}'
+                   f' across {n_classes} drug class{"es" if n_classes != 1 else ""}</b>, but none of '
+                   'the critical-priority markers (carbapenemases, mcr, mecA, vanA/B). '
+                   'Details below.</p></div>')
+    elif muts:
+        verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance point mutation'
+                   f'{"s" if len(muts) > 1 else ""} found</h2>'
+                   f'<p><b style="color:#fde68a">{", ".join(m["gene"] + " " + m["change"] for m in muts)}</b> '
+                   'in house genes (no acquired gene reached the threshold). Mutations are '
+                   'organism-specific: check the species table used.</p></div>')
+    elif part:
+        verdict = (f'<div class="ps-card ps-verdict-clean"><h2>&#10003; No resistance call</h2>'
+                   f'<p>Nothing reached the call threshold (&ge;90% identity, &ge;90% coverage), but '
+                   f'{len(part)} partial similarit{"ies are" if len(part) > 1 else "y is"} listed below. '
+                   'A partial hit often means a relative or homolog, not a resistance gene.</p></div>')
+    else:
+        verdict = ('<div class="ps-card ps-verdict-clean"><h2>&#10003; Clean screen</h2>'
+                   '<p>No resistance allele reached the reporting threshold (&ge;90% identity, '
+                   '&ge;90% allele coverage) and no resistance point mutation was read out. '
+                   'Point-mutation reading is organism-dependent.</p></div>')
+
+    # ---- stat pills
+    species_str = ", ".join(r.get("species_tables", [])[:3])
+    if len(r.get("species_tables", [])) > 3:
+        species_str += f" +{len(r['species_tables']) - 3} more"
+    pills = (f'<div class="ps-pills">'
+             f'<span class="ps-pill">Genome <b>{r["genome_bp"]:,} bp</b> &middot; '
+             f'{r["contigs"]} contig{"s" if r["contigs"] != 1 else ""}</span>'
+             f'<span class="ps-pill">Genes <b>{len(det)}</b></span>'
+             f'<span class="ps-pill">Classes <b>{n_classes}</b></span>'
+             f'<span class="ps-pill">Point mutations <b>{len(muts)}</b></span>'
+             f'<span class="ps-pill">Partial hits <b>{len(part)}</b></span>'
+             f'<span class="ps-pill">Gene scan <b>{r["seconds_alleles"]}s</b> + point scan '
+             f'<b>{r["seconds_point"]}s</b> + db load <b>{r["seconds_db"]}s</b></span>'
+             f'<span class="ps-pill">Ambiguous bases <b>{r.get("ambiguous_bases_pct", 0)}%</b></span>'
+             f'<span class="ps-pill" title="{_esc(", ".join(r.get("species_tables", [])))}">Species tables <b>{_esc(species_str)}</b></span>'
+             '</div>')
+
+    # ---- plain-language summary
+    plain = []
+    if det:
+        by_class = [c for c in r.get("by_class", []) if isinstance(c, dict)]
+        for c in by_class:
+            plain.append(f'- Looks resistant to <b>{_esc(", ".join(c.get("drugs", [])) or "(see alleles)")}</b> '
+                         f'because of <b>{_esc(", ".join(c.get("genes", [])))}</b> ({_esc(c.get("drug_class", ""))}).')
+    for m in muts:
+        ph = m.get("phenotype", "") or "drug"
+        plain.append(f'- A point mutation <b>{_esc(m["gene"])} {_esc(m.get("change", ""))}</b> is linked to '
+                     f'{_esc(ph)} resistance in the literature.')
+    if crit:
+        plain.insert(0, f'- <b style="color:#fecaca">Stop and pay attention:</b> {_esc(", ".join(h["gene"] for h in crit))} '
+                        'means last-resort antibiotics (carbapenems, colistin, vancomycin or methicillin) '
+                        'may fail against this isolate.')
+    if not plain:
+        plain.append("- Nothing flagged. This looks like a susceptible profile at the genotype level, "
+                     "but only a lab culture test (AST) can confirm that.")
+    plain_html = ('<h4 class="ps-h">What this means (plain language)</h4>'
+                  '<div class="ps-card"><ul style="margin:0 0 0 18px; padding:0; line-height:1.65">'
+                  + "".join(f"<li>{p}</li>" for p in plain) + "</ul></div>")
+
+    # ---- chips (only when genes were found)
+    chips = ""
+    if det:
+        chips = '<span class="ps-note" style="display:block;margin-bottom:2px">Drug classes found:</span>' + "".join(f'<span class="ps-chip" style="background:{_class_color(c.split(":")[0] if isinstance(c, str) else c.get("drug_class", ""))}">'
+                        f'{_esc(c.split(":")[0] if isinstance(c, str) else c.get("drug_class", ""))}</span>'
+                        for c in r.get("by_class", []))
+
+    # ---- detected table
+    if det:
+        rows = _gene_rows(det, crit_genes)
+        det_tbl = (f'<div class="ps-scroll"><table class="ps">'
+                   '<tr><th scope="col">Gene</th><th scope="col">Allele / accession</th><th scope="col">Identity</th><th scope="col">Coverage</th>'
+                   '<th scope="col">Drug class</th><th scope="col">Drugs affected</th><th scope="col">Evidence</th><th scope="col">Location</th></tr>'
+                   + "".join(rows) + "</table></div>")
+    else:
+        det_tbl = '<p class="ps-note">No acquired resistance gene reached the call threshold.</p>'
+
+    # ---- point mutations table
+    if muts:
+        mrows = []
+        for m in muts:
+            mrows.append("<tr>"
+                         f'<td><span class="ps-gene">{_esc(m["gene"])}</span>'
+                         f'<br><span class="ps-note">{_esc(m.get("species_ref", ""))}'
+                         f' &middot; mapped {_esc(str(m.get("identity_pct", "?")))}% id</span></td>'
+                         f'<td><span class="ps-allele">{_esc(m["change"])}</span></td>'
+                         f'<td><span class="ps-chip" style="background:{_class_color(m.get("drug_class", ""))}">'
+                         f'{_esc(m.get("drug_class", "") or "?")}</span></td>'
+                         f'<td>{_esc(m.get("phenotype", ""))}</td>'
+                         f'<td>{_pmid_links(m.get("pmids", "")) or "&ndash;"}</td>'
+                         f'<td class="ps-note">{_esc(m.get("notes", "")) or "&ndash;"}</td></tr>')
+        mut_tbl = (f'<div class="ps-scroll"><table class="ps">'
+                   '<tr><th scope="col">Gene (species table)</th><th scope="col">Mutation</th><th scope="col">Drug class</th>'
+                   '<th scope="col">Phenotype</th><th scope="col">Evidence</th><th scope="col">Notes</th></tr>' + "".join(mrows) + "</table></div>")
+    else:
+        mut_tbl = '<p class="ps-note">No resistance point mutation detected in the mapped house genes.</p>'
+
+    # ---- collapsible extras
+    extras = []
+    if part:
+        rows = _gene_rows(part, set())
+        extras.append(
+            f'<details class="ps-d"><summary>Partial hits ({len(part)}) - NOT resistance calls</summary><div>'
+            '<p class="ps-note">Partial = below the full call threshold: coverage under 90% '
+            '(truncated gene fragment) or identity between 70 and 90% (a divergent relative). '
+            'Reported for transparency, never called resistance.</p>'
+            f'<div class="ps-scroll"><table class="ps">'
+            '<tr><th scope="col">Gene</th><th scope="col">Allele</th><th scope="col">Identity</th><th scope="col">Coverage</th>'
+            '<th scope="col">Drug class</th><th scope="col">Drugs affected</th><th scope="col">Evidence</th><th scope="col">Location</th></tr>'
+            + "".join(rows) + "</table></div></div></details>")
+    if low:
+        lrows = []
+        for h in low:
+            lrows.append("<tr>"
+                         f'<td><span class="ps-gene">{_esc(h["gene"])}</span></td>'
+                         f'<td><span class="ps-allele">{_esc(h["allele"])}</span></td>'
+                         f'<td>{_bar(h["identity_pct"], "#64748b")}</td>'
+                         f'<td>{_bar(h["coverage_pct"], "#64748b")}</td>'
+                         f'<td><span class="ps-loc">{_esc(fmt_loc(h))}</span></td>'
+                         "</tr>")
+        extras.append(
+            f'<details class="ps-d"><summary>Low-confidence seed clusters ({len(low)})</summary><div>'
+            '<p class="ps-note">K-mer seeds found a lookalike region but alignment did not support '
+            'even a partial call. Shown only so nothing is hidden.</p>'
+            f'<div class="ps-scroll"><table class="ps">'
+            '<tr><th scope="col">Gene</th><th scope="col">Allele</th><th scope="col">Identity</th><th scope="col">Coverage</th>'
+            '<th scope="col">Location</th></tr>'
+            + "".join(lrows) + "</table></div></div></details>")
+    scan = r.get("scan", {}) or {}
+    machinery = (f"Seeded {scan.get('families_with_seeds', '?')} of {scan.get('families_total', '?')} "
+                 f"gene families; aligned {scan.get('alignments_done', '?')} allele-vs-region pairs "
+                 f"from {scan.get('alleles_shortlisted', '?')} shortlisted alleles; "
+                 f"{scan.get('regions_skipped_too_large', 0)} region(s) skipped for size; "
+                 f"{scan.get('clusters_skipped', 0)} weak seed cluster(s) skipped; "
+                 f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
+                 f"(multi-copy genes report their best locus); "
+                 f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
+                 + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
+                    if r.get("contigs_too_short_to_index") else "")
+                 + (f" {r.get('db_alleles_skipped', 0)} database entr(ies) skipped as too short or N-heavy."
+                    if r.get("db_alleles_skipped") else ""))
+    pst = r.get("point_stats", {}) or {}
+    if pst:
+        machinery += (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
+                      f" {pst.get('mutation_rows_skipped', 0)} non-codon table row(s) skipped,"
+                      f" {pst.get('weak_clusters_skipped', 0)} weak cluster(s) skipped.")
+    extras.append(
+        '<details class="ps-d"><summary>How this result was computed</summary><div>'
+        f'<p class="ps-note">{_esc(machinery)}</p>'
+        f'<p class="ps-note">Thresholds: detected &ge;90% identity AND &ge;90% allele coverage; '
+        'partial per the rule above; references ' + _esc(r.get("references", "")) + '.<br>'
+        'Databases: ' + _esc(r.get("db_line", "")) + '<br>Citations: ' + r.get("citations", "") + '</p>'
+        '</div></details>')
+
+    # ---- plain-text summary block (copyable)
+    txt_lines = ["PathoShield AMR screening summary",
+                 f"Genes detected: {len(det)}; point mutations: {len(muts)}; "
+                 f"partial: {len(part)}; low-confidence: {len(low)}"]
+    for c in r.get("by_class", []):
+        if isinstance(c, dict):
+            txt_lines.append("  %s: %s" % (c.get("drug_class", ""), ", ".join(c.get("genes", []))))
+    if muts:
+        txt_lines.append("  Point mutations: " + "; ".join(f'{m["gene"]} {m["change"]}' for m in muts))
+    if crit:
+        txt_lines.insert(0, "CRITICAL: " + ", ".join(h["gene"] for h in crit))
+    txt_lines.append("Generated by PathoShield %s on %s" % (r.get("tool", ""), r.get("generated", "")))
+    extras.append('<details class="ps-d"><summary>Copy-paste text summary</summary><div>'
+                  '<pre class="ps-plain">' + _esc("\n".join(txt_lines)) + "</pre></div></details>")
+
+    foot = (f'<p class="ps-foot">&#9432; Research-use in silico screen. Not a clinical diagnostic; '
+            f'confirm every call with phenotypic AST. Report generated {_esc(r.get("generated", ""))} '
+            f'from &ldquo;{_esc(r.get("source", "pasted sequence"))}&rdquo;.<br>{CGE_CITE}<br>'
+            'Open source: <a href="https://github.com/khetkumar52-crypto/pathoshield-amr" target="_blank" rel="noopener noreferrer">'
+            'github.com/khetkumar52-crypto/pathoshield-amr</a></p>')
+
+    return (CSS + f'<div class="ps-wrap">{verdict}{pills}{chips and "<div>" + chips + "</div>"}'
+            f'{plain_html}<h4 class="ps-h">Acquired resistance genes ({len(det)})</h4>{det_tbl}'
+            f'<h4 class="ps-h">Resistance point mutations ({len(muts)})</h4>{mut_tbl}'
+            + "".join(extras) + foot + "</div>")
 
 # ------------------------------------------------------------------ UI
 
@@ -220,7 +656,7 @@ EXAMPLES = {
     "pmcr1": {
         "file": "assets/demo_pmcr1.fasta",
         "label": "pmcr1 IncX4 - mcr-1 colistin plasmid (33 kb)",
-        "species": None,
+        "species": "escherichia_coli",
         "expected": "mcr-1",
     },
     "pEK499": {
@@ -232,7 +668,7 @@ EXAMPLES = {
     "pNDM-JN02": {
         "file": "examples/pNDM-JN02_ndm1.fasta",
         "label": "pNDM-JN02 - NDM-1 carbapenemase plasmid (41 kb)",
-        "species": None,
+        "species": "escherichia_coli",
         "expected": "blaNDM + aminoglycoside phosphotransferase (aph)",
     },
     "pOXA-48": {
@@ -270,21 +706,27 @@ EXAMPLES = {
 def run_example(key):
     """One click = load the bundled example AND run the screen immediately."""
     meta = EXAMPLES[key]
-    with open(meta["file"]) as fh:
+    if not os.path.exists(meta["file"]):
+        html, paths, secs = _error_card(
+            f'The bundled example file {meta["file"]} is missing from the Space.')
+        return "", html, paths, secs
+    with open(meta["file"], encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    html, path, secs = run_screen(text, meta["species"])
-    return text, html, path, secs
+    html, paths, secs = run_screen(text, meta["species"], source_name=meta["label"])
+    return text, html, paths, secs
 
-GR6 = int(gr.__version__.split(".")[0]) >= 6
-THEME = gr.themes.Soft(primary_hue="blue")
+THEME = gr.themes.Soft(primary_hue="teal", neutral_hue="slate")
+Downloads = gr.Files if hasattr(gr, "Files") else gr.File
 
-with gr.Blocks(title="PathoShield 2.0", **({} if GR6 else {"theme": THEME})) as demo:
+with gr.Blocks(title=f"PathoShield {PATHOSHIELD_VERSION}", theme=THEME) as demo:
     gr.Markdown(
-        "# &#128737;&#65039; PathoShield 2.0\n"
+        "# &#128737;\uFE0F PathoShield " + PATHOSHIELD_VERSION + "\n"
         "**Antimicrobial resistance screening from raw genome sequence.** "
         "Upload a bacterial genome or plasmid in FASTA format and get acquired resistance genes "
         "(CGE ResFinder alleles), resistance point mutations (CGE PointFinder) and a drug-class "
-        "summary - computed locally, no data leaves the Space.\n\n"
+        "summary - computed locally, no data leaves the Space. "
+        "[Source, tests and the audit ledgers on GitHub]"
+        "(https://github.com/khetkumar52-crypto/pathoshield-amr).\n\n"
         "&#9432; *Research-use screening tool. Not a clinical diagnostic. Phenotype notes are "
         "inferences from genotype, not susceptibility results.*")
     with gr.Row():
@@ -292,11 +734,16 @@ with gr.Blocks(title="PathoShield 2.0", **({} if GR6 else {"theme": THEME})) as 
             file_in = gr.File(label="Genome FASTA (.fasta, .fna, .fsa, .gz)",
                               file_types=[".fasta", ".fna", ".fsa", ".fa", ".txt", ".gz"])
             text_in = gr.Textbox(label="... or paste FASTA", lines=4,
-                                 placeholder=">contig_1\nATGG...")
+                                 placeholder="Paste FASTA here, one or more records:\n"
+                                             ">contig_1\nATGG...\n"
+                                             "(plain DNA letters; FASTQ files get a clear error)")
             species_in = gr.Dropdown(
+                [("All 10 species tables (slower)", "")] +
                 [(SPECIES_LABELS[s], s) for s in PF_SPECIES],
-                label="Species (PointFinder table)", value=None,
-                info="Leave empty to screen all supported species (slower).")
+                label="Organism (for the point-mutation scan)",
+                value="",
+                info="Pick the isolate's species to scan just its point-mutation table. "
+                     "'All' scans every supported table and can be several times slower.")
             with gr.Row():
                 btn = gr.Button("Run AMR screen", variant="primary", scale=2)
         with gr.Column(scale=1):
@@ -309,26 +756,32 @@ with gr.Blocks(title="PathoShield 2.0", **({} if GR6 else {"theme": THEME})) as 
                 "3. **Point mutations** - wild-type genes are mapped and annotated resistance "
                 "codons are read out (gyrA 83, parC 80, rpoB 526, ...).\n\n"
                 "References: CGE **ResFinder** + **PointFinder** databases (phenotypes with "
-                "PMIDs). Everything runs in this Space - no upload of your sequence anywhere.")
+                "PMIDs). Everything runs in this Space - no upload of your sequence anywhere.\n\n"
+                "**Exports:** every run gives a JSON (machine), CSV (spreadsheet) and TXT "
+                "(plain summary) download.\n\n"
+                f"Running **PathoShield {PATHOSHIELD_VERSION}**.")
     out_html = gr.HTML()
     with gr.Row():
         timer = gr.Textbox(label="Runtime", interactive=False, scale=1)
-        json_out = gr.File(label="Download full report (JSON)", interactive=False, scale=1)
-    btn.click(run_screen,
-              inputs=[text_in, species_in],
-              outputs=[out_html, json_out, timer])
+        downloads = Downloads(label="Download report (JSON + CSV + summary TXT)", interactive=False)
+    outputs = [out_html, downloads, timer]
+    btn.click(run_screen, inputs=[text_in, species_in], outputs=outputs)
+    try:
+        demo.queue(max_size=QUEUE_MAX)
+    except Exception as qe:
+        print(f"[PathoShield] queue setup skipped ({qe}); concurrent runs unmanaged")
     # file upload feeds the same text pipeline
     def use_file(f, species):
         if f is None:
             raise gr.Error("Upload a FASTA file first.")
         text, err = read_upload(f)
         if err:
-            raise gr.Error(err)
-        return run_screen(text, species)
-    file_in.upload(use_file, inputs=[file_in, species_in],
-                   outputs=[out_html, json_out, timer])
+            return _error_card(err)      # same full error card as the paste path
+        return run_screen(text, species, source_name=os.path.basename(f))
+    file_in.upload(use_file, inputs=[file_in, species_in], outputs=outputs)
     gr.Markdown("### \u26a1 One-click examples: one click loads AND runs, no account needed")
-    expected_md = "\n".join("- **%s** \u2014 expected: %s" % (m["label"], m["expected"]) for m in EXAMPLES.values())
+    expected_md = "\n".join("- **%s** \u2014 expected: %s" % (m["label"], m["expected"])
+                            for m in EXAMPLES.values())
     gr.Markdown("What each example should show:\n" + expected_md)
     example_keys = list(EXAMPLES.keys())
     for row_start in range(0, len(example_keys), 3):
@@ -336,11 +789,10 @@ with gr.Blocks(title="PathoShield 2.0", **({} if GR6 else {"theme": THEME})) as 
             for key in example_keys[row_start:row_start + 3]:
                 b = gr.Button(EXAMPLES[key]["label"], variant="secondary", scale=1)
                 b.click(functools.partial(run_example, key), inputs=None,
-                        outputs=[text_in, out_html, json_out, timer])
+                        outputs=[text_in] + outputs)
 
 if __name__ == "__main__":
-    launch_kwargs = {"theme": THEME} if GR6 else {}
     try:
-        demo.launch(server_name="0.0.0.0", server_port=7860, ssr_mode=False, **launch_kwargs)
-    except TypeError:
-        demo.launch(server_name="0.0.0.0", server_port=7860, **launch_kwargs)
+        demo.launch(server_name="0.0.0.0", server_port=7860, ssr_mode=False)
+    except TypeError:          # older gradio without the ssr_mode kwarg
+        demo.launch(server_name="0.0.0.0", server_port=7860)
