@@ -717,6 +717,29 @@ def test_read_upload_normalizes_non_path_payloads():
         os.unlink(p)
 
 
+def test_upload_name_tolerates_payload_shapes():
+    """The source-name used to be os.path.basename(f) directly on the upload
+    payload: a dict FileData (gradio 4+ API shape) crashed the handler with a
+    raw TypeError AFTER read_upload had already accepted the file (flaw 384)."""
+    with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False) as fh:
+        fh.write(">c1" + chr(10) + "ACGT" * 150 + chr(10))
+        p = fh.name
+    try:
+        assert app._upload_name({"path": p, "orig_name": "plasmid.fasta"}) == p.split("/")[-1]
+        assert app._upload_name(p) == p.split("/")[-1]           # plain path (UI)
+        class FakeTmp:
+            name = "/x/y/upload.txt"
+        assert app._upload_name(FakeTmp()) == "upload.txt"       # temp-file object
+        assert app._upload_name({"nope": 1}) == ""               # no usable name
+        assert app._upload_name(None) == ""                      # never crashes
+        # end to end: the upload callback no longer raises on a dict payload
+        html, paths, secs = app.use_file({"path": p, "orig_name": "plasmid.fasta"}, "")
+        assert html and paths is not None, html[:300]
+        assert p.split("/")[-1] in html, html[:300]   # source line = temp basename
+    finally:
+        os.unlink(p)
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -876,7 +899,8 @@ if __name__ == "__main__":
                test_dedupe_loci_order_independent,
                test_db_load_failure_returns_clean_error_card,
                test_db_load_memory_error_returns_memory_card,
-               test_read_upload_normalizes_non_path_payloads):
+               test_read_upload_normalizes_non_path_payloads,
+               test_upload_name_tolerates_payload_shapes):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

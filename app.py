@@ -1121,6 +1121,25 @@ EXAMPLES = {
     },
 }
 
+def _upload_name(f):
+    """Display name for an upload's source line, tolerant of the payload shapes
+    the upload callbacks receive: a plain temp path (UI), a FileData dict
+    {"path": ...} (what gradio 4+ returns over the API), or an object with a
+    .name. Calling os.path.basename directly on a dict payload crashed the
+    handler with a raw TypeError even though read_upload had accepted the file.
+    Returns "" when no usable name exists."""
+    name = None
+    if isinstance(f, (str, os.PathLike)):
+        name = f
+    elif isinstance(f, dict) and isinstance(f.get("path"), str):
+        name = f["path"]
+    else:
+        name = getattr(f, "name", None)
+        if not isinstance(name, str):
+            return ""
+    return os.path.basename(name)
+
+
 def run_example(key):
     """One click = load the bundled example AND run the screen immediately.
     Also returns the example's species so the dropdown shows the same choice
@@ -1204,7 +1223,7 @@ with gr.Blocks(**_blocks_kwargs) as demo:
             text, err = read_upload(f)
             if err:
                 return _error_card(err)
-            return run_screen(text, species, source_name=os.path.basename(f))
+            return run_screen(text, species, source_name=_upload_name(f))
         return run_screen(fasta_text, species)
     btn.click(run_either, inputs=[file_in, text_in, species_in], outputs=outputs)
     try:
@@ -1221,7 +1240,7 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         text, err = read_upload(f)
         if err:
             return _error_card(err)      # same full error card as the paste path
-        return run_screen(text, species, source_name=os.path.basename(f))
+        return run_screen(text, species, source_name=_upload_name(f))
     file_in.upload(use_file, inputs=[file_in, species_in], outputs=outputs)
     gr.Markdown("### \u26a1 One-click examples: one click loads AND runs, no account needed")
     expected_md = "\n".join("- **%s** \u2014 expected: %s" % (m["label"], m["expected"])
