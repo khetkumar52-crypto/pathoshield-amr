@@ -797,8 +797,14 @@ def detect_point_mutations(genome_index, refdb):
                     p_regions_skipped += 1
                     continue
                 st = _region_stats(seq, genome_index.contigs, ci, lo, hi)
+                # a tie on identity must prefer the fuller-coverage mapping: a
+                # short high-identity cluster would otherwise beat the real
+                # full-gene locus and low coverage would later gate the call out
                 if (st["identity"] >= MIN_POINT_MAP_IDENTITY
-                        and (mapped is None or st["identity"] > mapped["identity"])):
+                        and (mapped is None
+                             or st["identity"] > mapped["identity"]
+                             or (st["identity"] == mapped["identity"]
+                                 and st["coverage"] > mapped["coverage"]))):
                     mapped = st
                     if (st["identity"] >= MIN_SPECIES_EXACT_IDENTITY
                             and st["coverage"] >= MIN_POINT_WT_COVERAGE):
