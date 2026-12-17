@@ -663,6 +663,38 @@ def test_dedupe_loci_order_independent():
     assert base == (74.0, 93.1, 96.4), base
 
 
+def test_db_load_failure_returns_clean_error_card():
+    """A reference-database load failure used to escape run_screen as a raw
+    component error; it must land as an error card naming the db (flaw 381)."""
+    real = app.load_refdb
+    def boom(species):
+        raise RuntimeError("assets corrupted mid-load")
+    app.load_refdb = boom
+    try:
+        text = ">c1" + "\n" + "ACGT" * 200 + "\n"   # 800 bp, parses fine
+        html, paths, secs = app.run_screen(text, "escherichia_coli",
+                                           progress=lambda *a, **k: None)
+    finally:
+        app.load_refdb = real
+    assert paths is None, paths
+    assert "ps-error" in html
+    assert "reference database" in html.lower(), html[:300]
+
+def test_db_load_memory_error_returns_memory_card():
+    real = app.load_refdb
+    def boom(species):
+        raise MemoryError()
+    app.load_refdb = boom
+    try:
+        text = ">c1" + "\n" + "ACGT" * 200 + "\n"
+        html, paths, secs = app.run_screen(text, "escherichia_coli",
+                                           progress=lambda *a, **k: None)
+    finally:
+        app.load_refdb = real
+    assert paths is None
+    assert "out of memory" in html.lower(), html[:300]
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -819,7 +851,9 @@ if __name__ == "__main__":
                test_finish_screen_success_writes_three_files,
                test_json_export_pins_utf8_regardless_of_locale,
                test_dedupe_loci_doomed_shield_does_not_swallow_survivor,
-               test_dedupe_loci_order_independent):
+               test_dedupe_loci_order_independent,
+               test_db_load_failure_returns_clean_error_card,
+               test_db_load_memory_error_returns_memory_card):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

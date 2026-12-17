@@ -461,7 +461,25 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     # fast warm disk, so the flag comes from the cache itself
     db_cached = refdb_cache_has(species)
     t_db = time.time()
-    refdb = load_refdb(species)
+    # the db load sits outside the engine try/except below on purpose (the
+    # engine needs a refdb to exist), so it carries its own guard: a corrupt or
+    # unreadable bundled archive used to escape run_screen as a raw component
+    # error instead of a card explaining what broke (flaw 381)
+    try:
+        refdb = load_refdb(species)
+    except MemoryError:
+        return _error_card("The Space ran out of memory preparing the reference "
+                           "databases. Try again in a few minutes; if it keeps "
+                           "failing, open an issue on the GitHub repo.")
+    except Exception as e:
+        brief = re.sub(r"(?<!\w)/(?:[\w.\-]+/)+[\w.\-]+", "<path>",
+                       f"{type(e).__name__}: {e}")
+        print(f"[PathoShield] reference database error: {brief}")
+        return _error_card(
+            "PathoShield's bundled reference database failed to prepare (" + brief +
+            "). Both scans (acquired genes and point mutations) depend on it, so "
+            "nothing can be screened until it is fixed. If this keeps happening, "
+            "please open an issue on the GitHub repo.")
     t_db = time.time() - t_db
 
     t_index = time.time()
