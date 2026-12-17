@@ -621,6 +621,48 @@ def test_json_export_pins_utf8_regardless_of_locale():
                 pass
 
 
+def test_dedupe_loci_doomed_shield_does_not_swallow_survivor():
+    """A hit shadowed by a kept call that later dies must come back: the old
+    input-order walk never resurrected it, so a real second-locus call
+    vanished from the report (flaw 380)."""
+    import pathoshield_engine as eng
+    a = {"contig": "c", "start": 13, "end": 203, "gene_family": "f1",
+         "call": "detected", "identity_pct": 79.6, "coverage_pct": 100.0}
+    b = {"contig": "c", "start": 4, "end": 81, "gene_family": "f2",
+         "call": "partial", "identity_pct": 93.1, "coverage_pct": 100.0}
+    c = {"contig": "c", "start": 127, "end": 180, "gene_family": "f1",
+         "call": "detected", "identity_pct": 96.4, "coverage_pct": 100.0}
+    kept, dropped = eng._dedupe_loci([a, b, c])
+    ids = sorted(h["identity_pct"] for h in kept)
+    assert ids == [93.1, 96.4], ids      # b survives beside c
+    assert dropped == 1                   # only a is merged away
+
+
+def test_dedupe_loci_order_independent():
+    """Same hits in any input order must dedupe to the same surviving set."""
+    import random
+    import pathoshield_engine as eng
+    hits = [{"contig": "c", "start": s, "end": e, "gene_family": f,
+             "call": call, "identity_pct": ident, "coverage_pct": 100.0}
+            for s, e, f, call, ident in (
+                (13, 203, "f1", "detected", 79.6),
+                (4, 81, "f2", "partial", 93.1),
+                (127, 180, "f1", "detected", 96.4),
+                (250, 330, "f3", "low-confidence", 71.0),
+                (255, 340, "f3", "low-confidence", 74.0))]
+    random.seed(3)
+    base = None
+    for _ in range(20):
+        order = hits[:]
+        random.shuffle(order)
+        kept, _ = eng._dedupe_loci(order)
+        ids = tuple(sorted(h["identity_pct"] for h in kept))
+        if base is None:
+            base = ids
+        assert ids == base, (base, ids)
+    assert base == (74.0, 93.1, 96.4), base
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -681,7 +723,10 @@ def test_dedupe_loci_promoted_hit_dropped_when_kept_outranks():
     g = _mk_hit("fam1", "detected", 99.0, 0, 4)
     h = _mk_hit("fam1", "detected", 95.0, 3, 14)
     kept, n = _dedupe_loci([f, g, h])
-    assert kept == [f, g] and n == 1, (n, kept)  # only h was deduped
+    # set equality, not list order: the surviving SET is the contract (f and g
+    # keep their loci, only h is deduped); _dedupe_loci emits best-first order
+    key = lambda lst: sorted((x["gene_family"], x["start"], x["end"]) for x in lst)
+    assert key(kept) == key([f, g]) and n == 1, (n, kept)
 
 
 
@@ -772,7 +817,9 @@ if __name__ == "__main__":
                test_finish_screen_survives_renderer_crash,
                test_finish_screen_writer_crash_cleans_written_files,
                test_finish_screen_success_writes_three_files,
-               test_json_export_pins_utf8_regardless_of_locale):
+               test_json_export_pins_utf8_regardless_of_locale,
+               test_dedupe_loci_doomed_shield_does_not_swallow_survivor,
+               test_dedupe_loci_order_independent):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

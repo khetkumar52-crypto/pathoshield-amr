@@ -74,12 +74,25 @@ def _dedupe_loci(hits):
     """Keep the best call per genomic locus. Same gene family merges on any
     overlap; different families must overlap >=50% of the shorter span
     (co-located distinct genes in integrons/transposons must both survive).
-    Returns (kept, loci_deduped)."""
+    Returns (kept, loci_deduped).
+
+    Hits are considered strictly best-first (rank, then input order for ties):
+    a hit survives unless it overlaps a hit that itself survives. The old
+    input-order walk could kill a hit against a kept call that LATER died (a
+    stronger neighbour replaced it) and never resurrected the swallowed hit,
+    so a real second-locus call vanished from the report because a doomed
+    neighbour shadowed it. Best-first makes the outcome independent of input
+    order and every surviving locus keeps its own best call."""
+    # descending rank, ascending input index on ties ("equal calls keep their
+    # first position"): tuple negation is element-wise, never unary-minus
+    order = sorted(range(len(hits)),
+                   key=lambda i: tuple(-v for v in _hit_rank(hits[i])) + (i,))
     kept = []
     loci_deduped = 0
-    for h in hits:
-        drop_i = None
-        for i, k in enumerate(kept):
+    for i in order:
+        h = hits[i]
+        shadowed = False
+        for k in kept:
             if k["contig"] != h["contig"]:
                 continue
             ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
@@ -87,38 +100,12 @@ def _dedupe_loci(hits):
                 continue
             shorter = min(h["end"] - h["start"], k["end"] - k["start"])
             if h["gene_family"] == k["gene_family"] or (shorter and ov >= 0.5 * shorter):
-                drop_i = i
+                shadowed = True   # an already-surviving call owns this locus
                 break
-        if drop_i is None:
-            kept.append(h)
-            continue
-        loci_deduped += 1
-        if _hit_rank(h) <= _hit_rank(kept[drop_i]):
-            continue          # the kept call outranks h: h simply dies
-        # h takes the slot, then the overlap is re-checked BOTH ways. The
-        # promoted hit may dominate other kept entries, and a kept entry may in
-        # turn dominate the promoted hit: the old code compared h against only
-        # the FIRST overlap, so a higher-ranked kept locus h never met could
-        # keep living beside a call it should have replaced.
-        old = kept[drop_i]
-        kept[drop_i] = h
-        survivors, h_dominated = [], False
-        for k in kept:
-            if k is h:
-                survivors.append(k)
-                continue
-            if k["contig"] == h["contig"]:
-                ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
-                shorter = min(h["end"] - h["start"], k["end"] - k["start"])
-                if ov > 0 and shorter and (h["gene_family"] == k["gene_family"] or ov >= 0.5 * shorter):
-                    if _hit_rank(k) < _hit_rank(h):
-                        continue      # dominated by the promoted hit: drop it
-                    h_dominated = True  # k outranks h: the slot goes back
-            survivors.append(k)
-        if h_dominated:
-            kept[drop_i] = old    # revert: the old call stays, h is dropped
+        if shadowed:
+            loci_deduped += 1
         else:
-            kept = survivors
+            kept.append(h)
     return kept, loci_deduped
 
 # Full IUPAC complement: A<->T, C<->G, U->A, R<->Y, K<->M, W->W, S->S,
