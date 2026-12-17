@@ -263,6 +263,22 @@ def test_by_class_merges_casing():
     line = [l for l in rep["by_class"] if l["drug_class"] == "quinolone"][0]
     assert line["drugs"] == ["Ciprofloxacin"], line["drugs"]
 
+
+def test_read_fasta_header_description_not_glued():
+    # the whitespace-stripped line used to glue the id and description into
+    # ">contig_1Escherichiacoliplasmid"; the name must stay "contig_1"
+    recs = read_fasta(">contig_1 Escherichia coli plasmid\n" + "ACGT" * 20, is_path=False)
+    assert [n for n, _ in recs] == ["contig_1"], recs
+    recs = read_fasta(">plasmid pNDM-JN02\n" + "ACGT" * 20, is_path=False)
+    assert [n for n, _ in recs] == ["plasmid"], recs
+
+
+def test_read_fasta_duplicate_names_still_unique_and_cheap():
+    text = "".join(">dup\nACGT\n" for _ in range(3)) + ">only\nACGT\n"
+    names = [n for n, _ in read_fasta(text, is_path=False)]
+    assert names == ["dup", "dup.2", "dup.3", "only"], names
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
@@ -286,7 +302,9 @@ if __name__ == "__main__":
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,
                test_dedupe_substring_notes_kept, test_is_critical_oxa_set,
-               test_is_critical_list):
+               test_is_critical_list,
+               test_read_fasta_header_description_not_glued,
+               test_read_fasta_duplicate_names_still_unique_and_cheap):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

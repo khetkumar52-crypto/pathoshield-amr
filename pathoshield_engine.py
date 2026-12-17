@@ -121,9 +121,10 @@ def read_fasta(path_or_text, is_path=True):
         raise ValueError("This looks like FASTQ (reads with quality scores), not FASTA. "
                          "PathoShield needs an assembled genome or plasmid: a FASTA file "
                          "with '>' header lines.")
-    contigs, name, chunks, used_names = [], None, [], set()
-    for line in raw.splitlines():
-        line = "".join(line.split())          # strip ALL whitespace, internal included
+    contigs, name, chunks = [], None, []
+    used_names, dup_counter = set(), {}
+    for raw_line in raw.splitlines():
+        line = "".join(raw_line.split())      # strip ALL whitespace, internal included
         if not line:
             continue
         if line.startswith(";"):
@@ -135,9 +136,23 @@ def read_fasta(path_or_text, is_path=True):
             if name is not None and chunks:
                 contigs.append((name, "".join(chunks)))
                 used_names.add(name)
-            hdr = line[1:].split()
+            # parse the ORIGINAL header line: the whitespace-stripped copy has
+            # the id and its free-text description glued together, so
+            # ">contig_1 Escherichia coli plasmid" used to become the contig
+            # name "contig_1Escherichiacoliplasmid" in every report
+            hdr = raw_line[1:].split()
             base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
-            name = base if base not in used_names else _unique_name(base, used_names)
+            if base in used_names:
+                # O(1) amortized duplicate naming: the old while-loop scanned
+                # from 2 for every duplicate, quadratic across a file of
+                # thousands of same-named contigs
+                n = dup_counter.get(base, 1) + 1
+                while f"{base}.{n}" in used_names:
+                    n += 1
+                dup_counter[base] = n
+                name = f"{base}.{n}"
+            else:
+                name = base
             chunks = []
         else:
             text = line.upper().translate(_STRIP_TABLE)
