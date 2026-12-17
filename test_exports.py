@@ -136,8 +136,10 @@ def test_locate_payload_tolerates_stray_files():
     os.makedirs(payload)
     open(os.path.join(payload, "phenotypes.txt"), "w").close()
     open(os.path.join(tmp, "README.md"), "w").close()
-    assert app._locate_payload(tmp, "refdb") == payload
-    assert app._locate_payload(tf.mkdtemp(), "refdb") is None
+    root, note = app._locate_payload(tmp, "refdb")
+    assert root == payload and note == ""
+    root, note = app._locate_payload(tf.mkdtemp(), "refdb")
+    assert root is None and note == ""
 
 def test_prune_report_files_keeps_newest():
     """Old report files are pruned so a long-lived Space cannot fill its disk."""
@@ -259,6 +261,29 @@ def test_rebuild_dbs_deterministic():
     finally:
         sh.rmtree(base, ignore_errors=True)
 
+def test_locate_payload_ambiguity_is_honest():
+    """Two complete-looking database roots inside one archive must fail with a
+    note that says so, not with 'did not contain a usable database'."""
+    import tempfile as tf, shutil as sh
+    base = tf.mkdtemp()
+    try:
+        for d in ("a", "b"):
+            os.makedirs(os.path.join(base, "x", d))
+            open(os.path.join(base, "x", d, "phenotypes.txt"), "w").close()
+        root, note = app._locate_payload(os.path.join(base, "x"), app.REFDB)
+        assert root is None and "2 directories" in note and "a" in note, note
+        # single complete root still resolves cleanly
+        sh.rmtree(os.path.join(base, "x", "b"))
+        root, note = app._locate_payload(os.path.join(base, "x"), app.REFDB)
+        assert root and root.endswith("a") and note == ""
+        # zero usable roots: note stays empty, ensure_dbs falls back to its
+        # original 'missing manifest' message
+        sh.rmtree(os.path.join(base, "x", "a"))
+        root, note = app._locate_payload(os.path.join(base, "x"), app.REFDB)
+        assert root is None and note == ""
+    finally:
+        sh.rmtree(base, ignore_errors=True)
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -376,6 +401,7 @@ if __name__ == "__main__":
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
                test_readme_audit_links_resolve,
                test_rebuild_dbs_deterministic,
+               test_locate_payload_ambiguity_is_honest,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()

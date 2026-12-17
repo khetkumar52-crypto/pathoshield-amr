@@ -84,14 +84,21 @@ def _db_complete_at(root, target):
 
 def _locate_payload(tmp, target):
     """Where the usable database root sits inside a freshly extracted archive:
-    the extraction dir itself when complete, else its single usable
-    subdirectory. A wrapper archive that carries a README or LICENSE beside the
+    (root, note). The extraction dir itself when complete, else its single
+    usable subdirectory; note explains why nothing was chosen when none or
+    several were. A wrapper archive that carries a README or LICENSE beside the
     payload folder used to fail validation on the stray-file count alone."""
     if _db_complete_at(tmp, target):
-        return tmp
-    usable = [os.path.join(tmp, d) for d in os.listdir(tmp)
+        return tmp, ""
+    usable = [d for d in os.listdir(tmp)
               if _db_complete_at(os.path.join(tmp, d), target)]
-    return usable[0] if len(usable) == 1 else None
+    if len(usable) == 1:
+        return os.path.join(tmp, usable[0]), ""
+    if len(usable) > 1:
+        return None, (f"{len(usable)} directories inside the archive each look like a "
+                      f"complete {target} database ({', '.join(sorted(usable)[:3])}); "
+                      "which one to use is ambiguous, so none was staged.")
+    return None, ""
 
 def ensure_dbs():
     """Extract bundled reference databases on first boot.
@@ -117,10 +124,10 @@ def ensure_dbs():
             tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
             try:
                 shutil.unpack_archive(archive, tmp)
-                root = _locate_payload(tmp, target)
+                root, locate_note = _locate_payload(tmp, target)
                 if root is None:
-                    fail = (f"{archive} did not contain a usable {target} database "
-                            "(its manifest or species tables are missing).")
+                    fail = locate_note or (f"{archive} did not contain a usable {target} "
+                            "database (its manifest or species tables are missing).")
                 else:
                     staged = target + ".new"
                     shutil.rmtree(staged, ignore_errors=True)

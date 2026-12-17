@@ -52,8 +52,11 @@ def check_truth_shape():
         assert isinstance(meta.get("genes"), list), f"TRUTH[{key}] genes must be a list"
         assert all(isinstance(g, str) and g.strip() for g in meta["genes"]), \
             f"TRUTH[{key}] genes must be non-empty strings"
-    for alias_key in ALIASES:
+    for alias_key, alias_vals in ALIASES.items():
         assert alias_key in all_genes, f"ALIASES key {alias_key!r} is not a truth gene"
+        assert isinstance(alias_vals, list) and all(
+            isinstance(v, str) and v.strip() for v in alias_vals), \
+            f"ALIASES[{alias_key!r}] must be a list of non-empty strings"
 
 def load_truth_records():
     """examples/truth.json carries the NCBI record identity per sample; the harness
@@ -62,8 +65,13 @@ def load_truth_records():
     if not os.path.exists(tp):
         print("WARNING: examples/truth.json not found; record identities not cross-checked")
         return {}
-    with open(tp, encoding="utf-8") as fh:
-        return json.load(fh)
+    try:
+        with open(tp, encoding="utf-8") as fh:
+            return json.load(fh)
+    except json.JSONDecodeError as xe:
+        raise SystemExit(f"examples/truth.json is not valid JSON at line {xe.lineno}: "
+                         f"{xe.msg}. Fix or delete the file (it is re-fetched with the "
+                         "example FASTAs) and rerun the benchmark.")
 
 def load_previous():
     """Previous run's results, for cross-release regression comparison."""
