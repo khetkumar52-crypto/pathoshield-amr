@@ -282,7 +282,11 @@ if __name__ == "__main__":
                test_allele_kmers_short_seq, test_is_critical_case_insensitive,
                test_read_fasta_crlf, test_cluster_positions_empty,
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
-               test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters):
+               test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
+               # these four also existed unwired: same silent-rot risk
+               test_parse_allele_name_digit_two_part,
+               test_dedupe_substring_notes_kept, test_is_critical_oxa_set,
+               test_is_critical_list):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
