@@ -134,6 +134,12 @@ def run_record(meta, refdb):
             "point_tables_missing": len(pstats.get("tables_missing", [])),
             "point_seconds": round(pdt, 2)}, dt
 
+def final_exit(regressed, errored):
+    """0 only when nothing regressed and no record errored: a record that dies
+    (engine exception) used to leave exit code 0, so the harness looked green
+    while a whole record silently vanished from the comparison."""
+    return 1 if (regressed or errored) else 0
+
 def main():
     check_truth_shape()
     truth_records = load_truth_records()
@@ -144,6 +150,7 @@ def main():
     refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=[
         "escherichia_coli", "klebsiella", "staphylococcus_aureus", "enterococcus_faecium", "salmonella"])
     out, total_hits, total_missed, total_extra, t_all = [], 0, 0, 0, 0.0
+    errored = []
     prev = load_previous()
     regressed = []
     for key, meta in TRUTH.items():
@@ -162,6 +169,7 @@ def main():
             print(f"ERROR {key}: {type(e).__name__}: {e}")
             out.append({"key": key, "label": meta["label"],
                         "error": f"{type(e).__name__}: {e}"})
+            errored.append(key)   # a dead record must fail the harness loudly
             continue
         out.append(entry)
         total_hits += len(entry["matched"]); total_missed += len(entry["missed"])
@@ -199,7 +207,7 @@ def main():
                    "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                    "results": out}, fh, indent=1)
     print("wrote benchmark_results.json")
-    return 1 if regressed else 0
+    return final_exit(regressed, errored)
 
 if __name__ == "__main__":
     sys.exit(main())

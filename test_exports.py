@@ -131,6 +131,17 @@ def test_read_gzip_capped_refuses_bomb():
     assert app._read_gzip_capped(path, 1 << 20) == payload  # above cap: full text
 
 
+
+def test_benchmark_fails_loudly_on_record_error():
+    """A record that dies during the benchmark used to leave exit code 0, so
+    the harness looked green while a whole record vanished from the
+    comparison; the exit decision must count errored records too."""
+    import benchmark
+    assert benchmark.final_exit([], []) == 0
+    assert benchmark.final_exit([], ["k12_control"]) == 1
+    assert benchmark.final_exit(["pEK499_esbl"], []) == 1
+
+
 def test_example_species_choice_wiring():
     """Every example's species must be a supported PointFinder species (an
     unsupported name would silently skip the point scan), and the example
@@ -663,6 +674,7 @@ if __name__ == "__main__":
                test_ensure_dbs_keeps_old_db_when_swap_fails,
                test_csv_species_ref_injection_guarded,
                test_example_species_choice_wiring,
+               test_benchmark_fails_loudly_on_record_error,
                test_refdb_cache_reorder_shares_one_db,
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
