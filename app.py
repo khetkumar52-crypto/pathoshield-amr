@@ -239,6 +239,18 @@ def read_upload(path):
     Bad inputs get a friendly message, never a raw exception string."""
     if path is None:
         return None, "No file uploaded."
+    # gradio hands the UI callback a plain temp path, but dict payloads
+    # (FileData: {"path": ...}, what gradio 4+ returns over the API) and
+    # temp-file objects arrive too: os.path.basename on a dict used to die
+    # with a raw TypeError before any friendly error could form (flaw 382)
+    if not isinstance(path, (str, os.PathLike)):
+        if isinstance(path, dict) and isinstance(path.get("path"), str):
+            path = path["path"]
+        elif isinstance(getattr(path, "name", None), str):
+            path = path.name
+        else:
+            return None, ("That upload could not be read as a file. Save it as "
+                          ".fasta/.fna/.fsa/.gz and upload it again.")
     name = os.path.basename(path).lower()
     if name.endswith((".zip", ".tar", ".tar.gz", ".tgz", ".7z", ".rar",
                       ".bz2", ".xz", ".zipx")):

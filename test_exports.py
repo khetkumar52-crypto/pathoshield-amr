@@ -695,6 +695,28 @@ def test_db_load_memory_error_returns_memory_card():
     assert "out of memory" in html.lower(), html[:300]
 
 
+def test_read_upload_normalizes_non_path_payloads():
+    """gradio can hand read_upload a dict payload (FileData {"path": ...}) or a
+    temp-file object; both used to die on os.path.basename with a raw TypeError
+    before any friendly error could form (flaw 382)."""
+    with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False) as fh:
+        fh.write(">c1" + chr(10) + "ACGT" * 150 + chr(10))
+        p = fh.name
+    try:
+        txt, err = app.read_upload({"path": p, "orig_name": "x.fasta"})
+        assert err is None and txt.startswith(">c1"), (txt, err)
+        txt, err = app.read_upload({"nope": 1})
+        assert txt is None and "could not be read" in err, (txt, err)
+        class FakeTmp:
+            name = p
+        txt, err = app.read_upload(FakeTmp())
+        assert err is None and txt.startswith(">c1"), (txt, err)
+        txt, err = app.read_upload(p)          # the plain path still parses
+        assert err is None and txt.startswith(">c1"), (txt, err)
+    finally:
+        os.unlink(p)
+
+
 def test_rebuild_dbs_skips_dotfiles():
     # OS junk (.DS_Store, AppleDouble files) must never ride into the bundled
     # database archive a contributor packs on macOS
@@ -853,7 +875,8 @@ if __name__ == "__main__":
                test_dedupe_loci_doomed_shield_does_not_swallow_survivor,
                test_dedupe_loci_order_independent,
                test_db_load_failure_returns_clean_error_card,
-               test_db_load_memory_error_returns_memory_card):
+               test_db_load_memory_error_returns_memory_card,
+               test_read_upload_normalizes_non_path_payloads):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
