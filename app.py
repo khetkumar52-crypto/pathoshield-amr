@@ -67,8 +67,11 @@ CGE_CITE = ("CGE ResFinder: Zankari et al. 2012, J Antimicrob Chemother, "
             "J Antimicrob Chemother, PMID 27378281")
 
 def _cite_html(text):
-    """Escape a plain-text citation list and show '; ' separators as middots."""
-    return _esc(text).replace("; ", " &middot; ")
+    """Escape a plain-text citation list and show '; ' separators as middots.
+    Splitting FIRST, then escaping each part, keeps the replace from landing
+    inside an escaped entity: _esc('x "y" z; tail') ends '&quot; ', whose '; '
+    the old single replace mangled into a broken '&quot' plus a stray middot."""
+    return " &middot; ".join(_esc(part) for part in text.split("; "))
 
 def _db_complete_at(root, target):
     """A database folder is usable only with its manifest present (refdb) or at

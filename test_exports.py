@@ -412,6 +412,18 @@ def test_txt_carries_thresholds_names_and_timestamp():
     assert "90% identity" in body and "Highest-identity call" in body
     assert "gyrA S83L" in body and "00:00 UTC" in body
 
+
+def test_cite_html_escapes_before_separator():
+    # the middot replace ran AFTER escaping, so an escaped quote followed by a
+    # space (&quot; ) had its '; ' mangled into a broken '&quot' plus a middot
+    out = app._cite_html('the "vanA" paper; CGE tables')
+    assert "&quot &middot;" not in out, out
+    assert "&middot;" in out
+    assert out == "the &quot;vanA&quot; paper &middot; CGE tables", out
+    # the real citation constant still renders both references
+    assert "dks261" in app._cite_html(app.CGE_CITE)
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -431,7 +443,8 @@ if __name__ == "__main__":
                test_txt_unknown_class_named,
                test_verdict_headline_escapes_mutations,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
-               test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
+               test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded,
+               test_cite_html_escapes_before_separator):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
