@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Rebuild assets/refdb.tar.gz and assets/pfdb.tar.gz from the unpacked
+refdb/ and pfdb/ directories.
+
+CONTRIBUTING.md tells contributors to rebuild and commit the packed copies
+after a database change, but until now no script in the repo did the packing,
+so the instruction was unfollowable. This script packs deterministically:
+members are added in sorted order with zeroed timestamps and fixed metadata,
+so the same directory contents always yield byte-identical archives and a
+code review sees real changes instead of tar noise.
+
+Member paths carry the top-level directory name (refdb/...), which the boot
+unpacker accepts: it tolerates a wrapper directory and locates the payload
+either way.
+"""
+import argparse, gzip, io, os, sys, tarfile
+
+
+def pack_dir(src, dest):
+    """Pack the files under src deterministically into a gzipped tar at dest."""
+    src = os.path.abspath(src)
+    if not os.path.isdir(src) or not os.listdir(src):
+        raise SystemExit(f"source directory missing or empty: {src}")
+    prefix = os.path.basename(src.rstrip(os.sep))
+    members = sorted(
+        os.path.join(prefix, os.path.relpath(os.path.join(root, name), src))
+        for root, _dirs, files in os.walk(src)
+        for name in files)
+    os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for member in members:
+            ti = tarfile.TarInfo(member.replace(os.sep, "/"))
+            data = open(os.path.join(src, os.path.relpath(member, prefix)), "rb").read()
+            ti.size = len(data)
+            ti.mode = 0o644
+            ti.mtime = 0
+            ti.type = tarfile.REGTYPE
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ""
+            tar.addfile(ti, io.BytesIO(data))
+    with open(dest, "wb") as fh:
+        fh.write(gzip.compress(buf.getvalue(), mtime=0))
+    print(f"packed {len(members)} file(s) -> {dest}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Rebuild the bundled database archives.")
+    ap.add_argument("--refdb", default="refdb", help="unpacked ResFinder directory")
+    ap.add_argument("--pfdb", default="pfdb", help="unpacked PointFinder directory")
+    ap.add_argument("--dest", default="assets", help="output directory for the archives")
+    args = ap.parse_args()
+    pack_dir(args.refdb, os.path.join(args.dest, "refdb.tar.gz"))
+    pack_dir(args.pfdb, os.path.join(args.dest, "pfdb.tar.gz"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

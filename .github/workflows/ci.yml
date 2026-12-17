@@ -25,9 +25,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt pyflakes
       - name: Syntax check
-        run: python -m py_compile pathoshield_engine.py app.py benchmark.py
+        run: python -m py_compile pathoshield_engine.py app.py benchmark.py rebuild_dbs.py
       - name: Lint
-        run: python -m pyflakes pathoshield_engine.py app.py benchmark.py test_engine.py test_exports.py
+        run: python -m pyflakes pathoshield_engine.py app.py benchmark.py rebuild_dbs.py test_engine.py test_exports.py
       - name: Engine tests
         run: python test_engine.py
       - name: Export tests

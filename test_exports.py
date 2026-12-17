@@ -232,6 +232,33 @@ def test_readme_audit_links_resolve():
     for t in targets:
         assert os.path.isfile(t), f"README links to missing file: {t}"
 
+def test_rebuild_dbs_deterministic():
+    """The pack script must be deterministic (byte-identical archives for the
+    same contents) and must lay members out with the wrapper-directory prefix
+    the boot unpacker accepts."""
+    import tempfile as tf, shutil as sh, gzip, tarfile
+    import rebuild_dbs
+    base = tf.mkdtemp()
+    try:
+        for d in ("refdb", "pfdb"):
+            os.makedirs(os.path.join(base, d, "sub"))
+            open(os.path.join(base, d, "notes.tsv"), "w").write("header\n")
+            open(os.path.join(base, d, "sub", "deep.txt"), "w").write("x\n")
+        r1 = os.path.join(base, "r1.tar.gz"); r2 = os.path.join(base, "r2.tar.gz")
+        p1 = os.path.join(base, "p1.tar.gz")
+        rebuild_dbs.pack_dir(os.path.join(base, "refdb"), r1)
+        rebuild_dbs.pack_dir(os.path.join(base, "refdb"), r2)
+        rebuild_dbs.pack_dir(os.path.join(base, "pfdb"), p1)
+        assert open(r1, "rb").read() == open(r2, "rb").read(), "pack not deterministic"
+        with gzip.open(r1, "rb") as fh:
+            names = sorted(m.name for m in tarfile.open(fileobj=fh, mode="r"))
+        assert names == ["refdb/notes.tsv", "refdb/sub/deep.txt"], names
+        with gzip.open(p1, "rb") as fh:
+            names_p = sorted(m.name for m in tarfile.open(fileobj=fh, mode="r"))
+        assert names_p == ["pfdb/notes.tsv", "pfdb/sub/deep.txt"], names_p
+    finally:
+        sh.rmtree(base, ignore_errors=True)
+
 def test_render_smoke():
     """The results page builds from the sample report without crashing and the
     verdict and machinery panels carry the interpolated threshold numbers."""
@@ -348,6 +375,7 @@ if __name__ == "__main__":
                test_csv_low_confidence_exported,
                test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
                test_readme_audit_links_resolve,
+               test_rebuild_dbs_deterministic,
                test_render_smoke, test_error_card_title, test_app_screen_smoke,
                test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded):
         fn()
