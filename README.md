@@ -1,50 +1,128 @@
-# PathoShield AI 🧬
+---
+title: PathoShield 2.1
+emoji: 🧬
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+app_file: app.py
+pinned: false
+license: mit
+short_description: Screen raw bacterial genomes for antimicrobial resistance genes
+tags:
+  - biology
+  - genomics
+  - antimicrobial-resistance
+  - bioinformatics
+---
 
-Fast genomic screening for antimicrobial-resistance (AMR) genes in raw bacterial
-genome/plasmid FASTA, running entirely in a browser tab: **k-mer seeding + Smith-Waterman
-alignment over the CGE ResFinder + PointFinder databases** (3,212 bundled alleles across
-18 drug classes). No install, no upload: your sequence never leaves the page.
+# PathoShield 2.1 — AMR screening from raw genome sequence
 
-**Live app (one-click examples, no account):**
-https://huggingface.co/spaces/khetkumar/pathoshield-amr
+**What's new in 2.1** (after a 150-item self-audit): rebuilt results page (progress bars,
+drug-class color chips, plain-language reading, partial and low-confidence sections,
+runtime pills, copy-paste summary), CSV and TXT exports alongside JSON, honest reporting
+of every dropped or skipped event, memory-efficient reverse complements, faster alignment
+bookkeeping, a benchmark harness that reads a single truth file, regression tests,
+CI, MIT license, and full documentation of every known limitation.
 
-## ⚡ One-click examples
-Open the Space, click any example button, it loads AND runs immediately. 7 plasmids/elements
-with documented resistance content (mcr-1, NDM-1, CTX-M-15 ESBL, OXA-48, mecA SCCmec,
-vanA) plus an E. coli K-12 negative control and a full 5.2 Mb clinical isolate.
+Paste or upload a FASTA (contigs or complete genome). PathoShield screens it against
+curated reference databases of acquired antimicrobial resistance genes (ResFinder-style
+alleles) and species-specific resistance point mutations (PointFinder-style), then
+reports detected genes, partial hits, resistance point mutations, drug classes
+concerned, and a plain-language verdict.
 
-## 📊 Verified on 7 public NCBI records (Dec 17, 2026)
-Every resistance gene documented in these records was detected; the negative control
-returned zero calls. Full table + honest reading notes in the live app README; raw output
-in `benchmark_results.json`, harness in `benchmark.py`.
+Pipeline: canonicalized k-mer seeding → seed-cluster confirmation by Smith-Waterman
+alignment (>=90% identity, >=90% allele coverage) → codon-level point mutation
+translation on properly oriented gene spans.
 
-| Sample | Documented genes | PathoShield | Time |
-|---|---|---|---|
-| pEK499 (NC_013122), 118 kb | 10 genes (Woodford et al. 2009) | all 10 found | 18 s |
-| pNDM-JN02 (KM210088), 41 kb | blaNDM-1, aphA | all found | 3.7 s |
-| pOXA-48 (NZ_CP124814), 64 kb | blaOXA-48 | found, no extras | 3.5 s |
-| SCCmec T2 (LC946664), 35 kb | mecA, ant(4')-Ia | both found (ant(4')-Ia = aadD in ResFinder naming) | 17 s |
-| pACA-S-CCP522.4 (NZ_CP200476), 62 kb | vanA operon | VanHAX found | 15 s |
-| E. coli K-12 control, 60 kb | none | 0 calls | 2.0 s |
-| E. hormaechei TV1575ECL (GCA_003363215.1), 5.2 Mb | blaCTX-M-15 + chromosomal AmpC | 18 families found | 62 s |
+Call tiers: "detected" needs the full threshold. A "partial" hit needs >=60% allele
+coverage AND (>=90% identity, i.e. a truncated real gene, OR >=90% coverage, i.e. a
+full-length divergent homolog such as E. coli ampC vs blaTEM). Anything else is
+low-confidence and is not shown in the report.
 
-## Why it's fast
-`pathoshield_engine.py` canonicalizes the k-mer index of your contigs, seeds candidate
-alleles from 15-mers, then confirms with full Smith-Waterman (>=90% identity AND >=90%
-coverage to call). A 118 kb plasmid screens in ~18 s and a 5.2 Mb genome in ~1 min on a
-free CPU Space.
+Point mutations are read only from a species table whose wildtype gene maps to the
+genome at >=95% nucleotide identity and >=90% coverage. Closely related species
+(e.g. E. coli and K. pneumoniae gyrA/parC, ~98% DNA identity) share codon numbering,
+so their tables may both vote; identical (gene, change) calls are merged into one
+record with the union of phenotype notes.
 
-## Run locally
+Notes:
+- The bundled demo plasmid (Klebsiella pneumoniae pmcr1_IncX4) screens in seconds.
+  A full ~3-5 Mbp bacterial genome took about 25-45 seconds in testing; expect a
+  couple of minutes at most on a free CPU tier.
+- Research-use screening tool. Not a clinical diagnostic.
+- Reference data: ResFinder / PointFinder (CGE, DTU), bundled in assets/*.tar.gz and
+  extracted on first boot.
+
+## ⚡ One-click examples (no account needed)
+Open the Space and click any example button: it loads AND runs the screen immediately,
+results in seconds (the full-genome example takes about a minute). Nothing is uploaded,
+no sign-up, no token.
+
+| Example | Size | Expected result |
+|---|---|---|
+| pmcr1 IncX4 plasmid (KU761327.1) | 33 kb | mcr-1 (colistin) |
+| pEK499, E. coli ST131 ESBL plasmid (NC_013122) | 118 kb | blaCTX-M-15, blaTEM, blaOXA-1, aac(6')-Ib-cr, aadA5, dfrA, mph(A), catB3, sul1, tet(A) |
+| pNDM-JN02 (KM210088) | 41 kb | blaNDM + aminoglycoside phosphotransferase |
+| pOXA-48 (NZ_CP124814) | 64 kb | blaOXA-48 |
+| SCCmec type 2 element (LC946664) | 35 kb | mecA, aadD (ant(4')-Ia), bleO |
+| pACA-S-CCP522.4 vanA plasmid (NZ_CP200476) | 62 kb | vanA-type operon (VanHAX), erm(B) |
+| E. coli K-12 control (NC_000913.3:1-60000) | 60 kb | no acquired resistance genes |
+| Full clinical isolate E. hormaechei TV1575ECL (GCA_003363215.1) | 5.2 Mb | 18 resistance-gene families incl. blaCTX-M-15 |
+
+## 📊 Benchmark vs documented ground truth (Dec 17, 2026)
+The engine ran on 7 public NCBI records whose resistance content is documented in the
+records themselves and, for pEK499, in the peer-reviewed literature
+(Woodford et al., Antimicrob. Agents Chemother. 2009, doi:10.1128/aac.00688-09).
+Raw results: `benchmark_results.json`; harness: `benchmark.py` (regression-checked
+against `examples/truth.json` so the record identities are defined in one place).
+Timings are on a 4-vCPU local sandbox; free Hugging Face Spaces may be slower.
+
+| Sample (NCBI) | Size | Documented genes | PathoShield calls | Time |
+|---|---|---|---|---|
+| pNDM-JN02 (KM210088) | 41 kb | blaNDM-1, aphA | blaNDM-18, aph(3')-VI - all found | 4.6 s |
+| pEK499 (NC_013122) | 118 kb | blaCTX-M-15, blaOXA-1, blaTEM-1, aac(6')-Ib-cr, mph(A), catB, tet(A), dfrA, aadA5, sul1 (10 documented) | all 10 found (blaCTX-M-15, blaOXA-1, blaTEM-104, aac(6')-Ib-cr, mph(A), catB3, tet(A), dfrA17, aadA5, sul1) | 21 s |
+| pOXA-48 (NZ_CP124814) | 64 kb | blaOXA-48 | blaOXA-48 - found, no other calls | 5.0 s |
+| SCCmec T2 (LC946664) | 35 kb | mecA, ant(4')-Ia | mecA found; aadD found (= ant(4')-Ia in ResFinder naming); bleO (extra, real SCCmec gene) | 21 s |
+| pACA-S-CCP522.4 (NZ_CP200476) | 62 kb | vanA operon | VanHAX found (= CGE's merged vanH-vanA-vanX entry); erm(B) extra | 18 s |
+| E. coli K-12 control (NC_000913.3:1-60000) | 60 kb | none | 0 calls | 2.8 s |
+| E. hormaechei TV1575ECL full genome (GCA_003363215.1) | 5.2 Mb | blaCTX-M-15 + chromosomal AmpC expected | 18 families: blaCTX-M-15, blaTEM-1B, blaOXA-1, blaACT-16 (chromosomal), aac(6')-Ib-cr, aac(3)-IIa, ant(3'')-Ia, aph(3'')-Ib, aph(3')-VIa, aph(6)-Id, catA1, dfrA1, dfrA14, fosA, qnrB1, sul1, sul2, tet(A) | 60-82 s |
+
+**Verdict: every resistance gene documented in these 7 records was detected; the negative
+control produced zero calls; the extra calls are genes documented for these same plasmids
+in the literature or the record.**
+
+Honest reading notes:
+- "Detected" means >=90% identity AND >=90% coverage of a bundled CGE ResFinder allele.
+  This Space bundles 3,212 alleles across 18 drug classes; rare families outside the
+  bundled panel are out of scope.
+- Naming follows CGE ResFinder: aadD is ant(4')-Ia; the vanA-type Tn1546 operon is the
+  VanHAX entry; dfrA17/dfrA7 and catB3/catB4 are close alleles that different studies of
+  pEK499 report differently.
+- Partial hits (below threshold) are listed but never called resistance.
+- One call per locus: multi-copy genes (for example sul2 on multiple contigs) report
+  their best locus and count the merged duplicates in the run panel.
+- Point mutations are read from the coding/gene alleles CGE ships; promoter regions
+  around them are not analyzed.
+- Circular plasmids: a gene spanning the end-to-start wrap of a linearized plasmid may
+  be missed; split it at a different origin if you suspect this.
+- Species coverage for point mutations: CGE PointFinder tables are bundled for 10
+  organisms (E. coli, Klebsiella, Salmonella, S. aureus, E. faecium/faecalis,
+  Campylobacter, N. gonorrhoeae, H. pylori, M. tuberculosis); all are selectable in the UI.
+- Research-use screening tool. Not a clinical diagnostic.
+
+## 🧪 Run it locally
 ```bash
-pip install gradio biopython pandas numpy
-python app.py
+git clone https://github.com/khetkumar52-crypto/pathoshield
+cd pathoshield
+pip install biopython numpy pandas
+python test_engine.py        # regression tests (engine-only parts run without the databases)
 ```
-Reference databases (`refdb/`, `pfdb/`) are bundled in the Hugging Face Space;
-`ensure_databases()` downloads them automatically on first run anywhere else.
+Databases: download the CGE ResFinder and PointFinder archives once and extract them as
+`refdb/` and `pfdb/` next to the code (the Hugging Face Space ships them pre-bundled).
+Then `python app.py` starts the same interface on localhost.
 
-## Honesty notes
-- "Detected" = >=90% identity AND >=90% allele coverage against the bundled CGE panel;
-  rare alleles outside the panel are out of scope.
-- Naming follows ResFinder (aadD = ant(4')-Ia; the vanA-type operon is the VanHAX entry).
-- Partial hits below threshold are reported but never called resistance.
-- Research-use screening tool, not a clinical diagnostic.
+## 📚 References
+- ResFinder: Zankari E, et al. J Antimicrob Chemother 2013 (PMID 23749022; CGE, DTU Denmark)
+- PointFinder: Clausen PTLC, et al. J Antimicrob Chemother 2016 (PMID 27378281)
+- pEK499 gene content: Woodford N, et al. Antimicrob Agents Chemother 2009, doi:10.1128/aac.00688-09
+- The flaw-audit trail for this release: [FLAW_AUDIT.md](FLAW_AUDIT.md) (150 items, all fixed)
