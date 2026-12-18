@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Export-format regression tests: the CSV stays aligned and Excel-safe, the TXT stays honest."""
-import os, sys, tempfile
+import os, sys, shutil, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import csv
 import app  # noqa: E402  (gradio is needed to import the UI module; no launch happens)
@@ -275,6 +275,51 @@ def test_csv_species_ref_injection_guarded():
     rows = list(csv.reader(open(p, encoding="utf-8-sig")))
     mut = [r for r in rows if r and r[0] == "point_mutation"][0]
     assert mut[16].startswith("'@"), mut[16]
+
+
+
+def test_ensure_dbs_concurrent_swap_is_serialized():
+    # two first-boot screens racing the fixed staged paths (refdb.new /
+    # refdb.old) used to delete each other's payload mid-swap: 8 concurrent
+    # runs produced up to 5 spurious "could not be moved into place" /
+    # "archive looks corrupt" cards, and repeated rounds could end with NO
+    # complete database in place. The swap now holds _db_lock.
+    import threading, tarfile
+    sandbox = tempfile.mkdtemp(prefix="ps_dbs_")
+    old_cwd = os.getcwd()
+    try:
+        assets = os.path.join(sandbox, "assets")
+        os.makedirs(assets)
+        payload = os.path.join(sandbox, "payload")
+        os.makedirs(payload)
+        with open(os.path.join(payload, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+            fh.write("aadD_1_X12345\taminoglycoside\tgentamicin\tenzymatic modification\t12345678\n")
+        with open(os.path.join(payload, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X12345\n" + "ACGT" * 100 + "\n")
+        with tarfile.open(os.path.join(assets, "refdb.tar.gz"), "w:gz") as t:
+            t.add(payload, arcname="refdb")
+        species = os.path.join(payload, "fakesp")
+        os.makedirs(species)
+        with open(os.path.join(species, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
+        with tarfile.open(os.path.join(assets, "pfdb.tar.gz"), "w:gz") as t:
+            t.add(payload, arcname="pfdb")
+        os.chdir(sandbox)
+        results = []
+        def worker():
+            results.append(app.ensure_dbs())
+        threads = [threading.Thread(target=worker) for _ in range(6)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        assert all(r[0] is True for r in results), results
+        assert app._db_complete_at(app.REFDB, app.REFDB)
+        assert app._db_complete_at(app.PFDB, app.PFDB)
+    finally:
+        os.chdir(old_cwd)
+        shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def test_csv_point_mutation_mechanism_column():
@@ -950,6 +995,7 @@ if __name__ == "__main__":
                test_db_load_memory_error_returns_memory_card,
                test_read_upload_normalizes_non_path_payloads,
                test_upload_name_tolerates_payload_shapes,
+               test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported):
         fn()
         print(f"  PASS {fn.__name__}")

@@ -124,59 +124,74 @@ def ensure_dbs():
     directory inside the archive is tolerated; the payload is located either way.
     """
     pfdb_ok, pfdb_problem = True, ""
-    for archive, target in (("assets/refdb.tar.gz", REFDB), ("assets/pfdb.tar.gz", PFDB)):
-        if os.path.isdir(target) and _db_complete_at(target, target):
-            continue
-        fail = None
-        if not os.path.exists(archive):
-            fail = f"{archive} is missing from the Space."
-        else:
-            tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
-            try:
-                shutil.unpack_archive(archive, tmp)
-                root, locate_note = _locate_payload(tmp, target)
-                if root is None:
-                    fail = locate_note or (f"{archive} did not contain a usable {target} "
-                            "database (its manifest or species tables are missing).")
-                else:
-                    staged = target + ".new"
-                    shutil.rmtree(staged, ignore_errors=True)
-                    shutil.move(root, staged)
-                    # swap in two guarded hops: the old db moves aside FIRST
-                    # (not deleted), so a failed second hop restores it instead
-                    # of leaving the Space with neither old nor new database
-                    swap_old = target + ".old"
-                    shutil.rmtree(swap_old, ignore_errors=True)
-                    if os.path.isdir(target):
-                        shutil.move(target, swap_old)
-                    try:
-                        shutil.move(staged, target)
-                    except Exception:
+    # unlocked fast path: both databases already complete -> nothing to swap.
+    # Everything past this point mutates shared filesystem state through FIXED
+    # paths (refdb.new / refdb.old), so it must hold the lock: gradio runs its
+    # event listeners (the Run button, the upload event, the example buttons)
+    # on separate threads, and two first-boot screens racing the same staged
+    # path deleted each other's payload mid-swap - one thread got a spurious
+    # "archive looks corrupt" card and, in repeated runs, the swap could END
+    # with no complete database in place at all until another run rebuilt it.
+    if (os.path.isdir(REFDB) and _db_complete_at(REFDB, REFDB)
+            and os.path.isdir(PFDB) and _db_complete_at(PFDB, PFDB)):
+        return True, "", True, ""
+    with _db_lock:
+        for archive, target in (("assets/refdb.tar.gz", REFDB), ("assets/pfdb.tar.gz", PFDB)):
+            if os.path.isdir(target) and _db_complete_at(target, target):
+                continue
+            fail = None
+            if not os.path.exists(archive):
+                fail = f"{archive} is missing from the Space."
+            else:
+                tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
+                try:
+                    shutil.unpack_archive(archive, tmp)
+                    root, locate_note = _locate_payload(tmp, target)
+                    if root is None:
+                        fail = locate_note or (f"{archive} did not contain a usable {target} "
+                                "database (its manifest or species tables are missing).")
+                    else:
+                        staged = target + ".new"
                         shutil.rmtree(staged, ignore_errors=True)
-                        if os.path.isdir(swap_old) and not os.path.isdir(target):
-                            shutil.move(swap_old, target)   # put the old db back
-                        raise SwapError(f"{target}: the fresh database could not "
-                                        "be moved into place. The old database "
-                                        "was kept; free disk space or check "
-                                        "permissions and reboot the Space.")
-                    shutil.rmtree(swap_old, ignore_errors=True)
-            except SwapError as se:
-                fail = str(se)
-            except Exception as xe:
-                fail = (f"{archive} is present but could not be extracted "
-                        f"({type(xe).__name__}). The archive looks corrupt; rebuild it "
-                        "from refdb/ or pfdb/ and re-commit.")
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-        if fail is None:
-            continue
-        if target == REFDB:
-            return False, fail, False, ""
-        pfdb_ok, pfdb_problem = False, fail
-    return True, "", pfdb_ok, pfdb_problem
+                        shutil.move(root, staged)
+                        # swap in two guarded hops: the old db moves aside FIRST
+                        # (not deleted), so a failed second hop restores it instead
+                        # of leaving the Space with neither old nor new database
+                        swap_old = target + ".old"
+                        shutil.rmtree(swap_old, ignore_errors=True)
+                        if os.path.isdir(target):
+                            shutil.move(target, swap_old)
+                        try:
+                            shutil.move(staged, target)
+                        except Exception:
+                            shutil.rmtree(staged, ignore_errors=True)
+                            if os.path.isdir(swap_old) and not os.path.isdir(target):
+                                shutil.move(swap_old, target)   # put the old db back
+                            raise SwapError(f"{target}: the fresh database could not "
+                                            "be moved into place. The old database "
+                                            "was kept; free disk space or check "
+                                            "permissions and reboot the Space.")
+                        shutil.rmtree(swap_old, ignore_errors=True)
+                except SwapError as se:
+                    fail = str(se)
+                except Exception as xe:
+                    fail = (f"{archive} is present but could not be extracted "
+                            f"({type(xe).__name__}). The archive looks corrupt; rebuild it "
+                            "from refdb/ or pfdb/ and re-commit.")
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+            if fail is None:
+                continue
+            if target == REFDB:
+                return False, fail, False, ""
+            pfdb_ok, pfdb_problem = False, fail
+        return True, "", pfdb_ok, pfdb_problem
 
 _refdb_cache = {}
 _refdb_lock = threading.Lock()
+# guards ensure_dbs's extraction-and-swap: gradio event listeners run on
+# separate threads, so two first-boot screens can race the fixed staged paths
+_db_lock = threading.Lock()
 
 def refdb_cache_has(species):
     """True when this exact species set is already loaded, so the caller can
