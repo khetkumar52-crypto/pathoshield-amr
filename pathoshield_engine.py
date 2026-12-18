@@ -860,7 +860,7 @@ def detect_point_mutations(genome_index, refdb):
             by_contig = defaultdict(list)
             for pos, ci in zip(positions, cidx):
                 by_contig[int(ci)].append(int(pos))
-            mapped = None
+            loci = []
             clusters_all = []
             for ci, plist in by_contig.items():
                 for c0, c1, cnt in _cluster_positions(np.array(plist), gap=SEED_CLUSTER_GAP_POINT):
@@ -893,120 +893,125 @@ def detect_point_mutations(genome_index, refdb):
                     p_regions_skipped += 1
                     continue
                 st = _region_stats(seq, genome_index.contigs, ci, lo, hi)
-                # a tie on identity must prefer the fuller-coverage mapping: a
-                # short high-identity cluster would otherwise beat the real
-                # full-gene locus and low coverage would later gate the call out
-                if (st["identity"] >= MIN_POINT_MAP_IDENTITY
-                        and (mapped is None
-                             or st["identity"] > mapped["identity"]
-                             or (st["identity"] == mapped["identity"]
-                                 and st["coverage"] > mapped["coverage"]))):
-                    mapped = st
-                    if (st["identity"] >= MIN_SPECIES_EXACT_IDENTITY
-                            and st["coverage"] >= MIN_POINT_WT_COVERAGE):
-                        break  # species-exact locus found; nothing better exists
-            if not mapped:
+                if st['identity'] >= MIN_POINT_MAP_IDENTITY:
+                    loci.append(st)
+            if not loci:
                 genes_no_mapping += 1
                 continue
-            mapped_genes.append({"species_ref": sp.replace("_", " "), "gene": gene,
-                                 "identity_pct": round(100 * mapped["identity"], 1),
-                                 "coverage_pct": round(100 * mapped["coverage"], 1),
-                                 "contig": mapped["contig"],
-                                 "start": int(mapped["start"]), "end": int(mapped["end"])})
-            # mutation readout needs a same-species mapping; cross-species
-            # hits must never vote on resistance codons
-            if (mapped["identity"] < MIN_POINT_CALL_IDENTITY
-                    or mapped["coverage"] < MIN_POINT_CALL_COVERAGE):
-                continue
-            # extract aligned genome stretch in reference orientation
-            contig_seq = genome_index.contigs[mapped["ci"]][1]
-            seg = contig_seq[mapped["start"]:mapped["end"]]
-            if mapped["strand"] == "-":
-                seg = revcomp(seg)
-            # walk the wild-type against seg, but only track the codon starts
-            # the species' mutation table actually asks about (not every base)
+            # EVERY qualifying locus gets its own row and its own readout: a
+            # mutant gene copy (plasmid copy, second chromosome copy, mixed
+            # population) can sit beside a perfect wild-type match, and a
+            # best-locus-only readout would read the wild-type codon and
+            # swallow the resistance call entirely
+            for st in loci:
+                mapped_genes.append({'species_ref': sp.replace('_', ' '), 'gene': gene,
+                                     'identity_pct': round(100 * st['identity'], 1),
+                                     'coverage_pct': round(100 * st['coverage'], 1),
+                                     'contig': st['contig'],
+                                     'start': int(st['start']), 'end': int(st['end'])})
             muts = refdb.mutation_tables[sp]
-            needed_starts = {(m["codon"] - 1) * 3 for m in muts
-                             if m["gene"] == gene and m["codon"] > 0}
+            needed_starts = {(m['codon'] - 1) * 3 for m in muts
+                             if m['gene'] == gene and m['codon'] > 0}
+            # mutation readout needs a same-species mapping at or above the
+            # call gates; cross-species hits must never vote on resistance codons
+            call_loci = [st for st in loci
+                         if st['identity'] >= MIN_POINT_CALL_IDENTITY
+                         and st['coverage'] >= MIN_POINT_CALL_COVERAGE]
+            if not call_loci:
+                continue
             if not needed_starts:
                 genes_no_codon_rows += 1
                 continue
-            try:
-                aln = aligner.align(seq, seg)[0]
-            except (OverflowError, IndexError):
-                point_alignments_failed += 1
-                continue
-            # map EVERY aligned wild-type base, not just codon starts: the
-            # contiguity check below needs the +1 and +2 bases of each codon
-            wt_pos_to_seg = {}
-            for (qs, qe), (ts, te) in zip(*aln.aligned):
-                for w in range(qs, qe):
-                    wt_pos_to_seg[w] = ts + (w - qs)
-            for m in muts:
-                if m["gene"] != gene:
-                    continue
-                codon = m["codon"]
-                if codon <= 0:
-                    codons_zero_codon_rows += 1
-                    continue
-                wt_codon_start = (codon - 1) * 3
-                seg_idx = wt_pos_to_seg.get(wt_codon_start)
-                if seg_idx is None or seg_idx + 3 > len(seg):
-                    codons_outside_alignment += 1
-                    continue
-                # the codon's three wild-type bases must map onto CONTIGUOUS
-                # genome bases: an indel inside the codon (a gap on either
-                # side of the alignment) would otherwise be read straight
-                # across, mixing codon bases with the inserted bases or the
-                # next codon and reporting a phantom amino-acid change
-                if (wt_pos_to_seg.get(wt_codon_start + 1) != seg_idx + 1
-                        or wt_pos_to_seg.get(wt_codon_start + 2) != seg_idx + 2):
-                    codons_outside_alignment += 1
-                    continue
-                obs_codon = seg[seg_idx:seg_idx + 3]
-                # the codon's own contig coordinates, not just the gene span
+            for mapped in call_loci:
+                # extract aligned genome stretch in reference orientation
+                contig_seq = genome_index.contigs[mapped["ci"]][1]
+                seg = contig_seq[mapped["start"]:mapped["end"]]
                 if mapped["strand"] == "-":
-                    codon_start = mapped["end"] - (seg_idx + 3)
-                    codon_end = mapped["end"] - seg_idx
-                else:
-                    codon_start = mapped["start"] + seg_idx
-                    codon_end = mapped["start"] + seg_idx + 3
-                if any(c not in "ACGT" for c in obs_codon):
-                    # N and every other IUPAC code: Biopython can silently
-                    # resolve an ambiguous base into a lookalike amino acid,
-                    # which would read a guess as a wild-type call
-                    codons_with_ambiguity += 1
+                    seg = revcomp(seg)
+                # walk the wild-type against seg, but only track the codon starts
+                # the species' mutation table actually asks about (not every base)
+                muts = refdb.mutation_tables[sp]
+                needed_starts = {(m["codon"] - 1) * 3 for m in muts
+                                 if m["gene"] == gene and m["codon"] > 0}
+                if not needed_starts:
+                    genes_no_codon_rows += 1
                     continue
                 try:
-                    obs_aa = str(Seq(obs_codon).translate())
-                except Exception:
-                    codons_untranslatable += 1
+                    aln = aligner.align(seq, seg)[0]
+                except (OverflowError, IndexError):
+                    point_alignments_failed += 1
                     continue
-                if obs_aa == m["ref_aa"]:
-                    codons_read_wildtype += 1
-                    continue
-                if obs_aa == "*":
-                    codons_read_stop += 1   # premature stop: never a resistance call, but say it happened
-                if obs_aa not in m["res_list"]:
-                    continue
-                results.append({
-                        "species_ref": sp.replace("_", " "),
-                        "gene": gene,
-                        "codon": codon,
-                        "change": f'{m["ref_aa"]}{codon}{obs_aa}',
-                        "gene_ref": m["acc"] or f"{gene}_wt",
-                        "identity_pct": round(100 * mapped["identity"], 1),
-                        "coverage_pct": round(100 * mapped["coverage"], 1),
-                        "start": int(mapped["start"]), "end": int(mapped["end"]),
-                        "codon_start": int(codon_start), "codon_end": int(codon_end),
-                        "drug_class": m["class"],
-                        "phenotype": m["phenotype"],
-                        "mechanism": m["mechanism"],
-                        "pmids": m["pmids"],
-                        "notes": m["notes"],
-                        "contig": mapped["contig"],
-                        "call": "detected",
-                    })
+                # map EVERY aligned wild-type base, not just codon starts: the
+                # contiguity check below needs the +1 and +2 bases of each codon
+                wt_pos_to_seg = {}
+                for (qs, qe), (ts, te) in zip(*aln.aligned):
+                    for w in range(qs, qe):
+                        wt_pos_to_seg[w] = ts + (w - qs)
+                for m in muts:
+                    if m["gene"] != gene:
+                        continue
+                    codon = m["codon"]
+                    if codon <= 0:
+                        codons_zero_codon_rows += 1
+                        continue
+                    wt_codon_start = (codon - 1) * 3
+                    seg_idx = wt_pos_to_seg.get(wt_codon_start)
+                    if seg_idx is None or seg_idx + 3 > len(seg):
+                        codons_outside_alignment += 1
+                        continue
+                    # the codon's three wild-type bases must map onto CONTIGUOUS
+                    # genome bases: an indel inside the codon (a gap on either
+                    # side of the alignment) would otherwise be read straight
+                    # across, mixing codon bases with the inserted bases or the
+                    # next codon and reporting a phantom amino-acid change
+                    if (wt_pos_to_seg.get(wt_codon_start + 1) != seg_idx + 1
+                            or wt_pos_to_seg.get(wt_codon_start + 2) != seg_idx + 2):
+                        codons_outside_alignment += 1
+                        continue
+                    obs_codon = seg[seg_idx:seg_idx + 3]
+                    # the codon's own contig coordinates, not just the gene span
+                    if mapped["strand"] == "-":
+                        codon_start = mapped["end"] - (seg_idx + 3)
+                        codon_end = mapped["end"] - seg_idx
+                    else:
+                        codon_start = mapped["start"] + seg_idx
+                        codon_end = mapped["start"] + seg_idx + 3
+                    if any(c not in "ACGT" for c in obs_codon):
+                        # N and every other IUPAC code: Biopython can silently
+                        # resolve an ambiguous base into a lookalike amino acid,
+                        # which would read a guess as a wild-type call
+                        codons_with_ambiguity += 1
+                        continue
+                    try:
+                        obs_aa = str(Seq(obs_codon).translate())
+                    except Exception:
+                        codons_untranslatable += 1
+                        continue
+                    if obs_aa == m["ref_aa"]:
+                        codons_read_wildtype += 1
+                        continue
+                    if obs_aa == "*":
+                        codons_read_stop += 1   # premature stop: never a resistance call, but say it happened
+                    if obs_aa not in m["res_list"]:
+                        continue
+                    results.append({
+                            "species_ref": sp.replace("_", " "),
+                            "gene": gene,
+                            "codon": codon,
+                            "change": f'{m["ref_aa"]}{codon}{obs_aa}',
+                            "gene_ref": m["acc"] or f"{gene}_wt",
+                            "identity_pct": round(100 * mapped["identity"], 1),
+                            "coverage_pct": round(100 * mapped["coverage"], 1),
+                            "start": int(mapped["start"]), "end": int(mapped["end"]),
+                            "codon_start": int(codon_start), "codon_end": int(codon_end),
+                            "drug_class": m["class"],
+                            "phenotype": m["phenotype"],
+                            "mechanism": m["mechanism"],
+                            "pmids": m["pmids"],
+                            "notes": m["notes"],
+                            "contig": mapped["contig"],
+                            "call": "detected",
+                        })
     point_stats = {
         "tables_requested": list(getattr(refdb, "pf_species_requested", [])),
         "tables_missing": sorted(getattr(refdb, "pf_tables_missing", [])),

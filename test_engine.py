@@ -470,6 +470,54 @@ def test_point_codon_across_alignment_gap_rejected():
     res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
     assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
 
+def test_point_mutant_copy_beside_wildtype_still_called():
+    """A second copy of the same wild-type gene carrying the mutation used to be
+    invisible: the readout read codons at the single BEST locus only, so a
+    100% wild-type match on another contig won the race and the mutant copy's
+    resistance codon was swallowed. Every qualifying locus now gets its own
+    row and its own readout."""
+    import types, random
+    random.seed(11)
+    wt = "".join(random.choice("ACGT") for _ in range(297))
+    wt = wt[:246] + "TCT" + wt[249:]          # codon 83 = TCT = Ser
+    mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
+    mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
+               "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
+               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n"}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt}},
+        mutation_tables={"test_species": [mut_row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+
+    def rc(s):
+        return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
+    contig_minus = "TTGCA" * 40 + rc(mut) + "GGTCA" * 40   # mutant copy, minus strand
+    contig_plus = "ACCGT" * 30 + wt + "TTAAC" * 30         # perfect wild-type copy
+    res, mapped, stats = detect_point_mutations(
+        GenomeIndex([("minus_gen", contig_minus), ("plus_gen", contig_plus)]), refdb)
+    # both loci listed, the mutant one below species-exact identity
+    assert len(mapped) == 2, mapped
+    by_contig = {m["contig"]: m for m in mapped}
+    assert "minus_gen" in by_contig and "plus_gen" in by_contig, mapped
+    assert by_contig["plus_gen"]["identity_pct"] == 100.0, mapped
+    assert by_contig["minus_gen"]["identity_pct"] < 100.0, mapped
+    # the mutant codon is read at the second locus, not swallowed
+    assert len(res) == 1, res
+    h = res[0]
+    assert h["change"] == "S83L" and h["contig"] == "minus_gen", h
+    # the stored codon coords read the mutant codon on the forward contig
+    fwd = contig_minus[h["codon_start"]:h["codon_end"]]
+    assert rc(fwd) == "TTA", (fwd, rc(fwd))
+    assert h["codon_end"] - h["codon_start"] == 3, h
+    assert stats["codons_read_wildtype"] == 1, stats  # the wild-type copy read as wt
+    # control: wild-type-only genome stays silent
+    res2, mapped2, _ = detect_point_mutations(
+        GenomeIndex([("c1", "ACCGT" * 30 + wt + "TTAAC" * 30)]), refdb)
+    assert res2 == [] and len(mapped2) == 1, (res2, mapped2)
+
 def test_pointfinder_rows_with_stray_whitespace_still_load():
     """A PointFinder phenotype table re-exported from Excel carries stray
     spaces ("AA ", " S"): comparing the raw cell silently dropped the whole
