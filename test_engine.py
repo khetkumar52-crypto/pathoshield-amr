@@ -211,6 +211,18 @@ def test_allele_kmers_short_seq():
 def test_is_critical_case_insensitive():
     assert is_critical("MCR-1") and is_critical("VanA") and is_critical("MECA")
 
+def test_read_fasta_indented_header():
+    """An indented FASTA header (leading whitespace before the >) shows up in
+    pasted and round-tripped files; the id was parsed from the raw line after
+    its first byte, so the contig name became ">contig_1" (or bare ">"), not
+    "contig_1". The id must be parsed from after the >."""
+    contigs = read_fasta("  >contig_1 Escherichia coli\nACGTACGT\n"
+                         "\t>contig_2\nACGT\n", is_path=False)
+    assert [n for n, _ in contigs] == ["contig_1", "contig_2"], contigs
+    bare = read_fasta("   >  \nACGT\n", is_path=False)
+    assert [n for n, _ in bare] == ["contig_1"], bare
+
+
 def test_read_fasta_crlf():
     recs = read_fasta(">x\r\nACGTACGTACGTACGT\r\n", is_path=False)
     assert recs == [("x", "ACGTACGTACGTACGT")]

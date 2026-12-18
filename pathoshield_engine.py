@@ -183,7 +183,12 @@ def read_fasta(path_or_text, is_path=True):
             # the id and its free-text description glued together, so
             # ">contig_1 Escherichia coli plasmid" used to become the contig
             # name "contig_1Escherichiacoliplasmid" in every report
-            hdr = raw_line[1:].split()
+            # an indented header ("  >contig_1 ...") is not standard FASTA
+            # but shows up in pasted and round-tripped files; parsing the raw
+            # line after the first byte let the ">" ride along (hdr[0] became
+            # ">contig_1", or bare ">" for an indented empty header). Strip
+            # the line first so the id is parsed from after the >.
+            hdr = raw_line.strip()[1:].split()
             base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
             if base in used_names:
                 # O(1) amortized duplicate naming: the old while-loop scanned
