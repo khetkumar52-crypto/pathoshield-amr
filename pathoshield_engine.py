@@ -443,12 +443,18 @@ class ReferenceDB:
                         continue
                     acc = str(row.get("Gene_accession", "")).strip()
                     gene = acc.split("_")[0] if acc else ""
-                    digits = re.findall(r"\d+", row["Codon_pos"])
+                    # sign-preserving first integer: a range like "3-5" must not
+                    # become 35, and a NEGATIVE position must not lose its sign.
+                    # PointFinder promoter rows carry gene-relative positions such
+                    # as -120 (the shipped gonorrhoeae table has mtrC-promoter
+                    # -120 and macAB-promoter -48); re.findall(r"\d+") silently
+                    # renumbered them as codon 120/48, positions that do not
+                    # exist in the gene's frame
+                    m_num = re.search(r"-?\d+", row["Codon_pos"])
                     muts.append({
                         "gene": gene,
                         "acc": acc,
-                        # first integer only: a range like "3-5" must not become 35
-                        "codon": int(digits[0]) if digits else 0,
+                        "codon": int(m_num.group(0)) if m_num else 0,
                         "ref_aa": str(row["Ref_codon"]).strip(),
                         "res_aa": str(row["Res_codon"]).strip(),
                         "res_list": [a.strip() for a in row["Res_codon"].split(",") if a.strip()],
@@ -1096,6 +1102,18 @@ def dedupe_mutations(muts):
             have_sr = {s.strip() for s in out[key].get("species_ref", "").split("; ")}
             if sr and sr not in have_sr:
                 out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
+            # locus fields (contig, coords, identity/coverage, strand, gene_ref)
+            # describe WHICH copy the row reports: keep the best-evidenced
+            # occurrence, not whichever came first. Multi-copy genes fire the
+            # same codon change at several loci; the copy with the higher
+            # identity (coverage tie-break) is the one a reader should see.
+            _ID = float(mu.get("identity_pct") or 0.0)
+            _ID_have = float(out[key].get("identity_pct") or 0.0)
+            if (_ID, float(mu.get("coverage_pct") or 0.0)) > (_ID_have, float(out[key].get("coverage_pct") or 0.0)):
+                for f in ("identity_pct", "coverage_pct", "contig", "start", "end",
+                          "codon_start", "codon_end", "strand", "gene_ref"):
+                    if f in mu:
+                        out[key][f] = mu[f]
             continue
         out[key] = dict(mu)
     return sorted(out.values(), key=lambda m: (m.get("gene", ""), m.get("codon", 0)))

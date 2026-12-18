@@ -273,6 +273,93 @@ def test_dedupe_drug_class_merge():
     classes = [c.strip() for c in out[0]["drug_class"].split(",")]
     assert "fluoroquinolone" in classes and classes.count("quinolone") == 1
 
+def test_pointfinder_negative_codon_pos_keeps_sign():
+    """PointFinder promoter rows carry gene-RELATIVE codon positions such as
+    -120 (the shipped gonorrhoeae table has mtrC-promoter -120 and
+    macAB-promoter -48). re.findall(r"\d+") dropped the sign and renumbered
+    them as codon 120/48, positions that do not exist in the gene's frame:
+    had a promoter wild-type file ever been loaded, the scan would read
+    codon 120 of that gene and could fabricate a resistance call at a
+    made-up locus. The sign is now kept; the read path's codon<=0 guard
+    skips such rows honestly."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+            fh.write("AA\tC\t-120\tmtrC-promoter-size-174bp_1_U14993.1\tT\tMacrolide\tres\t2\tx\t\n")
+            fh.write("AA\tA\t3-5\tgyrA_1_NC_000913\tG\tQuinolone\tres\t3\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    muts = r.mutation_tables["testsp"]
+    assert {(m["gene"], m["codon"]) for m in muts} == {
+        ("gyrA", 87), ("mtrC-promoter-size-174bp", -120), ("gyrA", 3)}, muts
+    # no .fsa wild-type file exists in this fixture, so every loaded row
+    # (the -120 promoter row included) is honestly counted as without_wt
+    assert r.pf_rows_without_wt["testsp"] == 3, r.pf_rows_without_wt
+
+
+def test_pointfinder_negative_position_never_fabricates_a_call():
+    """End to end: a mutation row whose table position is negative must never
+    be read as a codon. Under the old sign-stripping parse the -120 row was
+    read at codon 120; with the sample carrying TTT there, that fabricated a
+    C120F resistance call at a position the table never named."""
+    import tempfile, random
+    random.seed(11)
+    wt = "".join(random.choice("ACGT") for _ in range(600))
+    p87, p120 = 86 * 3, 119 * 3
+    wt = wt[:p87] + "AGT" + wt[p87 + 3:p120] + "TGT" + wt[p120 + 3:]
+    genome = wt[:p87] + "TTC" + wt[p87 + 3:p120] + "TTT" + wt[p120 + 3:]
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp2")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_wt\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+            fh.write("AA\tC\t-120\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp2"])
+        gi = GenomeIndex([("g1", genome)])
+        muts, mapped, stats = detect_point_mutations(gi, r)
+    fired = [(m["gene"], m["change"]) for m in muts]
+    assert fired == [("gyrA", "S87F")], fired
+    assert not any("C120" in c for _, c in fired), fired
+    assert stats["codons_zero_codon_rows"] == 1, stats["codons_zero_codon_rows"]
+
+
+def test_pointfinder_shipped_promoter_rows_keep_sign():
+    """The shipped neisseria_gonorrhoeae table really carries two
+    TypeGene=AA rows with negative Codon_pos values; they must keep their
+    sign after the load, not be renumbered into fake in-frame codons."""
+    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
+        print("  (refdb/pfdb not extracted; skipping)")
+        return
+    r = ReferenceDB("refdb", "pfdb",
+                    pointfinder_species=["neisseria_gonorrhoeae"])
+    muts = r.mutation_tables["neisseria_gonorrhoeae"]
+    promo = [m for m in muts if "promoter" in m["gene"]]
+    assert promo, "expected the shipped promoter rows to load"
+    got = {(m["gene"], m["codon"]) for m in promo}
+    # the two negative positions keep their sign...
+    assert {("mtrC-promoter-size-174bp", -120),
+            ("macAB-promoter-size-225bp", -48)} <= got, got
+    # ...and were not renumbered into the fake in-frame codons 120 / 48
+    assert not any(m["gene"].startswith(("mtrC-promoter", "macAB-promoter"))
+                   and m["codon"] > 0 for m in promo), got
+
+
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")
@@ -470,6 +557,31 @@ def test_point_codon_across_alignment_gap_rejected():
     res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
     assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
 
+def test_dedupe_mutations_keeps_best_locus_fields():
+    """The same (gene, codon, change) firing at two loci collapsed to whichever
+    row came FIRST: the merged row showed the worse copy's identity and
+    coordinates while the better-aligned copy's evidence was dropped."""
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "species_ref": "E. coli",
+            "phenotype": "quinolone resistant", "drug_class": "quinolone",
+            "mechanism": "", "pmids": ""}
+    worse = {**base, "gene_ref": "gyrA_wt", "identity_pct": 91.0, "coverage_pct": 100.0,
+             "contig": "c1", "start": 100, "end": 1000, "codon_start": 247, "codon_end": 250,
+             "strand": "+"}
+    better = {**base, "species_ref": "K. pneumoniae", "gene_ref": "gyrA_1_AB000000",
+              "identity_pct": 99.4, "coverage_pct": 100.0,
+              "contig": "c2", "start": 5000, "end": 5900, "codon_start": 5247,
+              "codon_end": 5250, "strand": "-"}
+    kept = dedupe_mutations([worse, better])
+    assert len(kept) == 1
+    m = kept[0]
+    assert m["identity_pct"] == 99.4 and m["contig"] == "c2" and m["start"] == 5000
+    assert m["codon_start"] == 5247 and m["strand"] == "-" and m["gene_ref"] == "gyrA_1_AB000000"
+    # metadata still unions from BOTH occurrences
+    assert "K. pneumoniae" in m["species_ref"] and "E. coli" in m["species_ref"]
+    # and the merge stays stable when the better row comes first: no field flip
+    kept2 = dedupe_mutations([better, worse])
+    assert kept2[0]["identity_pct"] == 99.4 and kept2[0]["contig"] == "c2"
+
 def test_point_mutant_copy_beside_wildtype_still_called():
     """A second copy of the same wild-type gene carrying the mutation used to be
     invisible: the readout read codons at the single BEST locus only, so a
@@ -525,7 +637,7 @@ def test_pack_dir_excludes_hidden_dirs_and_pycache():
     leading dot. A contributor packing on a machine with a repo clone or an
     imported module inside refdb/ would bundle megabytes of repo history or
     bytecode into the reference database."""
-    import importlib, io, os, tarfile, tempfile
+    import importlib, os, tarfile, tempfile
     rd = importlib.import_module("rebuild_dbs")
     with tempfile.TemporaryDirectory() as td:
         src = os.path.join(td, "refdb")
@@ -636,7 +748,10 @@ if __name__ == "__main__":
                test_blank_class_falls_back_to_file_class,
                test_include_classes_empty_list_is_fail_closed,
                test_pointfinder_rows_with_stray_whitespace_still_load,
-               test_pointfinder_mechanism_stored_and_deduped):
+               test_pointfinder_mechanism_stored_and_deduped,
+               test_pointfinder_negative_codon_pos_keeps_sign,
+               test_pointfinder_negative_position_never_fabricates_a_call,
+               test_pointfinder_shipped_promoter_rows_keep_sign):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
