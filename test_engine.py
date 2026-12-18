@@ -821,6 +821,76 @@ def test_point_codon_across_alignment_gap_rejected():
     res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
     assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
 
+def test_nuc_row_point_mutation_called():
+    """NUC-type PointFinder rows (single-base substitutions such as the MTB
+    rrs A1401G aminoglycoside marker) were skipped at load and never read, so
+    a genome carrying A1401G reported zero point mutations. They are now
+    loaded and read at their gene position, with the same no-guessing rules
+    as the codon path."""
+    import types, random
+    random.seed(5)
+    wt = "".join(random.choice("ACGT") for _ in range(400))
+    pos = 201                       # 1-based gene position
+    ref_nuc = wt[pos - 1]
+    res_nuc = "ACGT"[("ACGT".index(ref_nuc) + 1) % 4]
+    mut = {"gene": "gN", "acc": "gN_X1", "type": "NUC", "codon": pos,
+           "ref_nuc": ref_nuc, "res_nucs": [res_nuc], "class": "aminoglycoside",
+           "phenotype": "amikacin", "pmids": "9", "mechanism": "", "notes": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gN": wt}},
+        mutation_tables={"test_species": [mut]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    seg = wt[:pos - 1] + res_nuc + wt[pos:]
+    res, mapped, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
+    assert len(res) == 1 and res[0]["change"] == f"{ref_nuc}{pos}{res_nuc}", res
+    assert res[0]["codon"] == pos and res[0]["call"] == "detected", res
+    assert res[0]["codon_end"] - res[0]["codon_start"] == 1, res
+    assert res[0]["drug_class"] == "aminoglycoside" and res[0]["phenotype"] == "amikacin", res
+    assert stats["nucs_read_wildtype"] == 0 and stats["codons_read_wildtype"] == 0, stats
+    # control: the wild-type base reads wild-type, no call
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
+    assert res2 == [] and stats2["nucs_read_wildtype"] == 1, (res2, stats2)
+    # ambiguity at the position is counted, never guessed
+    seg_amb = wt[:pos - 1] + "N" + wt[pos:]
+    res3, _, stats3 = detect_point_mutations(GenomeIndex([("c1", seg_amb)]), refdb)
+    assert res3 == [] and stats3["nucs_with_ambiguity"] == 1, (res3, stats3)
+
+
+def test_nuc_loader_loads_single_base_rows_skips_rest():
+    """NUC rows load only as clean single-base substitutions at a positive
+    gene position: ranges, insertions and non-ACGT references stay skipped
+    and counted in pf_rows_skipped, exactly as before."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("NUC\tA\tA\t1401\trrs_1_CP054014.1\tG\tAminoglycoside\tres\t5\tx\t\n")
+            fh.write("NUC\tA\tA\t1402\trrs_1_CP054014.1\tA,T\tAminoglycoside\tres\t6\tx\t\n")
+            fh.write("NUC\tins\tins\t139\tsomeGene_1_X\tG\tAminoglycoside\tres\t7\tx\t\n")
+            fh.write("NUC\tA\tA\t269-312\tkasA_1_X\tT\tMacrolide\tres\t8\tx\t\n")
+            fh.write("NUC\tA\tA\t1401\trrs_1_CP054014.1\tAC\tAminoglycoside\tres\t9\tx\t\n")
+            fh.write("AA\tS\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    muts = r.mutation_tables["testsp"]
+    nucs = [m for m in muts if m.get("type") == "NUC"]
+    assert {(m["gene"], m["codon"], tuple(m["res_nucs"])) for m in nucs} == {
+        ("rrs", 1401, ("G",)), ("rrs", 1402, ("A", "T"))}, nucs
+    assert any(m.get("type") == "AA" and (m["gene"], m["codon"]) == ("gyrA", 87) for m in muts), muts
+    # 'ins', the 269-312 range and the two-base res cell stay skipped
+    assert r.pf_rows_skipped == 3, r.pf_rows_skipped
+
+
 def test_dedupe_mutations_keeps_best_locus_fields():
     """The same (gene, codon, change) firing at two loci collapsed to whichever
     row came FIRST: the merged row showed the worse copy's identity and

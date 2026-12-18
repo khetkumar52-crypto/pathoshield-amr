@@ -1157,6 +1157,12 @@ def render_results(r):
                          if (pst.get('codons_read_wildtype') or pst.get('codons_outside_alignment')
                              or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable')
                              or pst.get('codons_read_stop') or pst.get('codons_read_other')) else "")
+                      + (f" {pst.get('nucs_read_wildtype', 0)} NUC resistance position(s) read the wild-type base,"
+                         f" {pst.get('nucs_outside_alignment', 0)} outside the alignment,"
+                         f" {pst.get('nucs_with_ambiguity', 0)} ambiguous,"
+                         f" {pst.get('nucs_read_other', 0)} carried a base change the table does not list as resistance."
+                         if (pst.get('nucs_read_wildtype') or pst.get('nucs_outside_alignment')
+                             or pst.get('nucs_with_ambiguity') or pst.get('nucs_read_other')) else "")
                       + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):

@@ -73,6 +73,7 @@ POINT_TANDEM_MIN_SEEDS = 30
 ALLELE_TANDEM_MIN_DENSITY = 0.40  # allele seeding runs at stride 1: ~1 seed/bp
 ALLELE_TANDEM_MIN_SEEDS = 30
 _AA_LETTERS = set("ACDEFGHIKLMNPQRSTVWY")
+_NUC_BASES = ("A", "C", "G", "T")
 _CALL_TIER = {"detected": 2, "partial": 1, "low-confidence": 0}
 
 def _hit_rank(h):
@@ -450,13 +451,34 @@ class ReferenceDB:
                     # Excel carries stray spaces ("AA ", " S"), and comparing the
                     # raw cell silently dropped the whole row as pf_rows_skipped,
                     # losing a real resistance call
-                    if str(row.get("TypeGene", "AA")).strip() != "AA":
+                    type_ = str(row.get("TypeGene", "AA")).strip()
+                    if type_ not in ("AA", "NUC"):
                         self.pf_rows_skipped += 1
                         continue
-                    if str(row.get("Ref_codon", "")).strip() not in _AA_LETTERS:
-                        # 'ins' rows and nucleotide insertions: not codon-level
-                        self.pf_rows_skipped += 1
-                        continue
+                    if type_ == "AA":
+                        if str(row.get("Ref_codon", "")).strip() not in _AA_LETTERS:
+                            # 'ins' rows and nucleotide insertions: not codon-level
+                            self.pf_rows_skipped += 1
+                            continue
+                    else:
+                        # NUC rows are single-base substitutions at a gene
+                        # position (the MTB rrs A1401G aminoglycoside marker
+                        # lives here): they were skipped wholesale, so a genome
+                        # carrying A1401G reported zero point mutations while
+                        # the PointFinder table held the answer. Only clean
+                        # single-base rows load: ranges ("269-312"),
+                        # insertions ('ins') and promoter-relative negatives
+                        # stay skipped and counted.
+                        pos_text = str(row.get("Codon_pos", "")).strip()
+                        ref_nuc = str(row.get("Ref_nuc", "")).strip().upper()
+                        res_nucs = [a.strip().upper() for a in
+                                    str(row.get("Res_codon", "")).split(",") if a.strip()]
+                        if (not pos_text.isdigit()
+                                or ref_nuc not in _NUC_BASES
+                                or not res_nucs
+                                or any(b not in _NUC_BASES for b in res_nucs)):
+                            self.pf_rows_skipped += 1
+                            continue
                     acc = str(row.get("Gene_accession", "")).strip()
                     # a leading '#' marks an EXTENDED-annotation row in the
                     # shipped tables (mycobacterium_tuberculosis rpoB 445 adds
@@ -479,8 +501,26 @@ class ReferenceDB:
                     # -120 and macAB-promoter -48); re.findall(r"\d+") silently
                     # renumbered them as codon 120/48, positions that do not
                     # exist in the gene's frame
+                    if type_ == "NUC":
+                        muts.append({
+                            "gene": gene,
+                            "acc": acc,
+                            "type": "NUC",
+                            "codon": int(pos_text),
+                            "ref_nuc": ref_nuc,
+                            "res_nucs": res_nucs,
+                            "class": str(row.get("Class", "")).strip(),
+                            "phenotype": str(row["Phenotype"]).strip(),
+                            "pmids": str(row.get("PMID", "")).strip(),
+                            "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
+                            "notes": str(row.get("Notes", "")).strip(),
+                        })
+                        continue
                     m_num = re.search(r"-?\d+", row["Codon_pos"])
                     muts.append({
+                        "gene": gene,
+                        "acc": acc,
+                        "type": "AA",
                         "gene": gene,
                         "acc": acc,
                         "codon": int(m_num.group(0)) if m_num else 0,
@@ -998,6 +1038,7 @@ def detect_point_mutations(genome_index, refdb):
     genes_below_seed_floor = 0
     genes_no_mapping = 0
     codons_outside_alignment = 0
+    nucs_read_wildtype = nucs_outside_alignment = nucs_with_ambiguity = nucs_read_other = 0
     codons_with_ambiguity = 0
     codons_untranslatable = 0
     codons_read_wildtype = 0
@@ -1157,7 +1198,11 @@ def detect_point_mutations(genome_index, refdb):
             mapped_gene_keys.add((sp, gene))
             muts = refdb.mutation_tables[sp]
             needed_starts = {(m['codon'] - 1) * 3 for m in muts
-                             if m['gene'] == gene and m['codon'] > 0}
+                             if m['gene'] == gene and m['codon'] > 0
+                             and m.get('type', 'AA') == 'AA'}
+            needed_starts |= {m['codon'] - 1 for m in muts
+                              if m['gene'] == gene and m['codon'] > 0
+                              and m.get('type', 'AA') == 'NUC'}
             # mutation readout needs a same-species mapping at or above the
             # call gates; cross-species hits must never vote on resistance codons
             call_loci = [st for st in loci
@@ -1178,7 +1223,11 @@ def detect_point_mutations(genome_index, refdb):
                 # the species' mutation table actually asks about (not every base)
                 muts = refdb.mutation_tables[sp]
                 needed_starts = {(m["codon"] - 1) * 3 for m in muts
-                                 if m["gene"] == gene and m["codon"] > 0}
+                                 if m["gene"] == gene and m["codon"] > 0
+                                 and m.get("type", "AA") == "AA"}
+                needed_starts |= {m["codon"] - 1 for m in muts
+                                  if m["gene"] == gene and m["codon"] > 0
+                                  and m.get("type", "AA") == "NUC"}
                 if not needed_starts:
                     genes_no_codon_rows += 1
                     continue
@@ -1199,6 +1248,52 @@ def detect_point_mutations(genome_index, refdb):
                     codon = m["codon"]
                     if codon <= 0:
                         codons_zero_codon_rows += 1
+                        continue
+                    if m.get("type", "AA") == "NUC":
+                        # single-base read at the gene position: no codon
+                        # arithmetic and no contiguity check, one base only
+                        seg_idx = wt_pos_to_seg.get(codon - 1)
+                        if seg_idx is None or seg_idx >= len(seg):
+                            nucs_outside_alignment += 1
+                            continue
+                        obs_nuc = seg[seg_idx]
+                        if mapped["strand"] == "-":
+                            base_start = mapped["end"] - (seg_idx + 1)
+                            base_end = mapped["end"] - seg_idx
+                        else:
+                            base_start = mapped["start"] + seg_idx
+                            base_end = mapped["start"] + seg_idx + 1
+                        if obs_nuc not in _NUC_BASES:
+                            # N and every other IUPAC code are never guessed
+                            nucs_with_ambiguity += 1
+                            continue
+                        if obs_nuc == m["ref_nuc"]:
+                            nucs_read_wildtype += 1
+                            continue
+                        if obs_nuc not in m["res_nucs"]:
+                            # a real base change the table does not list as
+                            # resistance: not a call, but the reader sees why
+                            nucs_read_other += 1
+                            continue
+                        results.append({
+                            "species_ref": sp.replace("_", " "),
+                            "gene": gene,
+                            "codon": codon,
+                            "change": f'{m["ref_nuc"]}{codon}{obs_nuc}',
+                            "gene_ref": m["acc"] or f"{gene}_wt",
+                            "identity_pct": round(100 * mapped["identity"], 1),
+                            "coverage_pct": round(100 * mapped["coverage"], 1),
+                            "start": int(mapped["start"]), "end": int(mapped["end"]),
+                            "codon_start": int(base_start), "codon_end": int(base_end),
+                            "drug_class": m["class"],
+                            "phenotype": m["phenotype"],
+                            "mechanism": m["mechanism"],
+                            "pmids": m["pmids"],
+                            "notes": m["notes"],
+                            "contig": mapped["contig"],
+                            "strand": mapped["strand"],
+                            "call": "detected",
+                        })
                         continue
                     wt_codon_start = (codon - 1) * 3
                     seg_idx = wt_pos_to_seg.get(wt_codon_start)
@@ -1297,6 +1392,10 @@ def detect_point_mutations(genome_index, refdb):
         "codons_zero_codon_rows": codons_zero_codon_rows,
         "codons_read_stop": codons_read_stop,
         "codons_read_other": codons_read_other,
+        "nucs_read_wildtype": nucs_read_wildtype,
+        "nucs_outside_alignment": nucs_outside_alignment,
+        "nucs_with_ambiguity": nucs_with_ambiguity,
+        "nucs_read_other": nucs_read_other,
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }
