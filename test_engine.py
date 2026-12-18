@@ -785,3 +785,42 @@ if __name__ == "__main__":
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")
+
+
+def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
+    """_align_stats read its aligned-block coords off Bio.Align numpy arrays,
+    so `aligned` stayed np.int64 and every int/int division after it (identity,
+    coverage, and the report's identity_pct / coverage_pct) came out np.float64.
+    np.float64 is not JSON-serializable, so the report exporter's default=str
+    silently rewrote numeric report fields into strings. The fix coerces at
+    the source; this pins that no numpy number reaches a report dict."""
+    import tempfile, random
+    random.seed(12)
+    wt = "".join(random.choice("ACGT") for _ in range(600))
+    p87 = 86 * 3
+    wt = wt[:p87] + "AGT" + wt[p87 + 3:]
+    genome = wt[:p87] + "TTC" + wt[p87 + 3:]
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp3")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_wt\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp3"])
+        gi = GenomeIndex([("g1", genome)])
+        muts, mapped, stats = detect_point_mutations(gi, r)
+        bad = sorted({f"{type(v).__module__}.{type(v).__name__}" for v in muts[0].values()
+                      if type(v).__module__ == "numpy"})
+        assert not bad, f"numpy types in point-mutation dict: {bad}"
+        assert type(muts[0]["identity_pct"]) is float
+        assert type(muts[0]["coverage_pct"]) is float
+        mbad = sorted({k for m in mapped for k, v in m.items()
+                       if type(v).__module__ == "numpy"})
+        assert not mbad, f"numpy types in mapped-gene dicts: {mbad}"

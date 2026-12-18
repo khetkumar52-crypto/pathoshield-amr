@@ -649,12 +649,15 @@ def _align_stats(allele, region):
     r_arr = np.frombuffer(region.encode(), dtype=np.uint8)
     for (qs, qe), (ts, te) in zip(*aln.aligned):
         matches += int(np.sum(a_arr[qs:qe] == r_arr[ts:te]))
-        aligned += qe - qs
+        aligned += int(qe - qs)   # block coords are numpy ints: keep them out
     if aligned == 0:
         return 0.0, 0.0, 0, 0, 0
+    # every number leaving here is a plain Python number: numpy int64/float64
+    # leak through int/int division and are not JSON-serializable, so the
+    # report exporter's default=str turned numeric fields into strings
     identity = matches / aligned
     coverage = aligned / len(allele)
-    t0, t1 = aln.aligned[1][0][0], aln.aligned[1][-1][1]
+    t0 = int(aln.aligned[1][0][0]); t1 = int(aln.aligned[1][-1][1])
     return identity, coverage, aligned, t0, t1
 
 def _region_stats(allele, contigs, ci, start, end):
