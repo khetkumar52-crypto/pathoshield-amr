@@ -602,6 +602,23 @@ def test_include_classes_empty_list_is_fail_closed():
     assert one.n_alleles == 1 and one.alleles[0]["cls"] == "aminoglycoside"
 
 
+def test_critical_covers_db_operon_spellings():
+    """The WHO-critical check compared exact gene spellings, but the bundled
+    database's own record names escaped it: the van operons ship as merged
+    VanHAX / VanHBX (vanB cluster) / VanHDX (vanD cluster) records plus a
+    VanHAX_PT variant, so every vanB- and vanD-type plasmid lost its CRITICAL
+    badge; cfr ships as cfr(B)/cfr(C); mecA homologues as mecA1/mecA2; the
+    tigecycline-inactivating tet(X) predates tet(X4) with the same phenotype
+    rows. Prefix forms cover the real spellings without pulling in
+    intrinsically-resistant genes (vanC stays non-critical)."""
+    for g in ("VanHAX", "VanHBX", "VanHDX", "VanHAX_PT", "cfr(B)", "cfr(C)", "cfr",
+              "mecA", "mecA1", "mecA2", "tet(X)", "tet(X4)", "vanA", "vanb",
+              "mcr-1.1", "blaNDM-5", "blaOXA-48"):
+        assert is_critical(g), g
+    for g in ("vanC", "vanR", "vanS", "tet(M)", "aph(3')-VI", "blaTEM-1"):
+        assert not is_critical(g), g
+
+
 def test_dedupe_mutations_unions_casing_variants_once():
     """Species tables overlap, and one table can spell the same value with a
     different casing ('Quinolone' vs 'quinolone') for the same class of the
@@ -973,6 +990,7 @@ if __name__ == "__main__":
     test_no_dead_point_early_exit_constants,
     test_dedupe_mutations_unions_casing_variants_once,
     test_pointfinder_hash_prefixed_accessions_still_match_wt,
+    test_critical_covers_db_operon_spellings,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,

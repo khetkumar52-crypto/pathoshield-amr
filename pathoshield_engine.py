@@ -1160,8 +1160,16 @@ def is_critical(gene):
     # "vanhax" too: the bundled CGE table stores the whole vanA operon as its
     # merged VanHAX record, and without it the vanA plasmid lost its CRITICAL badge
     g = gene.lower()
-    return (g.startswith(("blandm", "blakpc", "blavim", "blaimp", "mcr-"))
-            or g in ("vana", "vanb", "vanhax", "meca", "mecc", "optra", "poxta", "cfr", "tet(x4)")
+    # prefix forms where the bundled database's own record names escaped the
+    # exact list: the van operons ship as merged records spelled VanHAX,
+    # VanHBX (the vanB cluster) and VanHDX (the vanD cluster) plus a
+    # VanHAX_PT variant, so the old exact "vanhax" left every vanB- and
+    # vanD-type plasmid without its CRITICAL badge; cfr ships as cfr(B) and
+    # cfr(C); mecA homologues ship as mecA1/mecA2; the tigecycline-inactivating
+    # tet(X) predates tet(X4) but carries the same phenotype rows.
+    return (g.startswith(("blandm", "blakpc", "blavim", "blaimp", "mcr-",
+                          "vanh", "cfr", "meca", "tet(x"))
+            or g in ("vana", "vanb", "mecc", "optra", "poxta")
             or g in CARBAPENEM_OXA_LOWER)
 
 def dedupe_mutations(muts):
