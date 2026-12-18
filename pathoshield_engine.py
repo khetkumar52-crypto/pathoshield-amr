@@ -450,7 +450,20 @@ class ReferenceDB:
                         self.pf_rows_skipped += 1
                         continue
                     acc = str(row.get("Gene_accession", "")).strip()
-                    gene = acc.split("_")[0] if acc else ""
+                    # a leading '#' marks an EXTENDED-annotation row in the
+                    # shipped tables (mycobacterium_tuberculosis rpoB 445 adds
+                    # N,Q as resistance aas; inhA 78, kasA 269/312, embB 1082
+                    # and embC 270 have NO plain twin at all; neisseria
+                    # gonorrhoeae rpsE 27), not a disabled one: deriving the
+                    # gene from the raw accession keyed them as "#embB" etc.,
+                    # which can never match the embB.fsa wild type, so five
+                    # MTB resistance rows (and one gonorrhoeae row) silently
+                    # never fired and only showed up as
+                    # mutation_rows_without_wt. The raw accession stays as
+                    # provenance in gene_ref; duplicate rows at the same
+                    # (gene, codon, change) merge in dedupe_mutations, which
+                    # unions phenotype, PMIDs and drug class.
+                    gene = acc.lstrip("#").split("_")[0] if acc else ""
                     # sign-preserving first integer: a range like "3-5" must not
                     # become 35, and a NEGATIVE position must not lose its sign.
                     # PointFinder promoter rows carry gene-relative positions such

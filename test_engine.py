@@ -314,6 +314,45 @@ def test_pointfinder_negative_codon_pos_keeps_sign():
     assert r.pf_rows_without_wt["testsp"] == 3, r.pf_rows_without_wt
 
 
+def test_pointfinder_hash_prefixed_accessions_still_match_wt():
+    """A '#' prefixed Gene_accession marks an EXTENDED-annotation row in the
+    shipped tables (MTB rpoB 445 adds N,Q; inhA 78, kasA 269/312, embB 1082
+    and embC 270 have NO plain twin at all), not a disabled one. The gene key
+    was derived from the raw accession, so those rows keyed '#embB' and could
+    never match the embB.fsa wild type: the resistance rows silently never
+    fired. The '#' must be stripped before deriving the gene; the raw
+    accession stays as gene_ref provenance."""
+    import tempfile, random
+    random.seed(431)
+    wt = "".join(random.choice("ACGT") for _ in range(600))
+    p195 = 194 * 3
+    wt = wt[:p195] + "CAT" + wt[p195 + 3:]          # wild-type H at codon 195
+    genome = wt[:p195] + "AAT" + wt[p195 + 3:]      # H195N
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp8")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        # point-only fixtures keep one >200 nt stub allele (hollow-db guard)
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
+            fh.write(">rpoB_wt\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tH\t195\t#rpoB_1_LR027516.1\tN\tRifampicin\tres\t1\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp8"])
+        assert r.pf_rows_without_wt["testsp8"] == 0, r.pf_rows_without_wt
+        gi = GenomeIndex([("g1", genome)])
+        muts, mapped, stats = detect_point_mutations(gi, r)
+    fired = [(m["gene"], m["change"]) for m in dedupe_mutations(muts)]
+    assert fired == [("rpoB", "H195N")], fired
+    assert muts[0]["gene_ref"] == "#rpoB_1_LR027516.1", muts[0]["gene_ref"]
+
+
 def test_pointfinder_negative_position_never_fabricates_a_call():
     """End to end: a mutation row whose table position is negative must never
     be read as a codon. Under the old sign-stripping parse the -120 row was
@@ -933,6 +972,7 @@ if __name__ == "__main__":
     test_by_class_splits_multiclass_string, test_by_class_merges_class_casing,
     test_no_dead_point_early_exit_constants,
     test_dedupe_mutations_unions_casing_variants_once,
+    test_pointfinder_hash_prefixed_accessions_still_match_wt,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,
