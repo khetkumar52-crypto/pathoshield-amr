@@ -1023,13 +1023,18 @@ def render_results(r):
                        'of the bundled PointFinder species, that is expected: the acquired-gene '
                        'scan above still covers it.</p>')
         else:
-            _stops = ((r.get("point_stats") or {}).get("codons_read_stop", 0) or 0)
+            _pstats = (r.get("point_stats") or {})
+            _stops = (_pstats.get("codons_read_stop", 0) or 0)
             mut_tbl = ('<p class="ps-note">No resistance point mutation detected in the mapped '
                        'wild-type genes.'
                        + (f" {(_stops)} codon read(s) inside a mapped gene hit a premature stop "
                           f"codon (stop = translation ends there), so those gene copies look "
                           f"broken or pseudogenized rather than resistance-conferring."
-                          if _stops else "") + '</p>')
+                          if _stops else "")
+                       + (f" {_pstats.get('codons_read_other', 0)} codon read(s) carried a "
+                          f"substitution the table does not list as resistance (a real change, "
+                          f"just not a known resistance one)."
+                          if _pstats.get('codons_read_other') else "") + '</p>')
     else:
         mut_tbl = ('<p class="ps-note">Point-mutation scan did not run: no PointFinder species '
                    'table applies to this selection. Choose "All species tables" to scan '
@@ -1139,11 +1144,12 @@ def render_results(r):
                          f" {pst.get('codons_outside_alignment', 0)} outside the alignment,"
                          f" {pst.get('codons_with_ambiguity', 0)} ambiguous,"
                          f" {pst.get('codons_untranslatable', 0)} untranslatable; "
-                         f"{pst.get('codons_read_stop', 0)} codon read(s) hit a premature stop codon;"
+                         f"{pst.get('codons_read_stop', 0)} codon read(s) hit a premature stop codon, "
+                         f"{pst.get('codons_read_other', 0)} read(s) carried another amino-acid substitution the table does not list as resistance;"
                          f" {pst.get('genes_attempted', 0)} wild-type gene(s) attempted."
                          if (pst.get('codons_read_wildtype') or pst.get('codons_outside_alignment')
                              or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable')
-                             or pst.get('codons_read_stop')) else "")
+                             or pst.get('codons_read_stop') or pst.get('codons_read_other')) else "")
                       + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):

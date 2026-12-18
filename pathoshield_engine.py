@@ -1004,6 +1004,7 @@ def detect_point_mutations(genome_index, refdb):
     codons_zero_codon_rows = 0
     mapped_gene_keys = set()
     codons_read_stop = 0
+    codons_read_other = 0
     genes_no_kmers = 0
     genes_no_codon_rows = 0
     point_alignments_failed = 0
@@ -1237,6 +1238,10 @@ def detect_point_mutations(genome_index, refdb):
                         continue
                     if obs_aa == "*":
                         codons_read_stop += 1   # premature stop: never a resistance call, but say it happened
+                    elif obs_aa not in m["res_list"]:
+                        # a real amino-acid substitution the table does not list as
+                        # resistance: not a call, but the reader deserves the number
+                        codons_read_other += 1
                     if obs_aa not in m["res_list"]:
                         continue
                     results.append({
@@ -1286,6 +1291,7 @@ def detect_point_mutations(genome_index, refdb):
         "codons_read_wildtype": codons_read_wildtype,
         "codons_zero_codon_rows": codons_zero_codon_rows,
         "codons_read_stop": codons_read_stop,
+        "codons_read_other": codons_read_other,
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }

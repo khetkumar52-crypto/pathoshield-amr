@@ -1203,3 +1203,33 @@ def test_benchmark_regression_detects_swapped_matched_set():
     # non-string junk in a field must not crash the comparison
     assert name_set_changed({"matched": ["a", None]}, {"matched": ["a"]},
                             "matched") is False
+
+
+def test_point_benign_substitution_is_counted():
+    """A codon that reads a REAL amino-acid substitution the resistance table
+    does not list used to vanish: not wildtype, not ambiguous, not a stop, so
+    every counter stayed 0 and the machinery line printed no codon summary at
+    all. It is now counted as codons_read_other."""
+    import types, random
+    random.seed(11)
+    wt = "ATGTAT" + "".join(random.choice("ACGT") for _ in range(234))  # codon 2 = Y
+    seg = wt[:3] + "TCT" + wt[6:]   # codon 2 -> S: substitution, not resistance aa C
+    mut = {"gene": "gA", "acc": "gA_X1", "codon": 2, "ref_aa": "Y",
+           "res_aa": "C", "res_list": ["C"], "class": "quinolone",
+           "phenotype": "ciprofloxacin", "pmids": "1", "notes": "n", "mechanism": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gA": wt}},
+        mutation_tables={"test_species": [mut]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    res, _, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
+    assert res == [], res
+    assert stats["codons_read_other"] == 1, stats
+    assert stats["codons_read_wildtype"] == 0, stats
+    # control: the resistance amino acid still fires a call, and is NOT counted
+    # as an "other" substitution
+    seg2 = wt[:3] + "TGT" + wt[6:]
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", seg2)]), refdb)
+    assert [(m["gene"], m["change"]) for m in res2] == [("gA", "Y2C")]
+    assert stats2["codons_read_other"] == 0, stats2
