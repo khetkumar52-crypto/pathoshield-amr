@@ -453,6 +453,29 @@ def test_txt_unknown_class_named():
     body = open(p, encoding="utf-8").read()
     assert "unknown class: blaTEM-1" in body, body
 
+def test_render_and_txt_surface_missing_pointfinder_tables():
+    """point_stats.tables_missing was recorded by the engine but never shown:
+    a user whose selection silently lost a species table saw a clean "no
+    mutations" report with no hint the lookup never ran for that species."""
+    import tempfile as tf
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[],
+               mutations=[], point_stats={"tables_missing": ["staphylococcus_aureus"],
+                                          "wildtype_genes_loaded": 3})
+    html = app.render_results(rep)
+    assert "staphylococcus_aureus" in html, html[:500]
+    assert "missing from the bundled" in html
+    assert "does NOT cover the species named above" in html
+    meta = dict(SAMPLE, point_scan_mode="all",
+                point_stats={"tables_missing": ["staphylococcus_aureus"],
+                             "genes_mapped": 3})
+    p = os.path.join(tf.mkdtemp(), "r.txt")
+    app._write_txt(rep, meta, p)
+    body = open(p, encoding="utf-8").read()
+    assert "MISSING from the bundled database (scan skipped for them): staphylococcus_aureus" in body, body
+    # clean report (no missing tables) must NOT grow the warning
+    html2 = app.render_results(dict(rep, point_stats={"wildtype_genes_loaded": 3}))
+    assert "missing from the bundled" not in html2
+
 def test_verdict_headline_escapes_mutations():
     """The mutation-verdict headline interpolates gene/change pairs; they must
     be HTML-escaped like every other database string."""

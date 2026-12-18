@@ -396,6 +396,10 @@ def _write_txt(report, meta, path):
     if psm and psm != "none":
         L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
                  % (psm, (meta.get("point_stats", {}) or {}).get("genes_mapped", 0)))
+        _missing_tables = ((meta.get("point_stats", {}) or {}).get("tables_missing") or [])
+        if _missing_tables:
+            L.append("Point-mutation tables MISSING from the bundled database (scan skipped "
+                     "for them): %s" % ", ".join(sorted(_missing_tables)))
     if part:
         L.append("Partial hits (not calls): %d" % len(part))
         for h in part[:10]:
@@ -950,6 +954,13 @@ def render_results(r):
         mut_tbl = ('<p class="ps-note">Point-mutation scan did not run: no PointFinder species '
                    'table applies to this selection. Choose "All species tables" to scan '
                    'chromosomal resistance markers.</p>')
+    pst_missing = ((r.get("point_stats", {}) or {}).get("tables_missing") or [])
+    if pst_missing:
+        mut_tbl += ('<p class="ps-note">Point-mutation tables were missing from the bundled '
+                    'database for: <b>' + _esc(", ".join(sorted(pst_missing))) + '</b>. '
+                    "That selection's point scan was skipped, so a \"no mutations\" result here "
+                    'does NOT cover the species named above; re-check the PointFinder archive '
+                    'or run an updated bundle.</p>')
 
     # ---- collapsible extras
     extras = []
