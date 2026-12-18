@@ -42,6 +42,17 @@ def mutation_set_changed(old, new):
                       if isinstance(m, (list, tuple)) and len(m) == 2)
     return norm(old) != norm(new)
 
+def name_set_changed(old, entry, field):
+    """True when the gene list for `field` differs by membership, not just count:
+    a same-count swap (gene A lost while gene B was found) is a behavior change
+    just as much as a drop, and the old count-only checks could never see it.
+    matched/missed hold truth-gene names, extra holds detected families; either
+    way a sorted comparison is the honest check."""
+    def norm(xs):
+        return sorted(x for x in xs if isinstance(x, str))
+    return norm(old.get(field, [])) != norm(entry.get(field, []))
+
+
 def check_truth_shape():
     """The harness fails loudly if a truth row is malformed, instead of silently
     comparing against nothing. Also validates the alias table: an alias whose
@@ -187,12 +198,11 @@ def main():
             regressed.append(key)
         if old and "matched" in old:
             worse = []
-            if len(entry["matched"]) < len(old["matched"]):
-                worse.append(f"matched {len(old['matched'])} -> {len(entry['matched'])}")
-            if len(entry["missed"]) > len(old["missed"]):
-                worse.append(f"missed {len(old['missed'])} -> {len(entry['missed'])}")
-            if len(entry["extra"]) > len(old.get("extra", [])):
-                worse.append(f"extra {len(old.get('extra', []))} -> {len(entry['extra'])}")
+            # membership first: a count-only check misses a same-count swap
+            for field in ("matched", "missed", "extra"):
+                if name_set_changed(old, entry, field):
+                    worse.append(f"{field} set changed "
+                                 f"{old.get(field, [])} -> {entry.get(field, [])}")
             if worse:
                 line += "  REGRESSION vs previous run (" + "; ".join(worse) + ")"
                 regressed.append(key)
@@ -201,6 +211,8 @@ def main():
           f"extra calls {total_extra}, wall {t_all:.0f}s "
           "(extras are usually real alleles the truth table does not enumerate)")
     if regressed:
+        # a key can land twice (mutated set AND matched set both changed)
+        regressed = list(dict.fromkeys(regressed))
         print(f"REGRESSION on {len(regressed)} record(s): {', '.join(regressed)}")
     with open("benchmark_results.json", "w", encoding="utf-8") as fh:
         json.dump({"tool": f"PathoShield {PATHOSHIELD_VERSION}",

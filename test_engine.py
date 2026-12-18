@@ -1185,3 +1185,21 @@ def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
         mbad = sorted({k for m in mapped for k, v in m.items()
                        if type(v).__module__ == "numpy"})
         assert not mbad, f"numpy types in mapped-gene dicts: {mbad}"
+
+
+def test_benchmark_regression_detects_swapped_matched_set():
+    """Same matched/missed counts with DIFFERENT genes must flag: the old
+    count-only comparison let a gene swap through as a green run."""
+    from benchmark import name_set_changed
+    old = {"matched": ["sul", "tet"], "missed": [], "extra": ["catB3"]}
+    # same counts, swapped membership: gene "tet" lost, "aphA" found instead
+    new = {"matched": ["sul", "aphA"], "missed": [], "extra": ["catB3"]}
+    assert name_set_changed(old, new, "matched") is True
+    assert name_set_changed(old, new, "missed") is False
+    assert name_set_changed(old, new, "extra") is False
+    # count change implies membership change, so it still flags
+    assert name_set_changed(old, {"matched": ["sul"], "missed": [], "extra": []},
+                            "matched") is True
+    # non-string junk in a field must not crash the comparison
+    assert name_set_changed({"matched": ["a", None]}, {"matched": ["a"]},
+                            "matched") is False
