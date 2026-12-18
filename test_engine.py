@@ -223,6 +223,38 @@ def test_read_fasta_indented_header():
     assert [n for n, _ in bare] == ["contig_1"], bare
 
 
+def test_read_fasta_orphan_sequence_before_header_raises():
+    # a paste that lost its first header line used to have its leading block
+    # silently dropped: the contig silently shrank and a screen could flip
+    # from "resistance found" to "none found" with no hint anything was lost
+    import random
+    random.seed(11)
+    dna = "".join(random.choice("ACGT") for _ in range(600))
+    try:
+        read_fasta(dna + "\n>c1\n" + dna, is_path=False)
+        raise AssertionError("orphan DNA before the first header must raise")
+    except ValueError as e:
+        assert "BEFORE the first '>'" in str(e)
+    try:
+        read_fasta(dna, is_path=False)   # headerless input, no header at all
+        raise AssertionError("headerless DNA must raise")
+    except ValueError as e:
+        assert "BEFORE the first '>'" in str(e)
+
+
+def test_read_fasta_small_junk_before_header_still_tolerated():
+    # a tiny metadata line before the header keeps the old tolerance
+    recs = read_fasta("downloaded from ncbi\n>c1\nACGTACGTACGTACGT", is_path=False)
+    assert recs == [("c1", "ACGT" * 4)]
+    # all-N orphan blocks are worthless data, not lost sequence
+    recs = read_fasta("N" * 600 + "\n>c1\nACGTACGTACGTACGT", is_path=False)
+    assert recs == [("c1", "ACGT" * 4)]
+    # long prose junk survives as mostly-N and is still dropped, not raised on
+    prose = ("the quick brown fox jumps over the lazy dog " * 20)[:700].upper()
+    recs = read_fasta(prose + "\n>c1\nACGTACGTACGTACGT", is_path=False)
+    assert recs == [("c1", "ACGT" * 4)]
+
+
 def test_read_fasta_crlf():
     recs = read_fasta(">x\r\nACGTACGTACGTACGT\r\n", is_path=False)
     assert recs == [("x", "ACGTACGTACGTACGT")]
@@ -510,6 +542,8 @@ if __name__ == "__main__":
                test_fmt_loc_string_coords, test_db_complete_at_bare_pfdb,
                test_allele_kmers_short_seq, test_is_critical_case_insensitive,
                test_read_fasta_crlf, test_cluster_positions_empty,
+               test_read_fasta_orphan_sequence_before_header_raises,
+               test_read_fasta_small_junk_before_header_still_tolerated,
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk

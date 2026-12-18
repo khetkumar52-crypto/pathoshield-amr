@@ -134,6 +134,27 @@ _NOT_IUPAC = re.compile(r"[^ACGTUacgtuMRWSYKVHDBNmrwsykvhdbn]")
 # ----------------------------------------------------------------------------- 
 # FASTA I/O
 # -----------------------------------------------------------------------------
+def _reject_lost_orphan(orphan):
+    """Sequence data sitting BEFORE the first '>' header line has no record to
+    belong to and was silently dropped. For a junk metadata line that is the
+    right tolerance, but a paste that lost its first header line loses real
+    sequence: its leading contig silently shrinks, which can flip a screen
+    from "resistance found" to "none found". Real DNA is almost pure ACGT
+    (IUPAC codes are rare), so junk lines - which survive translation as
+    mostly Ns - never trip the guard, while a big orphan block raises."""
+    seq = "".join(orphan)
+    if len(seq) < 500:
+        return
+    acgt = sum(seq.count(c) for c in "ACGT")
+    non_n = len(seq) - seq.count("N")
+    if non_n and acgt / non_n >= 0.9:
+        raise ValueError(
+            f"The input has {len(seq):,} bp of sequence BEFORE the first '>' FASTA "
+            "header line, so it belongs to no record and would be screened as "
+            "nothing. Add a '>' header line above it (like >contig_1), or delete "
+            "that leading block if it is not your sequence.")
+
+
 def read_fasta(path_or_text, is_path=True):
     """Return list of (contig_name, sequence_upper).
 
@@ -160,6 +181,7 @@ def read_fasta(path_or_text, is_path=True):
                          "PathoShield needs an assembled genome or plasmid: a FASTA file "
                          "with '>' header lines.")
     contigs, name, chunks = [], None, []
+    orphan = []   # sequence lines seen before the first '>' header
     used_names, dup_counter = set(), {}
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
@@ -188,6 +210,8 @@ def read_fasta(path_or_text, is_path=True):
             # line after the first byte let the ">" ride along (hdr[0] became
             # ">contig_1", or bare ">" for an indented empty header). Strip
             # the line first so the id is parsed from after the >.
+            _reject_lost_orphan(orphan)
+            orphan = []
             hdr = raw_line.strip()[1:].split()
             base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
             if base in used_names:
@@ -204,12 +228,17 @@ def read_fasta(path_or_text, is_path=True):
             chunks = []
         else:
             text = line.upper().translate(_STRIP_TABLE)
-            chunks.append(_NOT_IUPAC.sub("N", text))
+            cleaned = _NOT_IUPAC.sub("N", text)
+            if name is None:
+                orphan.append(cleaned)   # no record to belong to yet
+            else:
+                chunks.append(cleaned)
     if name is not None and chunks:
         seq = "".join(chunks)
         if seq:               # same digit/gap-only rule as the mid-loop flush
             contigs.append((name, seq))
             used_names.add(name)
+    _reject_lost_orphan(orphan)
     return contigs
 
 def write_fasta(path, records, width=70):
