@@ -1025,7 +1025,10 @@ def test_dedupe_loci_promoted_hit_dropped_when_kept_outranks():
 def test_txt_partial_threshold_line_matches_engine_rule():
     # the TXT thresholds line once claimed the high-coverage partial arm ran
     # down to the partial-coverage floor (60%); the engine's reporting floor
-    # is MIN_REPORT_IDENTITY (70%), so the line must render that floor
+    # is MIN_REPORT_IDENTITY (70%), so the line must render that floor. It
+    # then stayed UNBOUNDED ("...at >=70% identity", "...at >=90% identity"),
+    # describing a rule under which a 95%/95% hit - a detected call - reads
+    # as partial. Both arms are bounded exactly like the HTML explainer.
     import tempfile
     meta = {"source": "x", "generated_human": "now",
             "thresholds": {"min_identity": 0.90, "min_coverage": 0.90,
@@ -1036,8 +1039,11 @@ def test_txt_partial_threshold_line_matches_engine_rule():
                     "partial": [], "low_confidence": [], "by_class": []}, meta, path)
     txt = open(path).read()
     line = [ln for ln in txt.splitlines() if ln.startswith("Partial:")][0]
-    assert ">=70% identity (reporting floor)" in line, line
-    assert "60-90% identity" not in line, line
+    assert "60-90% coverage at >=90% identity" in line, line
+    assert ">=90% coverage at 70-90% identity (reporting floor)" in line, line
+    # the unbounded arms that swallowed detected calls are gone
+    assert ">=60% coverage at >=90% identity, or" not in line, line
+    assert "at >=70% identity (reporting floor)" not in line, line
 
 def test_html_partial_explainer_uses_reporting_floor():
     # the HTML explainer's divergent-relative arm must quote the reporting

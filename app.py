@@ -461,9 +461,11 @@ def _write_txt(report, meta, path):
     th = meta.get("thresholds", {})
     L.append("Call thresholds: >=%.0f%% identity AND >=%.0f%% allele coverage (CGE ResFinder convention)."
              % (100 * th.get("min_identity", 0.90), 100 * th.get("min_coverage", 0.90)))
-    L.append("Partial: >=%.0f%% coverage at >=%.0f%% identity, or >=%.0f%% coverage at >=%.0f%% identity (reporting floor)."
-             % (100 * th.get("partial_coverage", 0.60), 100 * th.get("min_identity", 0.90),
-                100 * th.get("min_coverage", 0.90), 100 * th.get("min_report_identity", 0.70)))
+    L.append("Partial: %.0f-%.0f%% coverage at >=%.0f%% identity, or >=%.0f%% coverage at %.0f-%.0f%% identity (reporting floor)."
+             % (100 * th.get("partial_coverage", 0.60), 100 * th.get("min_coverage", 0.90),
+                100 * th.get("min_identity", 0.90),
+                100 * th.get("min_coverage", 0.90), 100 * th.get("min_report_identity", 0.70),
+                100 * th.get("min_identity", 0.90)))
     L.append("Ambiguous bases (N and IUPAC codes): %s%%" % meta.get("ambiguous_bases_pct", 0))
     L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
     L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
