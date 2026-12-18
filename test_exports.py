@@ -1206,3 +1206,24 @@ def test_db_complete_requires_allele_files():
     assert app._db_complete_at(d, app.PFDB) is False
     open(os.path.join(sp, "gyrA.fsa"), "w").write(">gyrA_wt\nACGT\n")
     assert app._db_complete_at(d, app.PFDB) is True
+
+
+def test_multi_copy_mutation_merge_note():
+    """dedupe_mutations collapses repeated (gene, codon, change) rows to one,
+    so a mutation present in several copies (plasmid + chromosome, mixed
+    population) read as one row that could look like a single lucky copy.
+    The machinery line now says how many calls fired across copies and how
+    many unique rows survived the merge."""
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[],
+               mutations=[],
+               point_stats={"mutation_calls_fired": 3, "mutation_calls_distinct": 1})
+    html = app.render_results(rep)
+    assert "3 point-mutation call(s) across copies" in html, html[-600:]
+    assert "merged into 1 unique (gene, change) row(s)" in html
+    # equal counts: nothing merged, the note must stay silent
+    rep2 = dict(rep, point_stats={"mutation_calls_fired": 1, "mutation_calls_distinct": 1})
+    html2 = app.render_results(rep2)
+    assert "point-mutation call(s) across copies" not in html2
+    # reports older than the stat (or a skipped point scan) render quietly too
+    html3 = app.render_results(dict(rep, point_stats={}))
+    assert "point-mutation call(s) across copies" not in html3

@@ -1264,6 +1264,11 @@ def detect_point_mutations(genome_index, refdb):
                             "call": "detected",
                         })
     point_stats = {
+        # dedupe_mutations later collapses repeated (gene, codon, change) rows
+        # to one; say how many fired so a multi-copy mutation reads as one row
+        # covering several copies, not one lucky copy
+        "mutation_calls_fired": len(results),
+        "mutation_calls_distinct": len({(r["gene"], r["codon"], r["change"]) for r in results}),
         "tables_requested": list(getattr(refdb, "pf_species_requested", [])),
         "tables_missing": sorted(getattr(refdb, "pf_tables_missing", [])),
         "genes_mapped": len(mapped_genes),

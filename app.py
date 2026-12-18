@@ -1094,6 +1094,11 @@ def render_results(r):
                  f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "
                  f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
                  f"(multi-copy genes report their best locus)"
+                 + (f"; {(r.get('point_stats') or {}).get('mutation_calls_fired', 0)} point-mutation call(s) across copies"
+                    f" merged into {(r.get('point_stats') or {}).get('mutation_calls_distinct', 0)} unique (gene, change) row(s)"
+                    if (r.get("point_stats") or {}).get("mutation_calls_fired", 0)
+                       > (r.get("point_stats") or {}).get("mutation_calls_distinct", 0)
+                    else "")
                  + (f"; {scan.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters"
                     if scan.get("wide_clusters_split") else "")
                  + (f"; {scan.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy"
