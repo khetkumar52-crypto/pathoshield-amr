@@ -1016,6 +1016,7 @@ def detect_point_mutations(genome_index, refdb):
                             "pmids": m["pmids"],
                             "notes": m["notes"],
                             "contig": mapped["contig"],
+                            "strand": mapped["strand"],
                             "call": "detected",
                         })
     point_stats = {

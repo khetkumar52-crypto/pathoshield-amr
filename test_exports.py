@@ -453,6 +453,26 @@ def test_txt_unknown_class_named():
     body = open(p, encoding="utf-8").read()
     assert "unknown class: blaTEM-1" in body, body
 
+def test_csv_point_mutation_rows_carry_strand():
+    """_write_csv hardcoded the strand column blank for point_mutation rows
+    even though codon_start/codon_end are genomic coordinates whose reading
+    direction depends on the strand."""
+    import tempfile as tf
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[],
+               mutations=[{"gene": "gyrA", "change": "S83L", "drug_class": "quinolone",
+                           "phenotype": "res", "mechanism": "", "pmids": "", "notes": "",
+                           "species_ref": "E. coli", "gene_ref": "gyrA_wt",
+                           "identity_pct": 99.0, "coverage_pct": 100.0,
+                           "contig": "c1", "start": 100, "end": 1000,
+                           "codon_start": 247, "codon_end": 250, "strand": "-",
+                           "codon": 83, "call": "detected"}])
+    p = os.path.join(tf.mkdtemp(), "r.csv")
+    app._write_csv(rep, SAMPLE, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    hdr = rows[0]
+    mut = next(r for r in rows if r[0] == "point_mutation")
+    assert mut[hdr.index("strand")] == "-", mut
+
 def test_render_distinguishes_zero_mapped_from_clean_scan():
     """The 'No resistance point mutation detected in the mapped wild-type genes'
     note fired whenever PointFinder tables loaded, even when ZERO wild-type

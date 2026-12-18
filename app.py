@@ -360,8 +360,8 @@ def _write_csv(report, meta, path):
                    m.get("coverage_pct", ""), m.get("drug_class", ""),
                    m.get("phenotype", ""), m.get("mechanism", ""), _csv_pmids(m.get("pmids", "")),
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
-                   m.get("codon_start", ""), m.get("codon_end", ""), "",
-                   m.get("species_ref", "")]
+                   m.get("codon_start", ""), m.get("codon_end", ""),
+                   m.get("strand", ""), m.get("species_ref", "")]
             w.writerow(guarded(row))
 
 def _write_txt(report, meta, path):

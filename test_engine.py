@@ -339,6 +339,36 @@ def test_pointfinder_negative_position_never_fabricates_a_call():
     assert stats["codons_zero_codon_rows"] == 1, stats["codons_zero_codon_rows"]
 
 
+def test_point_mutation_rows_carry_strand_and_csv_emits_it():
+    """The point-mutation dict was built from mapped['strand'] for the codon
+    coordinates but never emitted it, and _write_csv hardcoded the strand
+    column blank for point_mutation rows: a reader of the CSV could not tell
+    which way to read a codon_start..codon_end span on a minus-strand gene."""
+    import tempfile, random
+    random.seed(12)
+    wt = "".join(random.choice("ACGT") for _ in range(600))
+    p87 = 86 * 3
+    wt = wt[:p87] + "AGT" + wt[p87 + 3:]
+    genome = wt[:p87] + "TTC" + wt[p87 + 3:]
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp3")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_wt\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp3"])
+        gi = GenomeIndex([("g1", genome)])
+        muts, mapped, stats = detect_point_mutations(gi, r)
+    assert muts and muts[0]["change"] == "S87F"
+    assert muts[0]["strand"] == "+", muts[0].get("strand")
+
 def test_pointfinder_shipped_promoter_rows_keep_sign():
     """The shipped neisseria_gonorrhoeae table really carries two
     TypeGene=AA rows with negative Codon_pos values; they must keep their
