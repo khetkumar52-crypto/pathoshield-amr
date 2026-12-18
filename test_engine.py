@@ -491,6 +491,36 @@ def test_include_classes_empty_list_is_fail_closed():
     assert one.n_alleles == 1 and one.alleles[0]["cls"] == "aminoglycoside"
 
 
+def test_dedupe_mutations_unions_casing_variants_once():
+    """Species tables overlap, and one table can spell the same value with a
+    different casing ('Quinolone' vs 'quinolone') for the same class of the
+    same (gene, codon, change) mutation. The union fields used to merge
+    case-SENSITIVELY, so a merged row carried 'quinolone, Quinolone' in
+    drug_class (and 'Ciprofloxacin, ciprofloxacin' in phenotype) while the
+    by-class summary next to it folds casings: the two lanes disagreed
+    about how many classes one mutation touches. A casing-only variant is
+    the same value: keep the first casing a reader saw, still append
+    genuinely different values."""
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": 99.9,
+            "coverage_pct": 100.0, "phenotype": "Ciprofloxacin",
+            "drug_class": "quinolone", "mechanism": "DNA gyrase",
+            "pmids": "123", "notes": "DNA gyrase target", "species_ref": "ecoli"}
+    variant = dict(base)
+    variant.update({"drug_class": "Quinolone", "phenotype": "ciprofloxacin",
+                    "mechanism": "dna gyrase", "notes": "dna gyrase target",
+                    "species_ref": "Ecoli"})
+    fresh = dict(base)
+    fresh.update({"phenotype": "Nalidixic acid", "drug_class": "Folate pathway"})
+    out = dedupe_mutations([base, variant, fresh])
+    assert len(out) == 1, out
+    r = out[0]
+    assert r["drug_class"] == "quinolone, Folate pathway", r["drug_class"]
+    assert r["phenotype"] == "Ciprofloxacin, Nalidixic acid", r["phenotype"]
+    assert r["mechanism"] == "DNA gyrase", r["mechanism"]
+    assert r["notes"] == "DNA gyrase target", r["notes"]
+    assert r["species_ref"] == "ecoli", r["species_ref"]
+
+
 def test_no_dead_point_early_exit_constants():
     """MIN_SPECIES_EXACT_IDENTITY / MIN_POINT_WT_COVERAGE were defined with a
     comment promising an early-exit ('mapping good enough to stop searching
@@ -830,6 +860,7 @@ if __name__ == "__main__":
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
     test_by_class_splits_multiclass_string, test_by_class_merges_class_casing,
     test_no_dead_point_early_exit_constants,
+    test_dedupe_mutations_unions_casing_variants_once,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,

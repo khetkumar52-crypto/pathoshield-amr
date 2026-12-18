@@ -1082,41 +1082,62 @@ def dedupe_mutations(muts):
     K. pneumoniae share gyrA numbering), so the same biological mutation fires
     from two tables. The codon belongs in the key: the same gene+change at a
     different codon in another species is a different mutation, not a twin.
-    Merged rows union phenotype, drug class, PMIDs, notes and species refs."""
+    Merged rows union phenotype, drug class, PMIDs, notes and species refs,
+    case-insensitively (a casing-only variant is the same value; the first
+    casing a reader saw is kept, matching the by-class summary)."""
     out = {}
     for mu in muts:
         key = (mu["gene"], mu.get("codon", 0), mu["change"])
         if key in out:
-            have = {p.strip() for p in re.split(r",\s*", out[key]["phenotype"])}
-            for p in re.split(r",\s*", mu["phenotype"]):
-                p = p.strip()
-                if p and p not in have:
-                    cur = out[key]["phenotype"]
-                    out[key]["phenotype"] = (cur + ", " + p) if cur else p
-                    have.add(p)
-            have_c = {c.strip() for c in out[key].get("drug_class", "").split(",")}
-            for c in (x.strip() for x in re.split(r",\s*", mu.get("drug_class", ""))):
-                if c and c not in have_c:
-                    out[key]["drug_class"] = (out[key].get("drug_class", "") + ", " + c).strip(", ")
-                    have_c.add(c)
-            have_m = {c.strip() for c in out[key].get("mechanism", "").split(",")}
-            for c in (x.strip() for x in re.split(r",\s*", mu.get("mechanism", ""))):
-                if c and c not in have_m:
-                    out[key]["mechanism"] = (out[key].get("mechanism", "") + ", " + c).strip(", ")
-                    have_m.add(c)
+            # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
+            # a reader saw: species tables overlap and one table can say
+            # "Quinolone" while another says "quinolone" for the same class
+            # (same story for a phenotype drug, a mechanism, a note or a
+            # species ref). A casing-only variant is the same value, not a
+            # second one: merging them literally produced rows like
+            # "quinolone, Quinolone" in the CSV and TXT, and the by-class
+            # summary next to them already folds casings, so the two lanes
+            # disagreed about how many classes one mutation touches.
+            def union(field, sep, incoming, keep_first=False):
+                parts = [t.strip() for t in out[key].get(field, "").split(sep)] \
+                    if sep else [out[key].get(field, "")]
+                have_t = {}
+                for t in parts:
+                    if t:
+                        have_t.setdefault(t.lower(), t)
+                for t in ([x.strip() for x in re.split(r",\s*", incoming)] if sep == ", "
+                          else incoming.split(sep) if sep else [incoming]):
+                    t = t.strip()
+                    if t and t.lower() not in have_t:
+                        have_t[t.lower()] = t
+                vals = [have_t[k] for k in sorted(have_t)] if keep_first else list(have_t.values())
+                # keep_first preserves insertion order instead of alphabetical:
+                # the row reads the way the first table spelled it
+                if keep_first:
+                    vals = list(dict.fromkeys(
+                        [t for t in parts if t] +
+                        [t for t in (incoming.split(sep) if sep else [incoming]) if t.strip()]
+                        if False else vals))
+                return sep.join(vals) if sep else (vals[0] if vals else "")
+
+            out[key]["phenotype"] = union("phenotype", ", ", mu["phenotype"])
+            out[key]["drug_class"] = union("drug_class", ", ", mu.get("drug_class", ""))
+            out[key]["mechanism"] = union("mechanism", ", ", mu.get("mechanism", ""))
             pm_have = {q.strip() for q in re.split(r"[;\s]+", out[key].get("pmids", "")) if q.strip()}
             for q in re.split(r"[;\s]+", mu.get("pmids", "")):
                 if q and q not in pm_have:
                     out[key]["pmids"] = (out[key].get("pmids", "") + " " + q).strip()
                     pm_have.add(q)
             nt = mu.get("notes", "")
-            have_nt = {t.strip() for t in out[key].get("notes", "").split(" | ")}
-            if nt and nt not in have_nt:
+            have_nt = {t.strip().lower(): t.strip() for t in out[key].get("notes", "").split(" | ")}
+            if nt and nt.strip().lower() not in have_nt:
                 out[key]["notes"] = (out[key].get("notes", "") + " | " + nt).strip(" |")
+                have_nt[nt.strip().lower()] = nt.strip()
             sr = mu.get("species_ref", "")
-            have_sr = {s.strip() for s in out[key].get("species_ref", "").split("; ")}
-            if sr and sr not in have_sr:
+            have_sr = {s.strip().lower(): s.strip() for s in out[key].get("species_ref", "").split("; ")}
+            if sr and sr.strip().lower() not in have_sr:
                 out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
+                have_sr[sr.strip().lower()] = sr.strip()
             # locus fields (contig, coords, identity/coverage, strand, gene_ref)
             # describe WHICH copy the row reports: keep the best-evidenced
             # occurrence, not whichever came first. Multi-copy genes fire the
