@@ -421,6 +421,7 @@ class ReferenceDB:
                         "class": str(row.get("Class", "")).strip(),
                         "phenotype": str(row["Phenotype"]).strip(),
                         "pmids": str(row.get("PMID", "")).strip(),
+                        "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
                         "notes": str(row.get("Notes", "")).strip(),
                     })
             self.species_tables[sp] = wts
@@ -966,6 +967,7 @@ def detect_point_mutations(genome_index, refdb):
                         "codon_start": int(codon_start), "codon_end": int(codon_end),
                         "drug_class": m["class"],
                         "phenotype": m["phenotype"],
+                        "mechanism": m["mechanism"],
                         "pmids": m["pmids"],
                         "notes": m["notes"],
                         "contig": mapped["contig"],
@@ -1037,6 +1039,11 @@ def dedupe_mutations(muts):
                 if c and c not in have_c:
                     out[key]["drug_class"] = (out[key].get("drug_class", "") + ", " + c).strip(", ")
                     have_c.add(c)
+            have_m = {c.strip() for c in out[key].get("mechanism", "").split(",")}
+            for c in (x.strip() for x in re.split(r",\s*", mu.get("mechanism", ""))):
+                if c and c not in have_m:
+                    out[key]["mechanism"] = (out[key].get("mechanism", "") + ", " + c).strip(", ")
+                    have_m.add(c)
             pm_have = {q.strip() for q in re.split(r"[;\s]+", out[key].get("pmids", "")) if q.strip()}
             for q in re.split(r"[;\s]+", mu.get("pmids", "")):
                 if q and q not in pm_have:

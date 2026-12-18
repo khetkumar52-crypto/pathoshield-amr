@@ -277,6 +277,25 @@ def test_csv_species_ref_injection_guarded():
     assert mut[16].startswith("'@"), mut[16]
 
 
+def test_csv_point_mutation_mechanism_column():
+    """The point-mutation CSV row's "mechanism" column used to carry the
+    Notes text, because the loader never stored the table's own "Mechanism
+    of resistance" value; the column now carries the mechanism."""
+    report = {**SAMPLE,
+              "mutations": [{"gene": "gyrA", "change": "S83L", "gene_ref": "gyrA_1_X",
+                             "phenotype": "ciprofloxacin", "drug_class": "quinolone",
+                             "mechanism": "Target modification",
+                             "notes": "needs parC co-mutation",
+                             "pmids": "", "contig": "c1", "start": 10, "end": 800,
+                             "codon_start": 247, "codon_end": 249}]}
+    p = os.path.join(tempfile.mkdtemp(), "r.csv")
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    mut = [r for r in rows if r and r[0] == "point_mutation"][0]
+    assert mut[8] == "Target modification", mut[8]
+    assert "needs parC" not in mut[8], mut[8]
+
+
 def test_csv_low_confidence_exported():
     """The TXT sends readers to the CSV for low-confidence clusters, so the CSV
     must actually carry them."""

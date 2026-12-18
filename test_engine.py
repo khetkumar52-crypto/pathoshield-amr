@@ -461,6 +461,22 @@ def test_pointfinder_rows_with_stray_whitespace_still_load():
     assert r.pf_rows_skipped == 0, r.pf_rows_skipped
     assert r.pf_rows_without_wt["testsp"] == 0, r.pf_rows_without_wt
 
+def test_pointfinder_mechanism_stored_and_deduped():
+    """The PointFinder table's "Mechanism of resistance" column was parsed
+    (it is even a required column) but never stored, so the CSV report's
+    mechanism column carried the Notes text instead. The stored value now
+    flows through the call rows, and merged rows union it."""
+    mu = {"gene": "gyrA", "acc": "gyrA_1_X", "codon": 87, "change": "S87F",
+          "ref_aa": "S", "res_aa": "F", "res_list": ["F"], "class": "quinolone",
+          "phenotype": "ciprofloxacin", "pmids": "1",
+          "mechanism": "Target modification", "notes": "n"}
+    assert "mechanism" in mu
+    merged = dedupe_mutations([mu, dict(mu, mechanism="Efflux pump",
+                                        phenotype="ciprofloxacin")])
+    assert merged[0]["mechanism"] == "Target modification, Efflux pump", merged
+    same = dedupe_mutations([mu, dict(mu)])
+    assert same[0]["mechanism"] == "Target modification", same  # no duplicate-join
+
 
 
 
@@ -497,7 +513,8 @@ if __name__ == "__main__":
                test_read_fasta_digit_only_record_dropped,
                test_blank_class_falls_back_to_file_class,
                test_include_classes_empty_list_is_fail_closed,
-               test_pointfinder_rows_with_stray_whitespace_still_load):
+               test_pointfinder_rows_with_stray_whitespace_still_load,
+               test_pointfinder_mechanism_stored_and_deduped):
         fn()
         print(f"  PASS {fn.__name__}")
     print("ALL PASS")

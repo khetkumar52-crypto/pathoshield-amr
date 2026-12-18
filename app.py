@@ -343,7 +343,7 @@ def _write_csv(report, meta, path):
             row = ["point_mutation", m["gene"], m.get("change", ""),
                    m.get("gene_ref", ""), m.get("identity_pct", ""),
                    m.get("coverage_pct", ""), m.get("drug_class", ""),
-                   m.get("phenotype", ""), m.get("notes", ""), _csv_pmids(m.get("pmids", "")),
+                   m.get("phenotype", ""), m.get("mechanism", ""), _csv_pmids(m.get("pmids", "")),
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
                    m.get("codon_start", ""), m.get("codon_end", ""), "",
                    m.get("species_ref", "")]
