@@ -1083,8 +1083,14 @@ def render_results(r):
                  f"({scan.get('clusters_skipped_too_few_seeds', 0)} too few seeds, "
                  f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "
                  f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
-                 f"(multi-copy genes report their best locus); "
-                 f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
+                 f"(multi-copy genes report their best locus)"
+                 + (f"; {scan.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters"
+                    if scan.get("wide_clusters_split") else "")
+                 + (f"; {scan.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy"
+                    if scan.get("tandem_arrays_accepted") else "")
+                 + (f"; copy reading stopped at the per-cluster cap for {scan.get('copies_capped', 0)} cluster(s)"
+                    if scan.get("copies_capped") else "") + "; "
+                 + f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
                  + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
                     if r.get("contigs_too_short_to_index") else "")
                  + (f" {r.get('db_alleles_skipped', 0)} database entries skipped (short, N-heavy or duplicate)."
@@ -1108,6 +1114,12 @@ def render_results(r):
         _ps_head = (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
                     if _gd2 == pst.get('genes_mapped', 0) else
                     f" Point scan: {pst.get('genes_mapped', 0)} mapped copies across {_gd2} wild-type gene(s),")
+        _ps_extra = (f" {pst.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters,"
+                     if pst.get("wide_clusters_split") else "")
+        _ps_extra += (f" {pst.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy,"
+                      if pst.get("tandem_arrays_accepted") else "")
+        _ps_extra += (f" copy reading stopped at the per-cluster cap for {pst.get('copies_capped', 0)} cluster(s),"
+                      if pst.get("copies_capped") else "")
         machinery += (_ps_head +
                       f" {pst.get('mutation_rows_skipped', 0)} non-codon table row(s) skipped,"
                       f" {pst.get('weak_clusters_skipped', 0)} weak cluster(s) skipped,"
@@ -1117,7 +1129,7 @@ def render_results(r):
                       f" {pst.get('mutation_rows_without_wt', 0)} mutation row(s) with no wild-type gene,"
                       f" {pst.get('genes_no_kmers', 0)} gene(s) too short for a seed,"
                       f" {pst.get('genes_no_codon_rows', 0)} gene(s) with no codon rows,"
-                      f" {pst.get('point_alignments_failed', 0)} failed alignment(s)."
+                      f" {pst.get('point_alignments_failed', 0)} failed alignment(s)." + _ps_extra
                       + (f" {pst.get('codons_read_wildtype', 0)} codon read(s) matched the wild-type codon,"
                          f" {pst.get('codons_outside_alignment', 0)} outside the alignment,"
                          f" {pst.get('codons_with_ambiguity', 0)} ambiguous,"
