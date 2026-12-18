@@ -420,8 +420,18 @@ def _write_txt(report, meta, path):
             L.append("  %s %s (%s)" % (m["gene"], m.get("change", ""), m.get("drug_class", "")))
     psm = meta.get("point_scan_mode", "none")
     if psm and psm != "none":
+        # the internal mode word ("one"/"all") meant nothing to a reader of the
+        # TXT: name the species table(s) the scan actually used, like the HTML
+        # species pill does
+        _tables = meta.get("species_tables", []) or []
+        if psm == "one":
+            _scan_desc = ", ".join(_tables) or "one species table"
+        elif psm == "all":
+            _scan_desc = ("all %d species tables" % len(_tables)) if _tables else "all species tables"
+        else:
+            _scan_desc = str(psm)
         L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
-                 % (psm, (meta.get("point_stats", {}) or {}).get("genes_mapped", 0)))
+                 % (_scan_desc, (meta.get("point_stats", {}) or {}).get("genes_mapped", 0)))
         _missing_tables = ((meta.get("point_stats", {}) or {}).get("tables_missing") or [])
         if _missing_tables:
             L.append("Point-mutation tables MISSING from the bundled database (scan skipped "

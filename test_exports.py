@@ -623,7 +623,16 @@ def test_txt_carries_point_scan_line():
         app._write_txt(SAMPLE, SAMPLE, p)
         with open(p, encoding="utf-8") as fh:
             body = fh.read()
-    assert "Point-mutation scan: one (1 wild-type gene(s) mapped)" in body
+    assert "Point-mutation scan: Escherichia coli (1 wild-type gene(s) mapped)" in body
+    # the "all species" mode names the count, not the internal mode word
+    meta_all = dict(SAMPLE, point_scan_mode="all",
+                    species_tables=["Escherichia coli", "Klebsiella pneumoniae"])
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r2.txt")
+        app._write_txt(SAMPLE, meta_all, p)
+        with open(p, encoding="utf-8") as fh:
+            body_all = fh.read()
+    assert "Point-mutation scan: all 2 species tables (1 wild-type gene(s) mapped)" in body_all, body_all
 
 def test_txt_carries_thresholds_names_and_timestamp():
     with tempfile.TemporaryDirectory() as td:
