@@ -64,6 +64,14 @@ POINT_WEAK_CLUSTER_FRACTION = 0.3  # secondary clusters must reach this share of
 POINT_KMER_STRIDE = 3        # wild-type gene seeding samples every 3rd k-mer: enough seeds at
                              # a third of the index cost for full-gene alignment
 POINT_SPAN_FACTOR, POINT_SPAN_PAD = 2.5, 2000          # max cluster span for a wild-type gene
+# a wide merged cluster whose seeds are DENSE is a real amplified copy array
+# (direct tandem repeats), not noise: seed density separates the two. Direct
+# tandem copies sit closer together than the within-copy seed stride, so no
+# gap-based split can separate them and the cluster span stays over the limit.
+POINT_TANDEM_MIN_DENSITY = 0.15   # seeds per bp across the cluster
+POINT_TANDEM_MIN_SEEDS = 30
+ALLELE_TANDEM_MIN_DENSITY = 0.40  # allele seeding runs at stride 1: ~1 seed/bp
+ALLELE_TANDEM_MIN_SEEDS = 30
 _AA_LETTERS = set("ACDEFGHIKLMNPQRSTVWY")
 _CALL_TIER = {"detected": 2, "partial": 1, "low-confidence": 0}
 
@@ -775,6 +783,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     clusters_skipped_seeds = 0
     clusters_skipped_span = 0
     wide_clusters_split = 0
+    tandem_arrays_accepted = 0
+    copies_capped = 0
     shortlisted_ids = set()
     loci_deduped = 0
     for fi, plist in fam_positions.items():
@@ -800,7 +810,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         shortlist = scored[:MAX_ALLELE_SHORTLIST]
         shortlisted_ids.update(ai for _, ai in shortlist)
         def process_cluster(ci, c0, c1, cnt):
-            nonlocal alignments_done, regions_below_identity, regions_skipped
+            nonlocal alignments_done, regions_below_identity, regions_skipped, copies_capped
             seq = genome_index.contigs[ci][1]
             lo = max(0, c0 - REGION_FLANK_GENE)
             hi = min(len(seq), c1 + fam_len + REGION_FLANK_GENE)
@@ -895,6 +905,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                                    else "low-confidence")),
                 })
                 if len(excluded) >= MAX_CLUSTER_COPIES:
+                    copies_capped += 1
                     break
         for ci, positions_c in by_contig.items():
             for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
@@ -909,7 +920,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     # at a per-copy gap; sub-clusters stand on their own seed
                     # counts and the mask-realign walk handles the rest.
                     members = np.array([p for p in positions_c if c0 <= p <= c1])
-                    wide_clusters_split += 1
+                    usable = 0
                     for sc0, sc1, scnt in _cluster_positions(members, gap=fam_len):
                         if scnt < MIN_FAMILY_SEEDS:
                             clusters_skipped_seeds += 1
@@ -918,6 +929,19 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                             clusters_skipped_span += 1
                             continue
                         process_cluster(int(ci), int(sc0), int(sc1), int(scnt))
+                        usable += 1
+                    if usable > 1:
+                        wide_clusters_split += 1
+                        continue
+                    # same density rule as the point scan: direct tandem copies
+                    # never split, so a dense blob is a real amplified array -
+                    # walk it copy by copy; a sparse one is noise
+                    if (cnt >= ALLELE_TANDEM_MIN_SEEDS
+                            and cnt / max(span, 1) >= ALLELE_TANDEM_MIN_DENSITY):
+                        tandem_arrays_accepted += 1
+                        process_cluster(int(ci), int(c0), int(c1), int(cnt))
+                    else:
+                        clusters_skipped_span += 1
                     continue
                 process_cluster(int(ci), int(c0), int(c1), int(cnt))
 
@@ -930,6 +954,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "families_without_genome_hits": len(families) - len(fam_positions),
              "alleles_shortlisted": len(shortlisted_ids),
              "wide_clusters_split": wide_clusters_split,
+             "tandem_arrays_accepted": tandem_arrays_accepted,
+             "copies_capped": copies_capped,
              "clusters_skipped": clusters_skipped_seeds + clusters_skipped_span,
              "clusters_skipped_too_few_seeds": clusters_skipped_seeds,
              "clusters_skipped_too_wide": clusters_skipped_span,
@@ -965,6 +991,8 @@ def detect_point_mutations(genome_index, refdb):
     p_regions_skipped = 0
     p_span_skipped = 0
     p_wide_clusters_split = 0
+    p_tandem_arrays = 0
+    p_copies_capped = 0
     p_weak_clusters_skipped = 0
     genes_attempted = 0
     genes_below_seed_floor = 0
@@ -1022,12 +1050,30 @@ def detect_point_mutations(genome_index, refdb):
                     # sub-clusters stand on their own seed counts; the
                     # mask-realign walk below handles what stays merged.
                     members = np.array([p for p in by_contig[ci] if c0 <= p <= c1])
-                    p_wide_clusters_split += 1
+                    usable = 0
                     for sc0, sc1, scnt in _cluster_positions(members, gap=len(seq)):
                         if sc1 - sc0 > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
                             p_span_skipped += 1
                             continue
                         clusters.append((int(scnt), ci, int(sc0), int(sc1)))
+                        usable += 1
+                    if usable > 1:
+                        p_wide_clusters_split += 1
+                        continue
+                    # the split could not separate the copies: DIRECT tandem
+                    # copies sit closer together than the within-copy seed
+                    # stride, so no gap splits them and the cluster stays one
+                    # blob over the limit. A dense blob is a real amplified
+                    # array, not noise: accept it whole and let the
+                    # mask-realign walk read the copies one by one (capped,
+                    # counted). A sparse one is the junk this filter exists
+                    # for.
+                    if (cnt >= POINT_TANDEM_MIN_SEEDS
+                            and cnt / max(span, 1) >= POINT_TANDEM_MIN_DENSITY):
+                        p_tandem_arrays += 1
+                        clusters.append((cnt, ci, c0, c1))
+                    else:
+                        p_span_skipped += 1
                     continue
                 clusters.append((cnt, ci, c0, c1))
             clusters.sort(key=lambda t: (-t[0], t[1], t[2]))
@@ -1091,6 +1137,7 @@ def detect_point_mutations(genome_index, refdb):
                                  "start": int(lo + st["t0"]), "end": int(lo + st["t1"]),
                                  "strand": st["strand"]})
                     if len(excluded) >= MAX_CLUSTER_COPIES:
+                        p_copies_capped += 1
                         break
             if not loci:
                 genes_no_mapping += 1
@@ -1216,6 +1263,8 @@ def detect_point_mutations(genome_index, refdb):
         "tables_missing": sorted(getattr(refdb, "pf_tables_missing", [])),
         "genes_mapped": len(mapped_genes),
         "wide_clusters_split": p_wide_clusters_split,
+        "tandem_arrays_accepted": p_tandem_arrays,
+        "copies_capped": p_copies_capped,
         # a copy is not a gene: since the cluster mask-realign fix one gene in
         # several copies maps once per copy, and counters that call each copy
         # a gene lie to the reader

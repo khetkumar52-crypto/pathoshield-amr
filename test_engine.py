@@ -988,6 +988,49 @@ def test_tandem_copy_array_never_lost_to_span_filter():
         GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)[2]
     assert two["genes_mapped"] == 2, two
 
+def test_direct_tandem_copies_never_lost_to_span_filter():
+    """Direct tandem copies (an IS26 amplification) sit closer together than
+    the within-copy seed stride, so no gap-based split can separate them: the
+    flaw-416 split fell back to one blob still over the span limit and the
+    copies stayed lost (probed: 10 back-to-back copies -> 0 hits in BOTH
+    scans). A dense cluster is a real amplified array: it is now accepted
+    whole and the mask-realign walk reads the copies one by one, capped and
+    counted."""
+    import types, random, os, tempfile
+    from pathoshield_engine import MAX_CLUSTER_COPIES
+    random.seed(51)
+    wt = "".join(random.choice("ACGT") for _ in range(297))
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt}},
+        mutation_tables={"test_species": []},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    contig = "".join(wt for _ in range(10))
+    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
+    assert stats["tandem_arrays_accepted"] == 1, stats
+    assert stats["genes_mapped"] == MAX_CLUSTER_COPIES, stats
+    assert stats["copies_capped"] == 1, stats
+    spans = sorted((m["start"], m["end"]) for m in mapped)
+    assert spans[0][1] - spans[0][0] == len(wt), spans   # full copies, no slivers
+    # sparse junk at the same span stays dropped by the span filter
+    junk = "".join(random.choice("ACGT") for _ in range(4000))
+    jres, jmap, jstats = detect_point_mutations(GenomeIndex([("g1", junk)]), refdb)
+    assert jstats["genes_mapped"] == 0 and jstats["tandem_arrays_accepted"] == 0, jstats
+    # allele scan: same shape
+    allele_seq = wt * 3
+    with tempfile.TemporaryDirectory() as td:
+        rd = os.path.join(td, "refdb"); os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(rd, "testclass.fsa"), "w") as fh:
+            fh.write(">test_allele_1 | testgene\n" + allele_seq + "\n")
+        hits, astats = detect_alleles(GenomeIndex([("g1", "".join(allele_seq for _ in range(10)))]),
+                                      ReferenceDB(refdb_dir=rd))
+        assert astats["tandem_arrays_accepted"] == 1, astats
+        assert len(hits) == MAX_CLUSTER_COPIES, astats
+        assert astats["copies_capped"] == 1, astats
+
 def test_pack_dir_excludes_hidden_dirs_and_pycache():
     """rebuild_dbs.pack_dir shipped the contents of hidden directories and
     __pycache__ folders into the database archive: the dotfile filter only
