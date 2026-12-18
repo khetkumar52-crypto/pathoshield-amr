@@ -200,6 +200,10 @@ def test_db_complete_at_bare_pfdb(tmpdir="/tmp/r3_pftest"):
         assert not _db_complete_at(d, "pfdb")          # bare docs/ is not a pfdb
         os.makedirs(os.path.join(d, "escherichia_coli"))
         open(os.path.join(d, "escherichia_coli", "phenotypes.txt"), "w").write("x")
+        # flaw 401: a manifest with no wild-type .fsa is a hollow table, not a
+        # complete pointfinder species: completeness also demands sequence files
+        assert not _db_complete_at(d, "pfdb")
+        open(os.path.join(d, "escherichia_coli", "gyrA.fsa"), "w").write(">gyrA_wt\nACGT\n")
         assert _db_complete_at(d, "pfdb")
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -289,6 +293,11 @@ def test_pointfinder_negative_codon_pos_keeps_sign():
         os.makedirs(sp_dir); os.makedirs(refdb_dir)
         with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
             fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        # the hollow-db guard fails a refdb with zero alleles, so point-only
+        # fixtures keep one >200 nt stub allele; it carries no phenotype and
+        # the point tables under test are unaffected
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
         with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
             fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
                      "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
@@ -322,6 +331,11 @@ def test_pointfinder_negative_position_never_fabricates_a_call():
         os.makedirs(sp_dir); os.makedirs(refdb_dir)
         with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
             fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        # the hollow-db guard fails a refdb with zero alleles, so point-only
+        # fixtures keep one >200 nt stub allele; it carries no phenotype and
+        # the point tables under test are unaffected
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
         with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
             fh.write(">gyrA_wt\n" + wt + "\n")
         with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
@@ -356,6 +370,11 @@ def test_point_mutation_rows_carry_strand_and_csv_emits_it():
         os.makedirs(sp_dir); os.makedirs(refdb_dir)
         with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
             fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        # the hollow-db guard fails a refdb with zero alleles, so point-only
+        # fixtures keep one >200 nt stub allele; it carries no phenotype and
+        # the point tables under test are unaffected
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
         with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
             fh.write(">gyrA_wt\n" + wt + "\n")
         with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
@@ -702,6 +721,10 @@ def test_pointfinder_rows_with_stray_whitespace_still_load():
         os.makedirs(sp_dir); os.makedirs(refdb_dir)
         with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
             fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            # the hollow-db guard counts only alleles that survive the >=200 nt
+            # filter, so a 4-nt stub would still read as an empty database
+            fh.write(">aadD_1_X1\n" + wt + "\n")
         with open(os.path.join(sp_dir, "genes.txt"), "w") as fh:
             fh.write("gyrA\n")
         with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
@@ -806,6 +829,11 @@ def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
         os.makedirs(sp_dir); os.makedirs(refdb_dir)
         with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
             fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        # the hollow-db guard fails a refdb with zero alleles, so point-only
+        # fixtures keep one >200 nt stub allele; it carries no phenotype and
+        # the point tables under test are unaffected
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
         with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
             fh.write(">gyrA_wt\n" + wt + "\n")
         with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:

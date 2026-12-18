@@ -370,6 +370,11 @@ class ReferenceDB:
                 self.alleles.append({"name": name, "family": family, "gene": gene,
                                      "accession": accession, "seq": seq,
                                      "cls": cls, "pheno": pheno})
+        if not self.alleles and include_classes is None:
+            raise ValueError(
+                f"{refdb_dir} contains no allele .fsa files: the ResFinder database "
+                "looks hollow (a phenotype manifest without the allele sequences), "
+                "so nothing can be screened. Re-extract the bundled refdb archive.")
         self.n_alleles = len(self.alleles)
         self.pheno_rows_skipped_blank_key = n_pheno_rows_blank_key
         self.pheno_rows_dup_key = n_pheno_rows_dup_key

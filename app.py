@@ -82,10 +82,18 @@ def _db_complete_at(root, target):
     if not os.path.isdir(root):
         return False
     if target == REFDB:
-        return os.path.isfile(os.path.join(root, "phenotypes.txt"))
-    # a species table means a directory carrying its own phenotypes.txt; a stray
-    # docs/ folder must not make an empty pfdb look complete
+        if not os.path.isfile(os.path.join(root, "phenotypes.txt")):
+            return False
+        # a manifest alone is not a database: the completeness check must also
+        # see at least one allele file, else a hollow archive (stripped to its
+        # phenotype table) passes validation, the fast path boots it forever,
+        # and every screen ships a silent "0 alleles, clean" report
+        return any(f.endswith(".fsa") and f != "all.fsa" for f in os.listdir(root))
+    # a species table means a directory carrying its own phenotypes.txt AND at
+    # least one wild-type .fsa; a stray docs/ folder must not make an empty
+    # pfdb look complete
     return any(os.path.isfile(os.path.join(root, d, "phenotypes.txt"))
+               and any(f.endswith(".fsa") for f in os.listdir(os.path.join(root, d)))
                for d in os.listdir(root))
 
 def _locate_payload(tmp, target):

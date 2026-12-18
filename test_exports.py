@@ -174,6 +174,7 @@ def test_locate_payload_tolerates_stray_files():
     payload = os.path.join(tmp, "refdb")
     os.makedirs(payload)
     open(os.path.join(payload, "phenotypes.txt"), "w").close()
+    open(os.path.join(payload, "aminoglycoside.fsa"), "w").write(">x\nACGT\n")
     open(os.path.join(tmp, "README.md"), "w").close()
     root, note = app._locate_payload(tmp, "refdb")
     assert root == payload and note == ""
@@ -201,6 +202,7 @@ def test_ensure_dbs_degrades_when_pfdb_corrupt():
     try:
         os.makedirs(os.path.join(base, "assets", "refdb-src"))
         open(os.path.join(base, "assets", "refdb-src", "phenotypes.txt"), "w").close()
+        open(os.path.join(base, "assets", "refdb-src", "aminoglycoside.fsa"), "w").write(">x\nACGT\n")
         with tarfile.open(os.path.join(base, "assets", "refdb.tar.gz"), "w:gz") as tar:
             tar.add(os.path.join(base, "assets", "refdb-src"), arcname="refdb")
         open(os.path.join(base, "assets", "pfdb.tar.gz"), "wb").write(b"not a tar archive")
@@ -228,6 +230,7 @@ def test_ensure_dbs_keeps_old_db_when_swap_fails():
         open(os.path.join(base, "refdb", "stale.txt"), "w").write("old")
         os.makedirs(os.path.join(base, "assets", "refdb-src"))
         open(os.path.join(base, "assets", "refdb-src", "phenotypes.txt"), "w").write("new")
+        open(os.path.join(base, "assets", "refdb-src", "aminoglycoside.fsa"), "w").write(">x\nACGT\n")
         with tarfile.open(os.path.join(base, "assets", "refdb.tar.gz"), "w:gz") as tar:
             tar.add(os.path.join(base, "assets", "refdb-src"), arcname="refdb")
         calls = {"n": 0}
@@ -303,6 +306,8 @@ def test_ensure_dbs_concurrent_swap_is_serialized():
         os.makedirs(species)
         with open(os.path.join(species, "phenotypes.txt"), "w") as fh:
             fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
+        with open(os.path.join(species, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_wt\n" + "ACGT" * 100 + "\n")
         with tarfile.open(os.path.join(assets, "pfdb.tar.gz"), "w:gz") as t:
             t.add(payload, arcname="pfdb")
         os.chdir(sandbox)
@@ -428,6 +433,7 @@ def test_locate_payload_ambiguity_is_honest():
         for d in ("a", "b"):
             os.makedirs(os.path.join(base, "x", d))
             open(os.path.join(base, "x", d, "phenotypes.txt"), "w").close()
+            open(os.path.join(base, "x", d, "aminoglycoside.fsa"), "w").write(">x\nACGT\n")
         root, note = app._locate_payload(os.path.join(base, "x"), app.REFDB)
         assert root is None and "2 directories" in note and "a" in note, note
         # single complete root still resolves cleanly
@@ -1087,3 +1093,28 @@ def test_prune_never_deletes_a_fresh_report_someone_may_download():
     assert removed == 2, removed
     left = sorted(os.listdir(d))
     assert left == ["fresh_2.json", "fresh_3.json", "fresh_4.json"], left
+
+
+def test_db_complete_requires_allele_files():
+    """_db_complete_at used to accept a database stripped to its phenotype
+    manifest: a hollow refdb (phenotypes.txt, zero allele .fsa files) passed
+    validation, the fast path booted it forever, and every screen shipped a
+    silent "0 alleles, clean" report. Same hole for a pfdb species table with
+    no wild-type .fsa. Completeness now also demands the sequence files."""
+    import tempfile as tf
+    d = tf.mkdtemp()
+    open(os.path.join(d, "phenotypes.txt"), "w").close()
+    assert app._db_complete_at(d, app.REFDB) is False
+    open(os.path.join(d, "aminoglycoside.fsa"), "w").write(">x\nACGT\n")
+    assert app._db_complete_at(d, app.REFDB) is True
+    # all.fsa is the merged dump, not an allele file: it must not count alone
+    os.remove(os.path.join(d, "aminoglycoside.fsa"))
+    open(os.path.join(d, "all.fsa"), "w").write(">x\nACGT\n")
+    assert app._db_complete_at(d, app.REFDB) is False
+    # pfdb: a species dir needs a wild-type .fsa beside its phenotypes.txt
+    sp = os.path.join(d, "fakesp")
+    os.makedirs(sp)
+    open(os.path.join(sp, "phenotypes.txt"), "w").close()
+    assert app._db_complete_at(d, app.PFDB) is False
+    open(os.path.join(sp, "gyrA.fsa"), "w").write(">gyrA_wt\nACGT\n")
+    assert app._db_complete_at(d, app.PFDB) is True
