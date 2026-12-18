@@ -847,6 +847,39 @@ def test_read_upload_normalizes_non_path_payloads():
         os.unlink(p)
 
 
+def test_upload_accepts_legacy_comment_fasta():
+    """A legacy ';' comment FASTA passes the paste path (read_fasta skips
+    comment lines), so the upload path must accept it too instead of
+    rejecting the whole file as non-FASTA. FASTQ detection still works and a
+    header-less file is still rejected."""
+    with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False) as fh:
+        fh.write("; legacy comment line\n; second comment\n>c1\n" + "ACGT" * 150 + "\n")
+        p = fh.name
+    try:
+        txt, err = app.read_upload(p)
+        assert err is None and txt.startswith(";"), (txt, err)
+        got = app.read_fasta(txt, is_path=False)
+        assert got and got[0][0] == "c1", got
+    finally:
+        os.unlink(p)
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write("; comment only\nACGTACGT" * 10)
+        p2 = fh.name
+    try:
+        txt, err = app.read_upload(p2)
+        assert txt is None and "does not look like FASTA" in err, (txt, err)
+    finally:
+        os.unlink(p2)
+    with tempfile.NamedTemporaryFile("w", suffix=".fastq", delete=False) as fh:
+        fh.write("@read1\nACGT\n+\nIIII\n" * 3)
+        p3 = fh.name
+    try:
+        txt, err = app.read_upload(p3)
+        assert txt is None and "FASTQ" in err, (txt, err)
+    finally:
+        os.unlink(p3)
+
+
 def test_upload_name_tolerates_payload_shapes():
     """The source-name used to be os.path.basename(f) directly on the upload
     payload: a dict FileData (gradio 4+ API shape) crashed the handler with a
@@ -1060,6 +1093,7 @@ if __name__ == "__main__":
                test_db_load_failure_returns_clean_error_card,
                test_db_load_memory_error_returns_memory_card,
                test_read_upload_normalizes_non_path_payloads,
+               test_upload_accepts_legacy_comment_fasta,
                test_upload_name_tolerates_payload_shapes,
                test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported):

@@ -317,8 +317,13 @@ def read_upload(path):
     if not text.strip():
         return None, ("That file is empty. A FASTA file needs '>' header lines with the "
                       "sequence underneath them.")
-    if not text.lstrip().startswith(">"):
-        if text.lstrip().startswith("@"):
+    # legacy ';' comment lines: the paste path (read_fasta) skips them, so an
+    # upload of the same file must not be rejected as non-FASTA just because
+    # its first comments sit before the first header line
+    probe = "\n".join(ln for ln in text.splitlines()
+                      if ln.strip() and not ln.strip().startswith(";")).lstrip()
+    if not probe.startswith(">"):
+        if probe.startswith("@"):
             return None, ("That looks like FASTQ (reads with quality scores), not FASTA. "
                           "PathoShield needs an assembled genome or plasmid: a FASTA with '>' headers.")
         return None, "That does not look like FASTA (no '>' header line)."
