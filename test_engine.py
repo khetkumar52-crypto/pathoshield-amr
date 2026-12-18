@@ -409,6 +409,78 @@ def test_pointfinder_shipped_promoter_rows_keep_sign():
                    and m["codon"] > 0 for m in promo), got
 
 
+def test_merged_cluster_keeps_both_copies():
+    """Two full copies of one allele 300 bp apart sit inside ONE seed cluster
+    (SEED_CLUSTER_GAP_GENE is 800), and the cluster used to report only the
+    best alignment: the second copy was silently swallowed even though
+    _dedupe_loci deliberately keeps non-overlapping copies. After the fix the
+    called span is masked out and re-aligned, so every copy inside a merged
+    cluster gets its own call."""
+    import random, types
+    rng = random.Random(406)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
+    def junk(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+    genome = junk(800) + allele_seq + junk(300) + allele_seq + junk(2000)
+    allele = {"name": "dupcopy_1_ABCDEF", "family": "dupcopy", "gene": "dupcopy_1",
+              "accession": "ABCDEF", "seq": allele_seq,
+              "cls": "aminoglycoside",
+              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
+                        "mechanism": "", "pmids": ""}}
+    refdb = types.SimpleNamespace(family_index={"dupcopy": [0]}, alleles=[allele])
+    gi = GenomeIndex([("g1", genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    det = sorted([h for h in hits if h["call"] == "detected"], key=lambda h: h["start"])
+    assert len(det) == 2, [(h["start"], h["end"], h["call"]) for h in hits]
+    assert det[0]["end"] < det[1]["start"]
+    assert det[0]["identity_pct"] == 100.0 and det[1]["identity_pct"] == 100.0
+
+
+def test_single_copy_cluster_yields_no_extra_calls():
+    """The masked re-alignment must not invent calls: one copy of one allele
+    alone must keep producing exactly one detected call."""
+    import random, types
+    rng = random.Random(407)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
+    def junk(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+    genome = junk(800) + allele_seq + junk(2000)
+    allele = {"name": "solo_1_ABCDEF", "family": "solo", "gene": "solo_1",
+              "accession": "ABCDEF", "seq": allele_seq,
+              "cls": "aminoglycoside",
+              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
+                        "mechanism": "", "pmids": ""}}
+    refdb = types.SimpleNamespace(family_index={"solo": [0]}, alleles=[allele])
+    gi = GenomeIndex([("g1", genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    assert len(hits) == 1, [(h["start"], h["end"], h["call"]) for h in hits]
+    assert hits[0]["call"] == "detected"
+
+
+def test_merged_cluster_keeps_truncated_sibling():
+    """A truncated second copy (60% of the allele) beside a full copy must be
+    visible too: the old single-pass cluster readout lost it completely."""
+    import random, types
+    rng = random.Random(408)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
+    def junk(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+    genome = junk(800) + allele_seq + junk(300) + allele_seq[:216] + junk(2000)
+    allele = {"name": "truncsib_1_ABCDEF", "family": "truncsib", "gene": "truncsib_1",
+              "accession": "ABCDEF", "seq": allele_seq,
+              "cls": "aminoglycoside",
+              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
+                        "mechanism": "", "pmids": ""}}
+    refdb = types.SimpleNamespace(family_index={"truncsib": [0]}, alleles=[allele])
+    gi = GenomeIndex([("g1", genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    calls = sorted([(h["start"], h["end"], h["call"]) for h in hits])
+    assert len(calls) == 2, calls
+    assert calls[0][2] == "detected", calls
+    assert calls[1][2] in ("partial", "low-confidence"), calls
+    assert calls[0][1] < calls[1][0] < calls[1][1]
+
+
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")
@@ -874,6 +946,9 @@ if __name__ == "__main__":
                test_lookup_returns_all_copies_of_a_key,
                test_read_fasta_digit_only_record_dropped,
                test_blank_class_falls_back_to_file_class,
+               test_merged_cluster_keeps_both_copies,
+               test_single_copy_cluster_yields_no_extra_calls,
+               test_merged_cluster_keeps_truncated_sibling,
                test_include_classes_empty_list_is_fail_closed,
                test_pointfinder_rows_with_stray_whitespace_still_load,
                test_pointfinder_mechanism_stored_and_deduped,

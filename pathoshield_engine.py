@@ -50,6 +50,8 @@ STRIDE_MEDIUM_MAX = 150      # ... or every STRIDE_MEDIUM up to here, STRIDE_LAR
 MAX_ALLELES_PER_FAMILY = 60  # cap on a family's alleles entering the alignment shortlist
 MAX_CLUSTER_SPAN_FACTOR = 1.5  # a seed cluster much wider than the longest allele is noise
 MAX_CLUSTER_SPAN_PAD = 1500  # ... plus this slack in bp
+MAX_CLUSTER_COPIES = 8      # most calls one merged seed cluster may yield: IS26-class
+                            # arrays carry a few copies of a gene a few hundred bp apart
 MIN_POINT_MAP_IDENTITY = 0.80   # accept a wild-type gene mapping at or above this
 MIN_POINT_CALL_IDENTITY = 0.95  # mutation readout only from a mapping at or above this
 MIN_POINT_CALL_COVERAGE = 0.90  # ... and covering at least this much of the gene
@@ -642,10 +644,10 @@ def _align_stats(allele, region):
         aln = _ALIGNER.align(allele, region)[0]
     except (OverflowError, IndexError):
         # astronomically many optimal alignments (repetitive region): treat as no confident call
-        return 0.0, 0.0, 0, 0, 0
+        return 0.0, 0.0, 0, 0, 0, 0
     if len(aln.aligned[0]) == 0 or len(aln.aligned[1]) == 0:
         # a local alignment can score <= 0 and carry no aligned blocks at all
-        return 0.0, 0.0, 0, 0, 0
+        return 0.0, 0.0, 0, 0, 0, 0
     matches = 0
     aligned = 0
     a_arr = np.frombuffer(allele.encode(), dtype=np.uint8)
@@ -654,14 +656,29 @@ def _align_stats(allele, region):
         matches += int(np.sum(a_arr[qs:qe] == r_arr[ts:te]))
         aligned += int(qe - qs)   # block coords are numpy ints: keep them out
     if aligned == 0:
-        return 0.0, 0.0, 0, 0, 0
+        return 0.0, 0.0, 0, 0, 0, 0
     # every number leaving here is a plain Python number: numpy int64/float64
     # leak through int/int division and are not JSON-serializable, so the
     # report exporter's default=str turned numeric fields into strings
     identity = matches / aligned
     coverage = aligned / len(allele)
     t0 = int(aln.aligned[1][0][0]); t1 = int(aln.aligned[1][-1][1])
-    return identity, coverage, aligned, t0, t1
+    return identity, coverage, matches, aligned, t0, t1
+
+def _align_in_region(allele, region):
+    """Best local match of allele in a region STRING, either strand.
+    Returns (identity, coverage, t_start, t_end, strand); the t coords are
+    0-based half-open on the FORWARD strand of the region itself."""
+    fwd = _align_stats(allele, region)
+    rev = _align_stats(_rc_cached(allele), region)
+    # one comparison decides both the strand and which stats travel onward, so
+    # the two can never drift apart in a future edit
+    fwd_better = (fwd[0], fwd[1]) >= (rev[0], rev[1])
+    identity, coverage, matches, aligned, t0, t1 = (fwd if fwd_better else rev)
+    # t0..t1 is already the forward-contig span where the matching orientation sits
+    return {"identity": identity, "coverage": coverage, "matches": matches,
+            "aligned": aligned, "t0": t0, "t1": t1,
+            "strand": "+" if fwd_better else "-"}
 
 def _region_stats(allele, contigs, ci, start, end):
     """Best local match of allele in contig slice [start,end).
@@ -669,18 +686,11 @@ def _region_stats(allele, contigs, ci, start, end):
     regardless of which orientation matched (the strand field says which)."""
     seq = contigs[ci][1]
     lo = max(0, start); hi = min(len(seq), end)
-    region = seq[lo:hi]
-    fwd = _align_stats(allele, region)
-    rev = _align_stats(_rc_cached(allele), region)
-    # one comparison decides both the strand and which stats travel onward, so
-    # the two can never drift apart in a future edit
-    fwd_better = (fwd[0], fwd[1]) >= (rev[0], rev[1])
-    identity, coverage, _aligned, t0, t1 = (fwd if fwd_better else rev)
-    strand = "+" if fwd_better else "-"
-    # t0..t1 is already the forward-contig span where the matching orientation sits
-    return {"identity": identity, "coverage": coverage,
-            "contig": contigs[ci][0], "ci": ci, "start": lo + t0, "end": lo + t1,
-            "strand": strand}
+    st = _align_in_region(allele, seq[lo:hi])
+    return {"identity": st["identity"], "coverage": st["coverage"],
+            "contig": contigs[ci][0], "ci": ci,
+            "start": lo + st["t0"], "end": lo + st["t1"],
+            "strand": st["strand"]}
 
 # -----------------------------------------------------------------------------
 # The detector
@@ -766,21 +776,58 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                 if len(region) > MAX_REGION_BP:
                     regions_skipped += 1
                     continue
-                best = None
-                for _, ai in shortlist:
-                    allele = refdb.alleles[ai]
-                    alignments_done += 1
-                    st = _region_stats(allele["seq"], genome_index.contigs, ci, lo, hi)
-                    st["allele"] = allele
-                    # higher identity wins; an identity tie goes to higher
-                    # coverage; equal on both keeps the earlier allele, which is
-                    # the higher seed-density rank from the shortlist sort
-                    if (best is None or st["identity"] > best["identity"]
-                            or (st["identity"] == best["identity"]
-                                and st["coverage"] > best["coverage"])):
-                        best = st
-                if best and best["identity"] >= MIN_REPORT_IDENTITY:
+                # one cluster can hold more than one copy of a family: two
+                # full copies a few hundred bp apart (IS26-class arrays) sit
+                # inside ONE seed cluster, because SEED_CLUSTER_GAP_GENE does
+                # not split them, and a single best-alignment pass reported
+                # only the better copy and silently swallowed the other. After
+                # each qualifying call the called span is masked out with N
+                # and the shortlist re-aligns against the remainder, until
+                # nothing qualifies. _dedupe_loci still merges calls whose
+                # loci truly overlap.
+                excluded = []
+                while True:
+                    masked = region
+                    if excluded:
+                        pieces, cursor = [], 0
+                        for a0, b0 in sorted(excluded):
+                            pieces.append(region[cursor:a0])
+                            pieces.append("N" * (b0 - a0))
+                            cursor = b0
+                        pieces.append(region[cursor:])
+                        masked = "".join(pieces)
+                    best = None
+                    for _, ai in shortlist:
+                        allele = refdb.alleles[ai]
+                        alignments_done += 1
+                        st = _align_in_region(allele["seq"], masked)
+                        st["allele"] = allele
+                        # higher identity wins; an identity tie goes to higher
+                        # coverage; equal on both keeps the earlier allele,
+                        # which is the higher seed-density rank from the
+                        # shortlist sort
+                        if (best is None or st["identity"] > best["identity"]
+                                or (st["identity"] == best["identity"]
+                                    and st["coverage"] > best["coverage"])):
+                            best = st
+                    # extra rounds must survive a harder test than the first
+                    # pass: block-only identity lets a gapped alignment
+                    # cherry-pick its good stretches out of random junk (a
+                    # random 360 bp allele once scored 0.70 block identity in
+                    # pure junk), so every masked re-alignment must ALSO hold
+                    # that identity over its whole t0..t1 span, gaps included
+                    ok = bool(best) and best["identity"] >= MIN_REPORT_IDENTITY
+                    if ok and excluded:
+                        span = best["t1"] - best["t0"]
+                        ok = span > 0 and best["matches"] / span >= MIN_REPORT_IDENTITY
+                    if not ok:
+                        # the below-identity counter keeps its old meaning: one
+                        # entry per cluster, counted on the first pass only
+                        if best is not None and not excluded:
+                            regions_below_identity += 1
+                        break
                     a = best["allele"]
+                    excluded.append((best["t0"], best["t1"]))
                     hits.append({
                         "gene_family": fam,
                         "gene": a["gene"],
@@ -796,9 +843,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                         "pmids": a["pheno"].get("pmids", ""),
                         "identity_pct": round(100 * best["identity"], 1),
                         "coverage_pct": round(100 * best["coverage"], 1),
-                        "contig": best["contig"],
-                        "start": int(best["start"]),
-                        "end": int(best["end"]),
+                        "contig": genome_index.contigs[ci][0],
+                        "start": int(lo + best["t0"]),
+                        "end": int(lo + best["t1"]),
                         "strand": best["strand"],
                         "call": ("detected" if (best["identity"] >= MIN_IDENTITY and
                                                 best["coverage"] >= MIN_COVERAGE)
@@ -807,8 +854,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                                                       best["coverage"] >= MIN_COVERAGE))
                                        else "low-confidence")),
                     })
-                elif best is not None:
-                    regions_below_identity += 1
+                    if len(excluded) >= MAX_CLUSTER_COPIES:
+                        break
 
     # dedupe: keep the best call per genomic locus (see _dedupe_loci)
     hits.sort(key=lambda h: (h["contig"], h["start"]))

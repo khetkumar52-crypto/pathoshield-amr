@@ -1,13 +1,13 @@
 {
  "tool": "PathoShield 3.0.0",
- "generated": "2026-12-18T12:52:10+00:00",
+ "generated": "2026-12-18T13:00:02+00:00",
  "results": [
   {
    "key": "pNDM-JN02_ndm1",
    "label": "pNDM-JN02 (KM210088)",
    "bp": 41084,
-   "sec": 2.5,
-   "gene_seconds": 2.46,
+   "sec": 3.5,
+   "gene_seconds": 3.48,
    "expected": [
     "blaNDM-1",
     "aph(3')-VI"
@@ -32,8 +32,8 @@
    "key": "pEK499_esbl",
    "label": "pEK499 (NC_013122)",
    "bp": 117536,
-   "sec": 11.3,
-   "gene_seconds": 11.31,
+   "sec": 23.6,
+   "gene_seconds": 23.61,
    "expected": [
     "blaCTX-M",
     "blaTEM",
@@ -76,14 +76,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.02
+   "point_seconds": 0.03
   },
   {
    "key": "pOXA48_oxa48",
    "label": "pOXA-48 (NZ_CP124814)",
    "bp": 63589,
-   "sec": 2.6,
-   "gene_seconds": 2.54,
+   "sec": 3.7,
+   "gene_seconds": 3.66,
    "expected": [
     "blaOXA-48"
    ],
@@ -99,14 +99,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.03
+   "point_seconds": 0.02
   },
   {
    "key": "SCCmec_T2_mecA",
    "label": "SCCmec T2 (LC946664)",
    "bp": 34785,
-   "sec": 11.0,
-   "gene_seconds": 10.94,
+   "sec": 19.7,
+   "gene_seconds": 19.65,
    "expected": [
     "mecA",
     "ant(4')-Ia",
@@ -134,8 +134,8 @@
    "key": "pVANA_vanA",
    "label": "pACA-S-CCP522.4 (NZ_CP200476)",
    "bp": 62059,
-   "sec": 9.9,
-   "gene_seconds": 9.83,
+   "sec": 17.4,
+   "gene_seconds": 17.34,
    "expected": [
     "vanA",
     "erm(B)"
@@ -160,8 +160,8 @@
    "key": "k12_control",
    "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
    "bp": 60000,
-   "sec": 1.6,
-   "gene_seconds": 1.59,
+   "sec": 2.5,
+   "gene_seconds": 2.48,
    "expected": [],
    "detected": [],
    "matched": [],
@@ -171,7 +171,7 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.02
+   "point_seconds": 0.03
   }
  ]
 }
