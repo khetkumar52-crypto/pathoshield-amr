@@ -1350,8 +1350,16 @@ def dedupe_mutations(muts):
             # summary next to them already folds casings, so the two lanes
             # disagreed about how many classes one mutation touches.
             def union(field, sep, incoming, keep_first=False):
-                parts = [t.strip() for t in out[key].get(field, "").split(sep)] \
-                    if sep else [out[key].get(field, "")]
+                existing = out[key].get(field, "")
+                # split the stored value with the SAME tolerant split the
+                # incoming value gets: a cell re-exported from Excel can drop
+                # the space after its comma ("Nalidixic acid,Ciprofloxacin"),
+                # and a literal ', ' split left that whole cell glued as ONE
+                # token, so the next merge re-added each drug and the row read
+                # "Nalidixic acid, Nalidixic acid" (flaw 423)
+                parts = ([t.strip() for t in re.split(r",\s*", existing)]
+                         if sep == ", "
+                         else existing.split(sep) if sep else [existing])
                 have_t = {}
                 for t in parts:
                     if t:

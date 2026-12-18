@@ -55,6 +55,21 @@ def test_dedupe_substring_notes_kept():
     assert len(out) == 1
     assert "S83 confers full fluoroquinolone resistance" in out[0]["notes"]
 
+def test_dedupe_union_splits_nospace_comma_cell():
+    """A phenotype cell re-exported without the space after its comma must
+    still split into its drugs when merged: union's existing-side split used
+    a literal ', ' and left the glued cell as ONE token, so the next merge
+    re-added each drug and the row read "Nalidixic acid, Nalidixic acid"."""
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L",
+            "phenotype": "Nalidixic acid,Ciprofloxacin",
+            "drug_class": "Quinolone", "mechanism": "", "pmids": "1",
+            "species_ref": "E coli"}
+    twin = dict(base, phenotype="Nalidixic acid", species_ref="K pneumoniae")
+    out = dedupe_mutations([base, twin])
+    assert len(out) == 1
+    assert out[0]["phenotype"] == "Nalidixic acid, Ciprofloxacin", out[0]["phenotype"]
+    assert dedupe_mutations(out) == out
+
 def test_is_critical_oxa_set():
     assert is_critical("blaOXA-48") and is_critical("blaOXA-181")
     assert is_critical("blaOXA-439") and not is_critical("blaOXA-1")
