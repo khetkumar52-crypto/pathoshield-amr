@@ -554,6 +554,24 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         progress(0.1, desc=f"Indexing {total_bp:,} bp ...")
         gi = GenomeIndex(contigs)
         t_index = time.time() - t_index
+        # the k-mer scanner can only seed on unambiguous windows: an input
+        # where no 15-letter unambiguous window exists anywhere (an all-N or
+        # heavily gap-filled sequence, or a file shredded into sub-15 bp
+        # contigs) builds an EMPTY index, and the old path ran the scan
+        # anyway and reported a confident-looking clean verdict. Fail loudly.
+        if len(gi.keys) == 0:
+            if pct_amb >= 1:
+                _why = (f"{pct_amb:.1f}% of the {total_bp:,} bases are ambiguous "
+                        "(N and IUPAC codes)")
+            else:
+                _why = (f"every one of the {len(contigs)} contigs is shorter than "
+                        f"the 15-base seed length")
+            return _error_card(
+                "The scanner could not index this sequence: " + _why + ", so no "
+                "15-letter search window exists anywhere and nothing can be screened. "
+                "Check the sequence itself: a gap-filled draft assembly may need "
+                "re-calling or trimming before it can be screened.",
+                title="The sequence cannot be indexed")
 
         progress(0.3, desc="Scanning for acquired resistance genes ...")
         t0 = time.time()

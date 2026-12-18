@@ -644,6 +644,29 @@ def test_txt_carries_thresholds_names_and_timestamp():
     assert "gyrA S83L" in body and "00:00 UTC" in body
 
 
+def test_unindexable_input_fails_loudly():
+    """An input with no unambiguous 15-base window anywhere (all-N sequence,
+    or a file shredded into sub-15 bp contigs) used to build an EMPTY index
+    and still run the scan, shipping a confident-looking clean verdict from a
+    screen that could not search anything. It must fail loudly instead."""
+    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
+        print("  (refdb/pfdb not extracted; skipping)")
+        return
+    html, paths, secs = app.run_screen(">gapfilled\n" + "N" * 600 + "\n",
+                                       "escherichia_coli",
+                                       progress=lambda *a, **k: None)
+    assert paths is None
+    assert "cannot be indexed" in html, html[:300]
+    assert "ambiguous" in html, html[:300]
+    # tiny-contig variant: 60 contigs of 10 clean bases each, zero ambiguity
+    tiny = "".join(f">c{i}\nACGTACGTAA\n" for i in range(60))
+    html, paths, secs = app.run_screen(tiny, "escherichia_coli",
+                                       progress=lambda *a, **k: None)
+    assert paths is None
+    assert "cannot be indexed" in html, html[:300]
+    assert "shorter than" in html, html[:300]
+
+
 def test_class_colors_cover_bundled_classes():
     """The palette comment used to claim it mapped every bundled drug class
     ('checked at load time') while 9 real Class values fell through to gray,
@@ -1124,6 +1147,7 @@ if __name__ == "__main__":
                test_read_upload_normalizes_non_path_payloads,
                test_upload_accepts_legacy_comment_fasta,
                test_class_colors_cover_bundled_classes,
+               test_unindexable_input_fails_loudly,
                test_upload_name_tolerates_payload_shapes,
                test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported):
