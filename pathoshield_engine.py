@@ -999,9 +999,46 @@ def detect_point_mutations(genome_index, refdb):
                 if hi - lo > MAX_REGION_BP:   # span check before the slice: no copy on a skip
                     p_regions_skipped += 1
                     continue
-                st = _region_stats(seq, genome_index.contigs, ci, lo, hi)
-                if st['identity'] >= MIN_POINT_MAP_IDENTITY:
-                    loci.append(st)
+                # one merged cluster can hold more than one copy of the gene
+                # (SEED_CLUSTER_GAP_POINT is 1000 bp): copies 300 bp apart land
+                # in the SAME cluster, and one alignment per cluster reported
+                # only the best copy - exactly the shape the multi-copy readout
+                # below was built to guard against, but at the cluster level a
+                # mutant copy beside a wild-type copy was still swallowed
+                # (probed: wt copy + mutant copy 300 bp apart -> 1 mapping, no
+                # mutation fired). Mask each mapped span with N and re-align
+                # until nothing qualifies; extra rounds must also clear the
+                # long-block bar and a span-level identity bar, the same
+                # standard the allele scan applies (flaws 406/407).
+                excluded = []
+                contig_seq = genome_index.contigs[ci][1]
+                while True:
+                    region = contig_seq[lo:hi]
+                    masked = region
+                    if excluded:
+                        pieces, cursor = [], 0
+                        for a0, b0 in sorted(excluded):
+                            pieces.append(region[cursor:a0])
+                            pieces.append("N" * (b0 - a0))
+                            cursor = b0
+                        pieces.append(region[cursor:])
+                        masked = "".join(pieces)
+                    st = _align_in_region(seq, masked,
+                                          min_block_bp=(MIN_HOMOLOGY_BLOCK_BP
+                                                        if excluded else 1))
+                    ok = st["identity"] >= MIN_POINT_MAP_IDENTITY
+                    if ok and excluded:
+                        span = st["t1"] - st["t0"]
+                        ok = span > 0 and st["matches"] / span >= MIN_POINT_MAP_IDENTITY
+                    if not ok:
+                        break
+                    excluded.append((st["t0"], st["t1"]))
+                    loci.append({"identity": st["identity"], "coverage": st["coverage"],
+                                 "contig": genome_index.contigs[ci][0], "ci": ci,
+                                 "start": int(lo + st["t0"]), "end": int(lo + st["t1"]),
+                                 "strand": st["strand"]})
+                    if len(excluded) >= MAX_CLUSTER_COPIES:
+                        break
             if not loci:
                 genes_no_mapping += 1
                 continue

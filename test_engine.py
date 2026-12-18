@@ -879,6 +879,46 @@ def test_point_mutant_copy_beside_wildtype_still_called():
         GenomeIndex([("c1", "ACCGT" * 30 + wt + "TTAAC" * 30)]), refdb)
     assert res2 == [] and len(mapped2) == 1, (res2, mapped2)
 
+def test_point_copies_in_one_cluster_both_called():
+    """SEED_CLUSTER_GAP_POINT (1000 bp) merges two copies of the same gene 300 bp
+    apart into ONE seed cluster, and the cluster loop aligned only once per
+    cluster: the mutant copy 300 bp from the wild-type copy was never aligned,
+    only the perfect wild-type match was read, and the resistance call was
+    swallowed. Mask-and-realign now walks every qualifying copy inside the
+    cluster, so a mutant plasmid copy right beside a wild-type copy still
+    calls."""
+    import types, random
+    random.seed(12)
+    wt = "".join(random.choice("ACGT") for _ in range(297))
+    wt = wt[:246] + "TCT" + wt[249:]          # codon 83 = TCT = Ser
+    mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
+    mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
+               "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
+               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n"}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt}},
+        mutation_tables={"test_species": [mut_row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    junk = "".join(random.choice("ACGT") for _ in range(300))
+    contig = junk + wt + junk + mut + junk
+    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
+    assert len(mapped) == 2, mapped
+    spans = sorted((m["start"], m["end"]) for m in mapped)
+    assert spans[0][1] - spans[0][0] == len(wt), mapped
+    assert spans[1][1] - spans[1][0] == len(mut), mapped
+    assert len(res) == 1, res
+    h = res[0]
+    assert h["change"] == "S83L" and h["contig"] == "g1", h
+    assert contig[h["codon_start"]:h["codon_end"]] == "TTA", h
+    assert stats["codons_read_wildtype"] == 1, stats
+    # control: the same distance with only wild-type copies stays silent and
+    # still maps both copies (no phantom extra calls from the realign loop)
+    res2, mapped2, _ = detect_point_mutations(
+        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)
+    assert res2 == [] and len(mapped2) == 2, (res2, mapped2)
+
 def test_pack_dir_excludes_hidden_dirs_and_pycache():
     """rebuild_dbs.pack_dir shipped the contents of hidden directories and
     __pycache__ folders into the database archive: the dotfile filter only
