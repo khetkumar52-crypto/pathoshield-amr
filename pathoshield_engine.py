@@ -37,6 +37,9 @@ MIN_IDENTITY = 0.90          # ResFinder convention
 MIN_COVERAGE = 0.90
 PARTIAL_COVERAGE = 0.60
 MIN_REPORT_IDENTITY = 0.70   # below this even a low-confidence line is pure noise
+MIN_ALIGNED_BP = 100        # alignments shorter than this are alignment noise, not calls
+MIN_HOMOLOGY_BLOCK_BP = 40  # masked re-alignments (no seed cluster vouching for the
+                            # locus) count only blocks this long: shorter ones are chain noise
 MAX_ALLELE_SHORTLIST = 5     # alleles aligned per candidate region, by seed rank
 STRIDE_SMALL, STRIDE_MEDIUM, STRIDE_LARGE = 2, 5, 10   # seed sampling stride by family size
 SEED_CLUSTER_GAP_GENE = 800  # bp gap that splits two seed clusters of one family
@@ -638,8 +641,9 @@ _ALIGNER = PairwiseAligner(mode="local",
 _POINT_ALIGNER = PairwiseAligner(mode="local", match_score=2.0, mismatch_score=-1.0,
                                  open_gap_score=-5.0, extend_gap_score=-0.5)
 
-def _align_stats(allele, region):
-    """Local alignment allele vs region -> (identity, coverage, aligned_len, t_start, t_end)."""
+def _align_stats(allele, region, min_block_bp=1):
+    """Local alignment allele vs region -> (identity, coverage, aligned_len, t_start, t_end).
+    Blocks shorter than min_block_bp are ignored for every stat (default: all count)."""
     try:
         aln = _ALIGNER.align(allele, region)[0]
     except (OverflowError, IndexError):
@@ -648,29 +652,50 @@ def _align_stats(allele, region):
     if len(aln.aligned[0]) == 0 or len(aln.aligned[1]) == 0:
         # a local alignment can score <= 0 and carry no aligned blocks at all
         return 0.0, 0.0, 0, 0, 0, 0
+    # min_block_bp lets CALLERS ask for long-block-only stats. The primary
+    # scan uses the default (every block counts): its thresholds are
+    # calibrated on the bundled benchmark, where pEK499's catB3 needs its
+    # short-block tail counted to stay a detected call. A -3.0 mismatch
+    # experiment that kills noise chains outright broke exactly that call
+    # (coverage 93.7% -> 70.3%, detected -> partial), so the noise chain is
+    # handled at the acceptance layer instead, not by re-tuning the aligner.
+    # Masked re-alignments (extra rounds) pass MIN_HOMOLOGY_BLOCK_BP: without
+    # a primary seed cluster vouching for the locus, short ~60%-identity
+    # blocks are chain noise (a random 800 bp query vs random junk built a
+    # 59-block alignment at 0.65 block identity).
     matches = 0
     aligned = 0
+    t0 = t1 = None
     a_arr = np.frombuffer(allele.encode(), dtype=np.uint8)
     r_arr = np.frombuffer(region.encode(), dtype=np.uint8)
     for (qs, qe), (ts, te) in zip(*aln.aligned):
+        if int(qe - qs) < min_block_bp:
+            continue
         matches += int(np.sum(a_arr[qs:qe] == r_arr[ts:te]))
         aligned += int(qe - qs)   # block coords are numpy ints: keep them out
-    if aligned == 0:
+        if t0 is None:
+            t0 = int(ts)
+        t1 = int(te)
+    if aligned == 0 or t0 is None:
+        return 0.0, 0.0, 0, 0, 0, 0
+    if aligned < MIN_ALIGNED_BP:
+        # a sub-100 bp alignment is noise: random short exact matches clear the
+        # identity floors easily (a 16 bp block is 100% identical whenever it
+        # is exact) and would ship as low-confidence rows
         return 0.0, 0.0, 0, 0, 0, 0
     # every number leaving here is a plain Python number: numpy int64/float64
     # leak through int/int division and are not JSON-serializable, so the
     # report exporter's default=str turned numeric fields into strings
     identity = matches / aligned
     coverage = aligned / len(allele)
-    t0 = int(aln.aligned[1][0][0]); t1 = int(aln.aligned[1][-1][1])
     return identity, coverage, matches, aligned, t0, t1
 
-def _align_in_region(allele, region):
+def _align_in_region(allele, region, min_block_bp=1):
     """Best local match of allele in a region STRING, either strand.
     Returns (identity, coverage, t_start, t_end, strand); the t coords are
     0-based half-open on the FORWARD strand of the region itself."""
-    fwd = _align_stats(allele, region)
-    rev = _align_stats(_rc_cached(allele), region)
+    fwd = _align_stats(allele, region, min_block_bp)
+    rev = _align_stats(_rc_cached(allele), region, min_block_bp)
     # one comparison decides both the strand and which stats travel onward, so
     # the two can never drift apart in a future edit
     fwd_better = (fwd[0], fwd[1]) >= (rev[0], rev[1])
@@ -800,7 +825,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     for _, ai in shortlist:
                         allele = refdb.alleles[ai]
                         alignments_done += 1
-                        st = _align_in_region(allele["seq"], masked)
+                        st = _align_in_region(allele["seq"], masked,
+                                              min_block_bp=(MIN_HOMOLOGY_BLOCK_BP
+                                                            if excluded else 1))
                         st["allele"] = allele
                         # higher identity wins; an identity tie goes to higher
                         # coverage; equal on both keeps the earlier allele,
