@@ -844,7 +844,8 @@ def test_point_mutant_copy_beside_wildtype_still_called():
     mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
     mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
                "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
-               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n"}
+               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n",
+               "mechanism": ""}
     refdb = types.SimpleNamespace(
         species_tables={"test_species": {"gyrA": wt}},
         mutation_tables={"test_species": [mut_row]},
@@ -894,7 +895,8 @@ def test_point_copies_in_one_cluster_both_called():
     mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
     mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
                "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
-               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n"}
+               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n",
+               "mechanism": ""}
     refdb = types.SimpleNamespace(
         species_tables={"test_species": {"gyrA": wt}},
         mutation_tables={"test_species": [mut_row]},
@@ -1007,54 +1009,27 @@ def test_pointfinder_mechanism_stored_and_deduped():
 
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    for fn in (test_revcomp, test_read_fasta_whitespace, test_read_fasta_unique_names,
-               test_read_fasta_fastq_guard, test_read_fasta_empty_record_dropped,
-               test_parse_allele_name, test_read_fasta_lowercase_input,
-               test_read_fasta_oldstyle_comments,
-               test_dedupe_mutations_merges_and_idempotent,
-               test_is_critical, test_engine_smoke,
-               # these five existed but were never wired into the runner, so
-               # they could rot silently
-               test_parse_allele_name_two_part, test_revcomp_iupac,
-               test_read_fasta_iupac_and_gaps, test_dedupe_codon_key,
-               test_dedupe_idempotent_codon,
-               test_parse_allele_name_multi_digit_family, test_revcomp_empty,
-               test_dedupe_empty_list, test_interpret_empty,
-               test_fmt_loc_string_coords, test_db_complete_at_bare_pfdb,
-               test_allele_kmers_short_seq, test_is_critical_case_insensitive,
-               test_read_fasta_crlf, test_cluster_positions_empty,
-               test_read_fasta_orphan_sequence_before_header_raises,
-               test_read_fasta_small_junk_before_header_still_tolerated,
-               test_dedupe_drug_class_merge, test_by_class_merges_casing,
-    test_by_class_splits_multiclass_string, test_by_class_merges_class_casing,
-    test_no_dead_point_early_exit_constants,
-    test_dedupe_mutations_unions_casing_variants_once,
-    test_pointfinder_hash_prefixed_accessions_still_match_wt,
-    test_critical_covers_db_operon_spellings,
-               test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
-               # these four also existed unwired: same silent-rot risk
-               test_parse_allele_name_digit_two_part,
-               test_dedupe_substring_notes_kept, test_is_critical_oxa_set,
-               test_is_critical_list,
-               test_read_fasta_header_description_not_glued,
-               test_read_fasta_duplicate_names_still_unique_and_cheap,
-               test_is_critical_vanhax,
-               test_canonical_kmers_strand_invariant,
-               test_genome_index_finds_every_kmer_both_strands,
-               test_lookup_returns_all_copies_of_a_key,
-               test_read_fasta_digit_only_record_dropped,
-               test_blank_class_falls_back_to_file_class,
-               test_merged_cluster_keeps_both_copies,
-               test_single_copy_cluster_yields_no_extra_calls,
-               test_merged_cluster_keeps_truncated_sibling,
-               test_include_classes_empty_list_is_fail_closed,
-               test_pointfinder_rows_with_stray_whitespace_still_load,
-               test_pointfinder_mechanism_stored_and_deduped,
-               test_pointfinder_negative_codon_pos_keeps_sign,
-               test_pointfinder_negative_position_never_fabricates_a_call,
-               test_pointfinder_shipped_promoter_rows_keep_sign):
-        fn()
-        print(f"  PASS {fn.__name__}")
+    """Run EVERY test_* function defined in this module, in definition order.
+    The old runner named tests in a hand-maintained tuple: any test added
+    later silently never ran - 25 of 67 were skipped, including a regression
+    test that FAILS (its fixture lacked a field the readout reads) and the
+    multi-copy readout tests. Discovery here is structural: a test defined in
+    this file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, repr(e)))
+                print(f"  FAIL {name}: {e!r}")
+    print(f"RAN {len(ran)} tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
     print("ALL PASS")
 
 
