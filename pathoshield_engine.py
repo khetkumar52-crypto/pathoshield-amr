@@ -774,6 +774,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     regions_skipped = 0
     clusters_skipped_seeds = 0
     clusters_skipped_span = 0
+    wide_clusters_split = 0
     shortlisted_ids = set()
     loci_deduped = 0
     for fi, plist in fam_positions.items():
@@ -798,6 +799,103 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         scored = scored[:max_alleles_per_family]
         shortlist = scored[:MAX_ALLELE_SHORTLIST]
         shortlisted_ids.update(ai for _, ai in shortlist)
+        def process_cluster(ci, c0, c1, cnt):
+            nonlocal alignments_done, regions_below_identity, regions_skipped
+            seq = genome_index.contigs[ci][1]
+            lo = max(0, c0 - REGION_FLANK_GENE)
+            hi = min(len(seq), c1 + fam_len + REGION_FLANK_GENE)
+            region = seq[lo:hi]
+            if len(region) > MAX_REGION_BP:
+                regions_skipped += 1
+                return
+            # one cluster can hold more than one copy of a family: two
+            # full copies a few hundred bp apart (IS26-class arrays) sit
+            # inside ONE seed cluster, because SEED_CLUSTER_GAP_GENE does
+            # not split them, and a single best-alignment pass reported
+            # only the better copy and silently swallowed the other. After
+            # each qualifying call the called span is masked out with N
+            # and the shortlist re-aligns against the remainder, until
+            # nothing qualifies. _dedupe_loci still merges calls whose
+            # loci truly overlap.
+            excluded = []
+            while True:
+                masked = region
+                if excluded:
+                    pieces, cursor = [], 0
+                    for a0, b0 in sorted(excluded):
+                        pieces.append(region[cursor:a0])
+                        pieces.append("N" * (b0 - a0))
+                        cursor = b0
+                    pieces.append(region[cursor:])
+                    masked = "".join(pieces)
+                best = None
+                for _, ai in shortlist:
+                    allele = refdb.alleles[ai]
+                    alignments_done += 1
+                    st = _align_in_region(allele["seq"], masked,
+                                          min_block_bp=(MIN_HOMOLOGY_BLOCK_BP
+                                                        if excluded else 1))
+                    st["allele"] = allele
+                    # higher identity wins; an identity tie goes to higher
+                    # coverage; equal on both keeps the earlier allele,
+                    # which is the higher seed-density rank from the
+                    # shortlist sort
+                    if (best is None or st["identity"] > best["identity"]
+                            or (st["identity"] == best["identity"]
+                                and st["coverage"] > best["coverage"])):
+                        best = st
+                # extra rounds must survive a harder test than the first
+                # pass: block-only identity lets a gapped alignment
+                # cherry-pick its good stretches out of random junk (a
+                # random 360 bp allele once scored 0.70 block identity in
+                # pure junk), so every masked re-alignment must ALSO hold
+                # that identity over its whole t0..t1 span, gaps included
+                ok = bool(best) and best["identity"] >= MIN_REPORT_IDENTITY
+                if ok and excluded:
+                    span = best["t1"] - best["t0"]
+                    ok = span > 0 and best["matches"] / span >= MIN_REPORT_IDENTITY
+                if ok:
+                    # same seed-anchor rule as the point scan: a sliver of a
+                    # NEIGHBOURING copy cut by the region edge is not a call
+                    # for this cluster's locus
+                    ov = min(lo + best["t1"], c1) - max(lo + best["t0"], c0)
+                    ok = ov >= MIN_HOMOLOGY_BLOCK_BP
+                if not ok:
+                    # the below-identity counter keeps its old meaning: one
+                    # entry per cluster, counted on the first pass only
+                    if best is not None and not excluded:
+                        regions_below_identity += 1
+                    break
+                a = best["allele"]
+                excluded.append((best["t0"], best["t1"]))
+                hits.append({
+                    "gene_family": fam,
+                    "gene": a["gene"],
+                    "allele": a["name"],
+                    "accession": a["accession"],
+                    # `or` not .get(default): a phenotype row whose Class
+                    # column is present but BLANK must also fall back to
+                    # the file-name class, not ship drug_class "" (which
+                    # then reads as an "unknown" class in every report)
+                    "drug_class": a["pheno"].get("class") or a["cls"],
+                    "phenotype": a["pheno"].get("phenotype", ""),
+                    "mechanism": a["pheno"].get("mechanism", ""),
+                    "pmids": a["pheno"].get("pmids", ""),
+                    "identity_pct": round(100 * best["identity"], 1),
+                    "coverage_pct": round(100 * best["coverage"], 1),
+                    "contig": genome_index.contigs[ci][0],
+                    "start": int(lo + best["t0"]),
+                    "end": int(lo + best["t1"]),
+                    "strand": best["strand"],
+                    "call": ("detected" if (best["identity"] >= MIN_IDENTITY and
+                                            best["coverage"] >= MIN_COVERAGE)
+                             else ("partial" if (best["coverage"] >= PARTIAL_COVERAGE and
+                                                 (best["identity"] >= MIN_IDENTITY or
+                                                  best["coverage"] >= MIN_COVERAGE))
+                                   else "low-confidence")),
+                })
+                if len(excluded) >= MAX_CLUSTER_COPIES:
+                    break
         for ci, positions_c in by_contig.items():
             for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
                 span = c1 - c0
@@ -805,97 +903,23 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     clusters_skipped_seeds += 1
                     continue
                 if span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
-                    clusters_skipped_span += 1
+                    # same flaw the point scan had: several copies of the
+                    # family inside one merged seed cluster inflate the span,
+                    # and dropping the cluster lost every copy at once. Split
+                    # at a per-copy gap; sub-clusters stand on their own seed
+                    # counts and the mask-realign walk handles the rest.
+                    members = np.array([p for p in positions_c if c0 <= p <= c1])
+                    wide_clusters_split += 1
+                    for sc0, sc1, scnt in _cluster_positions(members, gap=fam_len):
+                        if scnt < MIN_FAMILY_SEEDS:
+                            clusters_skipped_seeds += 1
+                            continue
+                        if sc1 - sc0 > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
+                            clusters_skipped_span += 1
+                            continue
+                        process_cluster(int(ci), int(sc0), int(sc1), int(scnt))
                     continue
-                seq = genome_index.contigs[ci][1]
-                lo = max(0, c0 - REGION_FLANK_GENE)
-                hi = min(len(seq), c1 + fam_len + REGION_FLANK_GENE)
-                region = seq[lo:hi]
-                if len(region) > MAX_REGION_BP:
-                    regions_skipped += 1
-                    continue
-                # one cluster can hold more than one copy of a family: two
-                # full copies a few hundred bp apart (IS26-class arrays) sit
-                # inside ONE seed cluster, because SEED_CLUSTER_GAP_GENE does
-                # not split them, and a single best-alignment pass reported
-                # only the better copy and silently swallowed the other. After
-                # each qualifying call the called span is masked out with N
-                # and the shortlist re-aligns against the remainder, until
-                # nothing qualifies. _dedupe_loci still merges calls whose
-                # loci truly overlap.
-                excluded = []
-                while True:
-                    masked = region
-                    if excluded:
-                        pieces, cursor = [], 0
-                        for a0, b0 in sorted(excluded):
-                            pieces.append(region[cursor:a0])
-                            pieces.append("N" * (b0 - a0))
-                            cursor = b0
-                        pieces.append(region[cursor:])
-                        masked = "".join(pieces)
-                    best = None
-                    for _, ai in shortlist:
-                        allele = refdb.alleles[ai]
-                        alignments_done += 1
-                        st = _align_in_region(allele["seq"], masked,
-                                              min_block_bp=(MIN_HOMOLOGY_BLOCK_BP
-                                                            if excluded else 1))
-                        st["allele"] = allele
-                        # higher identity wins; an identity tie goes to higher
-                        # coverage; equal on both keeps the earlier allele,
-                        # which is the higher seed-density rank from the
-                        # shortlist sort
-                        if (best is None or st["identity"] > best["identity"]
-                                or (st["identity"] == best["identity"]
-                                    and st["coverage"] > best["coverage"])):
-                            best = st
-                    # extra rounds must survive a harder test than the first
-                    # pass: block-only identity lets a gapped alignment
-                    # cherry-pick its good stretches out of random junk (a
-                    # random 360 bp allele once scored 0.70 block identity in
-                    # pure junk), so every masked re-alignment must ALSO hold
-                    # that identity over its whole t0..t1 span, gaps included
-                    ok = bool(best) and best["identity"] >= MIN_REPORT_IDENTITY
-                    if ok and excluded:
-                        span = best["t1"] - best["t0"]
-                        ok = span > 0 and best["matches"] / span >= MIN_REPORT_IDENTITY
-                    if not ok:
-                        # the below-identity counter keeps its old meaning: one
-                        # entry per cluster, counted on the first pass only
-                        if best is not None and not excluded:
-                            regions_below_identity += 1
-                        break
-                    a = best["allele"]
-                    excluded.append((best["t0"], best["t1"]))
-                    hits.append({
-                        "gene_family": fam,
-                        "gene": a["gene"],
-                        "allele": a["name"],
-                        "accession": a["accession"],
-                        # `or` not .get(default): a phenotype row whose Class
-                        # column is present but BLANK must also fall back to
-                        # the file-name class, not ship drug_class "" (which
-                        # then reads as an "unknown" class in every report)
-                        "drug_class": a["pheno"].get("class") or a["cls"],
-                        "phenotype": a["pheno"].get("phenotype", ""),
-                        "mechanism": a["pheno"].get("mechanism", ""),
-                        "pmids": a["pheno"].get("pmids", ""),
-                        "identity_pct": round(100 * best["identity"], 1),
-                        "coverage_pct": round(100 * best["coverage"], 1),
-                        "contig": genome_index.contigs[ci][0],
-                        "start": int(lo + best["t0"]),
-                        "end": int(lo + best["t1"]),
-                        "strand": best["strand"],
-                        "call": ("detected" if (best["identity"] >= MIN_IDENTITY and
-                                                best["coverage"] >= MIN_COVERAGE)
-                                 else ("partial" if (best["coverage"] >= PARTIAL_COVERAGE and
-                                                     (best["identity"] >= MIN_IDENTITY or
-                                                      best["coverage"] >= MIN_COVERAGE))
-                                       else "low-confidence")),
-                    })
-                    if len(excluded) >= MAX_CLUSTER_COPIES:
-                        break
+                process_cluster(int(ci), int(c0), int(c1), int(cnt))
 
     # dedupe: keep the best call per genomic locus (see _dedupe_loci)
     hits.sort(key=lambda h: (h["contig"], h["start"]))
@@ -905,6 +929,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "genome_bp_indexed": int(genome_index.total_bp),
              "families_without_genome_hits": len(families) - len(fam_positions),
              "alleles_shortlisted": len(shortlisted_ids),
+             "wide_clusters_split": wide_clusters_split,
              "clusters_skipped": clusters_skipped_seeds + clusters_skipped_span,
              "clusters_skipped_too_few_seeds": clusters_skipped_seeds,
              "clusters_skipped_too_wide": clusters_skipped_span,
@@ -939,6 +964,7 @@ def detect_point_mutations(genome_index, refdb):
     mapped_genes = []
     p_regions_skipped = 0
     p_span_skipped = 0
+    p_wide_clusters_split = 0
     p_weak_clusters_skipped = 0
     genes_attempted = 0
     genes_below_seed_floor = 0
@@ -985,9 +1011,26 @@ def detect_point_mutations(genome_index, refdb):
             for cnt, ci, c0, c1 in clusters_all:
                 span = c1 - c0
                 if span > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
-                    p_span_skipped += 1
+                    # A too-wide cluster is not junk: several copies of the
+                    # gene inside ONE merged seed cluster (a tandem array or
+                    # an IS26-class amplification) inflate the span, and
+                    # dropping the cluster threw away EVERY copy at once - a
+                    # gene in 8 close copies was never mapped and never
+                    # called, silently counted below the mapping threshold
+                    # (probed: 10 copies 300 bp apart -> 0 mappings, 0 calls).
+                    # Split the wide cluster at a per-copy gap and let the
+                    # sub-clusters stand on their own seed counts; the
+                    # mask-realign walk below handles what stays merged.
+                    members = np.array([p for p in by_contig[ci] if c0 <= p <= c1])
+                    p_wide_clusters_split += 1
+                    for sc0, sc1, scnt in _cluster_positions(members, gap=len(seq)):
+                        if sc1 - sc0 > POINT_SPAN_FACTOR * len(seq) + POINT_SPAN_PAD:
+                            p_span_skipped += 1
+                            continue
+                        clusters.append((int(scnt), ci, int(sc0), int(sc1)))
                     continue
                 clusters.append((cnt, ci, c0, c1))
+            clusters.sort(key=lambda t: (-t[0], t[1], t[2]))
             best_cnt = clusters[0][0] if clusters else 0
             for cnt, ci, c0, c1 in clusters:
                 # weak secondary clusters only ever cross-map; never pay to align them
@@ -1031,6 +1074,15 @@ def detect_point_mutations(genome_index, refdb):
                     if ok and excluded:
                         span = st["t1"] - st["t0"]
                         ok = span > 0 and st["matches"] / span >= MIN_POINT_MAP_IDENTITY
+                    if ok:
+                        # the locus must sit on the cluster's own seeds: the
+                        # region flank reaches into a NEIGHBOURING copy, and
+                        # after masking this cluster's copy the neighbour's
+                        # leftover sliver aligns at 100% identity over its own
+                        # little span (probed: 10 copies -> 28 phantom loci).
+                        # A real copy contains its cluster's seeds.
+                        ov = min(lo + st["t1"], c1) - max(lo + st["t0"], c0)
+                        ok = ov >= MIN_HOMOLOGY_BLOCK_BP
                     if not ok:
                         break
                     excluded.append((st["t0"], st["t1"]))
@@ -1163,6 +1215,7 @@ def detect_point_mutations(genome_index, refdb):
         "tables_requested": list(getattr(refdb, "pf_species_requested", [])),
         "tables_missing": sorted(getattr(refdb, "pf_tables_missing", [])),
         "genes_mapped": len(mapped_genes),
+        "wide_clusters_split": p_wide_clusters_split,
         # a copy is not a gene: since the cluster mask-realign fix one gene in
         # several copies maps once per copy, and counters that call each copy
         # a gene lie to the reader

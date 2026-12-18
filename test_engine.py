@@ -954,6 +954,40 @@ def test_point_stats_distinguish_genes_from_copies():
     # 2 genes x 2 copies each = 4 loci, still 2 distinct genes
     assert two_genes["genes_mapped"] == 4 and two_genes["genes_distinct"] == 2, two_genes
 
+def test_tandem_copy_array_never_lost_to_span_filter():
+    """Several copies of the same gene inside ONE merged seed cluster (a tandem
+    array, an IS26-class amplification) inflate the cluster span past the
+    span filter, and the filter dropped the WHOLE cluster: a gene in 8 close
+    copies was never mapped and never called, silently counted below the
+    mapping threshold (probed: 10 copies 300 bp apart -> 0 mappings, 0
+    calls). The wide cluster is now split at a per-copy gap and every copy
+    maps; the seed-anchor rule keeps the region flank from mapping a
+    NEIGHBOURING copy's leftover sliver (which phantom-tripled the loci on
+    the first fix)."""
+    import types, random
+    random.seed(31)
+    wt = "".join(random.choice("ACGT") for _ in range(297))
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt}},
+        mutation_tables={"test_species": []},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    junk = "".join(random.choice("ACGT") for _ in range(300))
+    contig = junk + "".join(wt + junk for _ in range(10))
+    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
+    assert stats["genes_mapped"] == 10, stats
+    assert stats["genes_distinct"] == 1, stats
+    assert stats["wide_clusters_split"] == 1, stats
+    spans = sorted((m["start"], m["end"]) for m in mapped)
+    assert spans[0][1] - spans[0][0] == len(wt), spans   # full copies, no slivers
+    # baseline regression: one and two copies map exactly, no split needed
+    one = detect_point_mutations(GenomeIndex([("g1", junk + wt + junk)]), refdb)[2]
+    assert one["genes_mapped"] == 1 and one["wide_clusters_split"] == 0, one
+    two = detect_point_mutations(
+        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)[2]
+    assert two["genes_mapped"] == 2, two
+
 def test_pack_dir_excludes_hidden_dirs_and_pycache():
     """rebuild_dbs.pack_dir shipped the contents of hidden directories and
     __pycache__ folders into the database archive: the dotfile filter only
