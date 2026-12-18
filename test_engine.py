@@ -491,6 +491,23 @@ def test_include_classes_empty_list_is_fail_closed():
     assert one.n_alleles == 1 and one.alleles[0]["cls"] == "aminoglycoside"
 
 
+def test_no_dead_point_early_exit_constants():
+    """MIN_SPECIES_EXACT_IDENTITY / MIN_POINT_WT_COVERAGE were defined with a
+    comment promising an early-exit ('mapping good enough to stop searching
+    this gene') that no code ever read. Wiring such an exit in would REGRESS
+    the deliberate multi-copy readout (a mutant copy beside a perfect
+    wild-type match must still be found), so the dead constants are gone and
+    the deliberate no-early-exit decision lives in detect_point_mutations'
+    docstring. This test pins the removal: the constants must not quietly
+    return as tuning knobs that control nothing."""
+    import inspect
+    import pathoshield_engine as eng
+    for dead in ("MIN_SPECIES_EXACT_IDENTITY", "MIN_POINT_WT_COVERAGE"):
+        assert not hasattr(eng, dead), f"{dead} is back and still unwired"
+    doc = inspect.getdoc(eng.detect_point_mutations) or ""
+    assert "NO early exit" in doc, "no-early-exit rationale missing from the docstring"
+
+
 def test_by_class_merges_casing():
     """The same drug in two casings is one drug in the by-class summary."""
     hits = [{"call": "detected", "gene": "gyrA", "phenotype": "Ciprofloxacin", "drug_class": "quinolone"},
@@ -812,6 +829,7 @@ if __name__ == "__main__":
                test_read_fasta_small_junk_before_header_still_tolerated,
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
     test_by_class_splits_multiclass_string, test_by_class_merges_class_casing,
+    test_no_dead_point_early_exit_constants,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,

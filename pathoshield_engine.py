@@ -53,8 +53,6 @@ MAX_CLUSTER_SPAN_PAD = 1500  # ... plus this slack in bp
 MIN_POINT_MAP_IDENTITY = 0.80   # accept a wild-type gene mapping at or above this
 MIN_POINT_CALL_IDENTITY = 0.95  # mutation readout only from a mapping at or above this
 MIN_POINT_CALL_COVERAGE = 0.90  # ... and covering at least this much of the gene
-MIN_SPECIES_EXACT_IDENTITY = 0.99  # mapping good enough to stop searching this gene
-MIN_POINT_WT_COVERAGE = 0.90    # coverage leg of the same early-exit check
 MIN_POINT_CLUSTER_SEEDS = 15    # a cluster below this seed count is never aligned
 POINT_WEAK_CLUSTER_FRACTION = 0.3  # secondary clusters must reach this share of the best
 
@@ -841,7 +839,15 @@ def detect_point_mutations(genome_index, refdb):
     directory is missing are reported, not fatal.
     Returns (mutation_hits, mapped_genes, point_stats) so callers can show the
     machinery ran: point_stats names missing tables, skipped rows and skipped
-    clusters. mutation_hits carry coverage and locus coordinates per mutation."""
+    clusters. mutation_hits carry coverage and locus coordinates per mutation.
+
+    Deliberately NO early exit on an exact mapping: once the strongest cluster
+    already maps at ~100% identity with full coverage, the remaining clusters of
+    that gene are still aligned, because a mutant copy (plasmid copy, second
+    chromosome copy, mixed population) can sit beside a perfect wild-type match
+    and a best-locus-only readout would read the wild-type codon and swallow the
+    resistance call. Every qualifying locus gets aligned and read out.
+    """
     results = []
     mapped_genes = []
     p_regions_skipped = 0
