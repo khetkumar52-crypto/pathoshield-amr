@@ -430,8 +430,16 @@ def _write_txt(report, meta, path):
             _scan_desc = ("all %d species tables" % len(_tables)) if _tables else "all species tables"
         else:
             _scan_desc = str(psm)
-        L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
-                 % (_scan_desc, (meta.get("point_stats", {}) or {}).get("genes_mapped", 0)))
+        _pst = (meta.get("point_stats", {}) or {})
+        _gm = _pst.get("genes_mapped", 0)
+        _gd = _pst.get("genes_distinct", _gm)
+        if _gd == _gm:
+            L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
+                     % (_scan_desc, _gm))
+        else:
+            # copies are not genes: say both numbers when they differ
+            L.append("Point-mutation scan: %s (%d mapped copies across %d wild-type gene(s))"
+                     % (_scan_desc, _gm, _gd))
         _missing_tables = ((meta.get("point_stats", {}) or {}).get("tables_missing") or [])
         if _missing_tables:
             L.append("Point-mutation tables MISSING from the bundled database (scan skipped "
@@ -1095,7 +1103,12 @@ def render_results(r):
                     else ""))
     pst = r.get("point_stats", {}) or {}
     if pst:
-        machinery += (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
+        _gd2 = pst.get('genes_distinct', pst.get('genes_mapped', 0))
+        # copies are not genes: say both numbers when they differ
+        _ps_head = (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
+                    if _gd2 == pst.get('genes_mapped', 0) else
+                    f" Point scan: {pst.get('genes_mapped', 0)} mapped copies across {_gd2} wild-type gene(s),")
+        machinery += (_ps_head +
                       f" {pst.get('mutation_rows_skipped', 0)} non-codon table row(s) skipped,"
                       f" {pst.get('weak_clusters_skipped', 0)} weak cluster(s) skipped,"
                       f" {pst.get('span_skipped_too_large', 0)} cluster(s) dropped as too wide,"

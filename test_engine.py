@@ -921,6 +921,39 @@ def test_point_copies_in_one_cluster_both_called():
         GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)
     assert res2 == [] and len(mapped2) == 2, (res2, mapped2)
 
+def test_point_stats_distinguish_genes_from_copies():
+    """genes_mapped counts mapped LOCI, and since the cluster mask-realign fix
+    one gene in several copies maps once per copy. Counters and text that call
+    each copy a gene lie: two copies of one gene reported "2 wild-type gene(s)
+    mapped". genes_distinct now carries the real gene count, and the report
+    surfaces copies vs genes separately when they differ."""
+    import types, random
+    random.seed(15)
+    wt = "".join(random.choice("ACGT") for _ in range(297))
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt}},
+        mutation_tables={"test_species": []},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    junk = "".join(random.choice("ACGT") for _ in range(300))
+    single = detect_point_mutations(GenomeIndex([("g1", junk + wt + junk)]), refdb)[2]
+    assert single["genes_mapped"] == 1 and single["genes_distinct"] == 1, single
+    twice = detect_point_mutations(
+        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)[2]
+    assert twice["genes_mapped"] == 2 and twice["genes_distinct"] == 1, twice
+    # a second gene is a second gene, not a copy
+    refdb2 = types.SimpleNamespace(
+        species_tables={"test_species": {"gyrA": wt, "parC": wt}},
+        mutation_tables={"test_species": []},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 2}, pf_rows_without_wt={"test_species": 0})
+    two_genes = detect_point_mutations(
+        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb2)[2]
+    # 2 genes x 2 copies each = 4 loci, still 2 distinct genes
+    assert two_genes["genes_mapped"] == 4 and two_genes["genes_distinct"] == 2, two_genes
+
 def test_pack_dir_excludes_hidden_dirs_and_pycache():
     """rebuild_dbs.pack_dir shipped the contents of hidden directories and
     __pycache__ folders into the database archive: the dotfile filter only

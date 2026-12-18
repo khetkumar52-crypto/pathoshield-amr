@@ -948,6 +948,7 @@ def detect_point_mutations(genome_index, refdb):
     codons_untranslatable = 0
     codons_read_wildtype = 0
     codons_zero_codon_rows = 0
+    mapped_gene_keys = set()
     codons_read_stop = 0
     genes_no_kmers = 0
     genes_no_codon_rows = 0
@@ -1053,6 +1054,7 @@ def detect_point_mutations(genome_index, refdb):
                                      'coverage_pct': round(100 * st['coverage'], 1),
                                      'contig': st['contig'],
                                      'start': int(st['start']), 'end': int(st['end'])})
+            mapped_gene_keys.add((sp, gene))
             muts = refdb.mutation_tables[sp]
             needed_starts = {(m['codon'] - 1) * 3 for m in muts
                              if m['gene'] == gene and m['codon'] > 0}
@@ -1161,6 +1163,10 @@ def detect_point_mutations(genome_index, refdb):
         "tables_requested": list(getattr(refdb, "pf_species_requested", [])),
         "tables_missing": sorted(getattr(refdb, "pf_tables_missing", [])),
         "genes_mapped": len(mapped_genes),
+        # a copy is not a gene: since the cluster mask-realign fix one gene in
+        # several copies maps once per copy, and counters that call each copy
+        # a gene lie to the reader
+        "genes_distinct": len(mapped_gene_keys),
         "mutation_rows_skipped": int(getattr(refdb, "pf_rows_skipped", 0)),
         "regions_skipped_too_large": p_regions_skipped,
         "span_skipped_too_large": p_span_skipped,
