@@ -518,6 +518,34 @@ def test_point_mutant_copy_beside_wildtype_still_called():
         GenomeIndex([("c1", "ACCGT" * 30 + wt + "TTAAC" * 30)]), refdb)
     assert res2 == [] and len(mapped2) == 1, (res2, mapped2)
 
+def test_pack_dir_excludes_hidden_dirs_and_pycache():
+    """rebuild_dbs.pack_dir shipped the contents of hidden directories and
+    __pycache__ folders into the database archive: the dotfile filter only
+    looked at file names, and files inside .git/ or __pycache__/ carry no
+    leading dot. A contributor packing on a machine with a repo clone or an
+    imported module inside refdb/ would bundle megabytes of repo history or
+    bytecode into the reference database."""
+    import importlib, io, os, tarfile, tempfile
+    rd = importlib.import_module("rebuild_dbs")
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "refdb")
+        os.makedirs(os.path.join(src, "sub"))
+        os.makedirs(os.path.join(src, ".git"))
+        os.makedirs(os.path.join(src, "__pycache__"))
+        open(os.path.join(src, "keep.fsa"), "w").write(">a\nACGT\n")
+        open(os.path.join(src, "sub", "nested.fsa"), "w").write(">b\nACGT\n")
+        open(os.path.join(src, ".git", "config"), "w").write("repo history")
+        open(os.path.join(src, "__pycache__", "mod.cpython-311.pyc"), "wb").write(b"bytecode")
+        open(os.path.join(src, ".DS_Store"), "w").write("junk")
+        dest = os.path.join(td, "assets", "refdb.tar.gz")
+        rd.pack_dir(src, dest)
+        members = tarfile.open(dest, "r:gz").getnames()
+    assert "refdb/keep.fsa" in members, members
+    assert "refdb/sub/nested.fsa" in members, members
+    assert not any(".git" in m or "__pycache__" in m or ".DS_Store" in m
+                   for m in members), members
+
+
 def test_pointfinder_rows_with_stray_whitespace_still_load():
     """A PointFinder phenotype table re-exported from Excel carries stray
     spaces ("AA ", " S"): comparing the raw cell silently dropped the whole

@@ -25,9 +25,17 @@ def pack_dir(src, dest):
     # dotfiles (.DS_Store, ._* AppleDouble droppings) are OS junk, not database
     # content: a contributor packing on macOS would otherwise ship them into the
     # bundled archive forever
+    # hidden DIRECTORIES are pruned too: os.walk only saw the files here, so
+    # a .git/, .ipynb_checkpoints/ or __pycache__/ directory inside the source
+    # tree shipped every file it held (their names carry no leading dot) into
+    # the "database" archive -- megabytes of repo history or bytecode that the
+    # unpacker then loads as reference data
     members = sorted(
         os.path.join(prefix, os.path.relpath(os.path.join(root, name), src))
-        for root, _dirs, files in os.walk(src)
+        for root, dirs, files in os.walk(src)
+        if not any(part not in (".", "..") and
+                   (part.startswith(".") or part == "__pycache__")
+                   for part in os.path.relpath(root, src).split(os.sep))
         for name in files
         if not name.startswith("."))
     # the packed archive must not live inside the source tree: the next run
