@@ -1127,6 +1127,14 @@ def dedupe_mutations(muts):
         out[key] = dict(mu)
     return sorted(out.values(), key=lambda m: (m.get("gene", ""), m.get("codon", 0)))
 
+def split_drug_classes(cls):
+    """The Class column can carry several classes in one row ("Macrolide,
+    Lincosamide, Streptogramin B"): the by-class summary buckets a hit under
+    EACH real class, never under the whole comma-joined string (the bundled
+    table carries 139 such multi-class rows). A blank value yields [], which
+    callers turn into the "unknown" bucket."""
+    return [c.strip() for c in re.split(r",\s*", cls or "") if c.strip()]
+
 def interpret(hits, mutations):
     """Bucket detector output into detected/partial/low-confidence/critical plus a
     drug-class summary. UI-neutral: no rendering, only report structure.
@@ -1138,9 +1146,17 @@ def interpret(hits, mutations):
     crit = [h for h in detected if is_critical(h["gene"])]
     lines = []
     by_class = defaultdict(list)
+    class_display = {}
     for h in detected:
-        by_class[h.get("drug_class") or "unknown"].append(h)
-    for cls, hs in sorted(by_class.items()):
+        classes = split_drug_classes(h.get("drug_class"))
+        if not classes:
+            classes = ["unknown"]
+        for cls in classes:
+            key = cls.lower()
+            class_display.setdefault(key, cls)   # keep the first casing a reader saw
+            by_class[key].append(h)
+    for key in sorted(by_class):
+        hs = by_class[key]
         seen_d = {}
         for h in hs:
             for d in h["phenotype"].split(","):
@@ -1149,7 +1165,7 @@ def interpret(hits, mutations):
                     seen_d[d.lower()] = d   # the same drug in two casings is one drug
         drugs = sorted(seen_d.values(), key=str.lower)
         genes = sorted({h["gene"] for h in hs})
-        lines.append({"drug_class": cls, "drugs": drugs, "genes": genes})
+        lines.append({"drug_class": class_display[key], "drugs": drugs, "genes": genes})
     mutations = sorted(mutations, key=lambda m: (m.get("gene", ""), m.get("codon", 0),
                                                  m.get("change", "")))
     return {"detected": detected, "partial": partial, "critical": crit,

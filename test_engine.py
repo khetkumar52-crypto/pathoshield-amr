@@ -499,6 +499,31 @@ def test_by_class_merges_casing():
     line = [l for l in rep["by_class"] if l["drug_class"] == "quinolone"][0]
     assert line["drugs"] == ["Ciprofloxacin"], line["drugs"]
 
+def test_by_class_splits_multiclass_string():
+    """A Class column like 'Macrolide, Lincosamide, Streptogramin B' is three
+    real classes: the hit is bucketed under EACH, never under the joined string."""
+    hits = [{"call": "detected", "gene": "ermB", "phenotype": "Erythromycin",
+             "drug_class": "Macrolide, Lincosamide, Streptogramin B"},
+            {"call": "detected", "gene": "mefA", "phenotype": "Azithromycin",
+             "drug_class": "Macrolide"}]
+    rep = interpret(hits, [])
+    names = sorted(l["drug_class"] for l in rep["by_class"])
+    assert names == ["Lincosamide", "Macrolide", "Streptogramin B"], names
+    mac = [l for l in rep["by_class"] if l["drug_class"] == "Macrolide"][0]
+    assert sorted(mac["genes"]) == ["ermB", "mefA"], mac["genes"]
+
+def test_by_class_merges_class_casing():
+    """'Aminoglycoside' (table casing) and 'aminoglycoside' (file-name fallback)
+    are one class in the by-class summary; the first casing seen is the display name."""
+    hits = [{"call": "detected", "gene": "aadA", "phenotype": "Streptomycin",
+             "drug_class": "Aminoglycoside"},
+            {"call": "detected", "gene": "aph", "phenotype": "Kanamycin",
+             "drug_class": "aminoglycoside"}]
+    rep = interpret(hits, [])
+    names = [l["drug_class"] for l in rep["by_class"]]
+    assert names == ["Aminoglycoside"], names
+    assert rep["by_class"][0]["genes"] == ["aadA", "aph"], rep["by_class"]
+
 
 def test_read_fasta_header_description_not_glued():
     # the whitespace-stripped line used to glue the id and description into
@@ -786,6 +811,7 @@ if __name__ == "__main__":
                test_read_fasta_orphan_sequence_before_header_raises,
                test_read_fasta_small_junk_before_header_still_tolerated,
                test_dedupe_drug_class_merge, test_by_class_merges_casing,
+    test_by_class_splits_multiclass_string, test_by_class_merges_class_casing,
                test_dedupe_empty_phenotype_merge, test_phenotype_gap_counters,
                # these four also existed unwired: same silent-rot risk
                test_parse_allele_name_digit_two_part,

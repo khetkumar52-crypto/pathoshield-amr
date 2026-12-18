@@ -1,13 +1,13 @@
 {
  "tool": "PathoShield 3.0.0",
- "generated": "2026-12-18T11:28:00+00:00",
+ "generated": "2026-12-18T12:38:56+00:00",
  "results": [
   {
    "key": "pNDM-JN02_ndm1",
    "label": "pNDM-JN02 (KM210088)",
    "bp": 41084,
-   "sec": 4.3,
-   "gene_seconds": 4.28,
+   "sec": 3.7,
+   "gene_seconds": 3.65,
    "expected": [
     "blaNDM-1",
     "aph(3')-VI"
@@ -26,14 +26,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.04
+   "point_seconds": 0.02
   },
   {
    "key": "pEK499_esbl",
    "label": "pEK499 (NC_013122)",
    "bp": 117536,
-   "sec": 20.5,
-   "gene_seconds": 20.48,
+   "sec": 13.5,
+   "gene_seconds": 13.48,
    "expected": [
     "blaCTX-M",
     "blaTEM",
@@ -76,14 +76,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.04
+   "point_seconds": 0.02
   },
   {
    "key": "pOXA48_oxa48",
    "label": "pOXA-48 (NZ_CP124814)",
    "bp": 63589,
-   "sec": 4.5,
-   "gene_seconds": 4.51,
+   "sec": 3.2,
+   "gene_seconds": 3.13,
    "expected": [
     "blaOXA-48"
    ],
@@ -99,14 +99,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.04
+   "point_seconds": 0.03
   },
   {
    "key": "SCCmec_T2_mecA",
    "label": "SCCmec T2 (LC946664)",
    "bp": 34785,
-   "sec": 19.8,
-   "gene_seconds": 19.74,
+   "sec": 17.9,
+   "gene_seconds": 17.84,
    "expected": [
     "mecA",
     "ant(4')-Ia",
@@ -128,14 +128,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.03
+   "point_seconds": 0.04
   },
   {
    "key": "pVANA_vanA",
    "label": "pACA-S-CCP522.4 (NZ_CP200476)",
    "bp": 62059,
-   "sec": 17.2,
-   "gene_seconds": 17.14,
+   "sec": 17.0,
+   "gene_seconds": 16.95,
    "expected": [
     "vanA",
     "erm(B)"
@@ -154,14 +154,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.04
+   "point_seconds": 0.02
   },
   {
    "key": "k12_control",
    "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
    "bp": 60000,
-   "sec": 2.7,
-   "gene_seconds": 2.68,
+   "sec": 3.1,
+   "gene_seconds": 3.11,
    "expected": [],
    "detected": [],
    "matched": [],

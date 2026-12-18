@@ -24,6 +24,7 @@ from pathoshield_engine import (
     MIN_IDENTITY, MIN_COVERAGE, PARTIAL_COVERAGE, MIN_REPORT_IDENTITY,
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
+    split_drug_classes,
 )
 
 # display-ready partial-call bounds derived from the engine's thresholds, so the
@@ -834,7 +835,9 @@ def render_results(r):
     low = r.get("low_confidence", [])
     muts = r.get("mutations", [])
     crit_genes = {h["gene"] for h in crit}
-    n_classes = len({h.get("drug_class", "") for h in det if h.get("drug_class")})
+    # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
+    # classes: count the split classes case-insensitively, never the raw string
+    n_classes = len({c.lower() for h in det for c in split_drug_classes(h.get("drug_class")) if c})
 
     # ---- verdict banner
     if crit:
