@@ -707,16 +707,21 @@ def _error_card(message, hint=None, title="The sequence could not be screened"):
 CLASS_COLORS = [
     ("beta-lactam", "#f472b6"), ("aminoglycoside", "#a78bfa"), ("quinolone", "#fb923c"),
     ("tetracycline", "#4ade80"), ("sulphonamide", "#facc15"), ("trimethoprim", "#22d3ee"),
-    ("macrolide", "#fb7185"), ("colistin", "#f87171"), ("glycopeptide", "#818cf8"),
-    ("phenicol", "#38bdf8"), ("fosfomycin", "#2dd4bf"),
-    ("rifampicin", "#fda4af"), ("nitroimidazole", "#fbbf24"), ("oxazolidinone", "#93c5fd"),
-    ("fusidic", "#c4b5fd"), ("pseudomonic", "#d9f99d"), ("misc", "#94a3b8"),
+    ("macrolide", "#fb7185"), ("colistin", "#f87171"), ("polymyxin", "#f87171"),
+    ("glycopeptide", "#818cf8"), ("phenicol", "#38bdf8"), ("fosfomycin", "#2dd4bf"),
+    ("rifampicin", "#fda4af"), ("rifamycin", "#fda4af"), ("nitroimidazole", "#fbbf24"),
+    ("oxazolidinone", "#93c5fd"), ("fusidic", "#c4b5fd"), ("pseudomonic", "#d9f99d"),
+    ("folate", "#d97706"), ("lincosamide", "#f0abfc"), ("streptogramin", "#a3e635"),
+    ("pleuromutilin", "#0d9488"), ("steroid", "#c084fc"), ("ionophores", "#60a5fa"),
+    ("misc", "#94a3b8"),
 ]
 
-# The bundled ResFinder database currently exposes 17 drug classes (checked at
-# load time); the palette above maps every one of them. _class_color matches by
-# substring, so "fusidic" and "pseudomonic" also cover the DB's longer
-# "fusidicacid"/"pseudomonicacid" spellings, and anything new falls back to gray.
+# The bundled ResFinder table exposes 22 distinct Class values; the palette
+# maps every one of them (test_class_colors_cover_bundled_classes pins the
+# list). _class_color matches by substring, so "fusidic" and "pseudomonic"
+# also cover the DB's longer "fusidicacid"/"pseudomonicacid" spellings and
+# "phenicol" covers "amphenicol"; families that share a drug share a color
+# (colistin/polymyxin, rifampicin/rifamycin). Anything new falls back to gray.
 def _class_color(cls):
     c = (cls or "").lower()
     for key, color in CLASS_COLORS:

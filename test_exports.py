@@ -644,6 +644,26 @@ def test_txt_carries_thresholds_names_and_timestamp():
     assert "gyrA S83L" in body and "00:00 UTC" in body
 
 
+def test_class_colors_cover_bundled_classes():
+    """The palette comment used to claim it mapped every bundled drug class
+    ('checked at load time') while 9 real Class values fell through to gray,
+    including Polymyxin (the mcr critical markers) and Rifamycin (rpoB).
+    _class_color matches by substring, so every distinct Class value the
+    bundled ResFinder table carries must map to a non-fallback color."""
+    classes = ["Beta-lactam", "Aminoglycoside", "Folate pathway antagonist",
+               "Tetracycline", "Quinolone", "Macrolide", "Lincosamide",
+               "Polymyxin", "Streptogramin B", "Amphenicol", "Fosfomycin",
+               "Streptogramin A", "Oxazolidinone", "Glycopeptide",
+               "Pleuromutilin", "Phenicol", "Nitroimidazole", "Rifamycin",
+               "Steroid antibacterial", "Pseudomonic acid", "Ionophores",
+               "Tetracyclines"]
+    grayed = [c for c in classes if app._class_color(c) == "#94a3b8"]
+    assert not grayed, f"classes falling to the gray fallback: {grayed}"
+    # families that share a drug share a color
+    assert app._class_color("Polymyxin") == app._class_color("Colistin")
+    assert app._class_color("Rifamycin") == app._class_color("Rifampicin")
+
+
 def test_cite_html_escapes_before_separator():
     # the middot replace ran AFTER escaping, so an escaped quote followed by a
     # space (&quot; ) had its '; ' mangled into a broken '&quot' plus a middot
@@ -1103,6 +1123,7 @@ if __name__ == "__main__":
                test_db_load_memory_error_returns_memory_card,
                test_read_upload_normalizes_non_path_payloads,
                test_upload_accepts_legacy_comment_fasta,
+               test_class_colors_cover_bundled_classes,
                test_upload_name_tolerates_payload_shapes,
                test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported):
