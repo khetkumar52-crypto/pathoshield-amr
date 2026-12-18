@@ -453,6 +453,23 @@ def test_txt_unknown_class_named():
     body = open(p, encoding="utf-8").read()
     assert "unknown class: blaTEM-1" in body, body
 
+def test_render_distinguishes_zero_mapped_from_clean_scan():
+    """The 'No resistance point mutation detected in the mapped wild-type genes'
+    note fired whenever PointFinder tables loaded, even when ZERO wild-type
+    genes mapped to the genome: a Pseudomonas isolate (or any species outside
+    the bundled tables) read a sentence implying its gyrA was checked when
+    nothing was mapped at all."""
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[],
+               mutations=[], point_stats={"wildtype_genes_loaded": 42,
+                                          "genes_mapped": 0})
+    html = app.render_results(rep)
+    assert "No PointFinder wild-type gene mapped to this genome" in html
+    assert "No resistance point mutation detected in the mapped" not in html
+    rep2 = dict(rep, point_stats={"wildtype_genes_loaded": 42, "genes_mapped": 6})
+    html2 = app.render_results(rep2)
+    assert "No resistance point mutation detected in the mapped" in html2
+    assert "No PointFinder wild-type gene mapped to this genome" not in html2
+
 def test_render_and_txt_surface_missing_pointfinder_tables():
     """point_stats.tables_missing was recorded by the engine but never shown:
     a user whose selection silently lost a species table saw a clean "no

@@ -948,8 +948,14 @@ def render_results(r):
                    '<th scope="col">Location</th></tr>' + "".join(mrows) + "</table></div>")
     elif r.get("point_stats") and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) > 0
                                    or (r.get("mapped_genes", 0) or 0) > 0):
-        mut_tbl = ('<p class="ps-note">No resistance point mutation detected in the mapped '
-                   'wild-type genes.</p>')
+        if ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0:
+            mut_tbl = ('<p class="ps-note">No PointFinder wild-type gene mapped to this genome, '
+                       'so no resistance point mutation could be read. If your isolate is not one '
+                       'of the bundled PointFinder species, that is expected: the acquired-gene '
+                       'scan above still covers it.</p>')
+        else:
+            mut_tbl = ('<p class="ps-note">No resistance point mutation detected in the mapped '
+                       'wild-type genes.</p>')
     else:
         mut_tbl = ('<p class="ps-note">Point-mutation scan did not run: no PointFinder species '
                    'table applies to this selection. Choose "All species tables" to scan '
