@@ -1060,3 +1060,30 @@ if __name__ == "__main__":
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
+
+
+def test_prune_never_deletes_a_fresh_report_someone_may_download():
+    """The count-only prune deleted a report younger than a download click:
+    on a busy Space, `keep` screens can land in the minutes between one
+    user's screen finishing and their pressing download, so the file their
+    download button pointed at vanished. The prune is now age-guarded: a
+    report younger than the grace window survives even over the cap; only
+    aged-out extras get removed."""
+    import tempfile as tf, time
+    d = tf.mkdtemp()
+    now = time.time()
+    # five fresh reports (seconds old), keep=2: the grace guard must spare all
+    for i in range(5):
+        p = os.path.join(d, f"fresh_{i}.json")
+        open(p, "w").write("x")
+        os.utime(p, (now - 5 - i, now - 5 - i))
+    removed = app._prune_report_files(d, "fresh_", keep=2, min_age_seconds=3600)
+    assert removed == 0, removed
+    assert len(os.listdir(d)) == 5
+    # backdate two of them beyond the grace window: exactly those get pruned
+    os.utime(os.path.join(d, "fresh_0.json"), (now - 7200, now - 7200))
+    os.utime(os.path.join(d, "fresh_1.json"), (now - 7200, now - 7200))
+    removed = app._prune_report_files(d, "fresh_", keep=2, min_age_seconds=3600)
+    assert removed == 2, removed
+    left = sorted(os.listdir(d))
+    assert left == ["fresh_2.json", "fresh_3.json", "fresh_4.json"], left

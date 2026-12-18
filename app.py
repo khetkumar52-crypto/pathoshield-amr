@@ -200,10 +200,18 @@ def refdb_cache_has(species):
     with _refdb_lock:
         return key in _refdb_cache
 
-def _prune_report_files(directory, prefix, keep=30):
+def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     """Keep only the newest `keep` report files: a long-lived Space otherwise
-    accumulates one JSON/CSV/TXT triple per run until its disk fills."""
+    accumulates one JSON/CSV/TXT triple per run until its disk fills.
+
+    The prune is age-guarded: a report younger than `min_age_seconds` is never
+    deleted, even over the cap. On a busy Space the count alone can blow past
+    `keep` in the minutes between one user's screen finishing and their
+    download click, and the old count-only prune deleted exactly that file:
+    the run's own user pressed download onto a vanished file."""
     try:
+        import time as _time
+        now = _time.time()
         files = [os.path.join(directory, f) for f in os.listdir(directory)
                  if f.startswith(prefix)]
         # a file vanishing between listdir and getmtime must not kill the
@@ -214,9 +222,13 @@ def _prune_report_files(directory, prefix, keep=30):
             except OSError:
                 return 0.0
         files.sort(key=_mtime, reverse=True)
+        pruned = 0
         for stale in files[keep:]:
+            if now - _mtime(stale) < min_age_seconds:
+                continue        # fresh report: somebody may still be about to download it
             os.remove(stale)
-        return max(0, len(files) - keep)
+            pruned += 1
+        return pruned
     except OSError:
         return 0
 
