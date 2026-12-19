@@ -228,6 +228,36 @@ def test_allele_kmers_short_seq():
     from pathoshield_engine import allele_kmers, K
     assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
 
+def test_pf_negative_codon_reclassified_as_nuc():
+    """flaw 455 regression: the shipped gonorrhoeae table labels its mtrC -120
+    and macAB -48 promoter rows TypeGene=AA while Ref_codon/Res_codon carry the
+    single bases (C->T, G->T), which also read as valid amino-acid letters, so
+    they loaded as AA rows -- and the scan then skipped every AA row with a
+    negative codon, leaving two real published resistance rows that could
+    never fire (and their promoter wild types never loaded). A negative
+    Codon_pos is a promoter-relative NUCLEOTIDE position in this engine's
+    model, so the loader now reclassifies such a row into the NUC path
+    whatever the TypeGene label says; the promoter files then pass their
+    frame verification and the rows become live."""
+    refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["neisseria_gonorrhoeae"])
+    wts = refdb.species_tables["neisseria_gonorrhoeae"]
+    assert "mtrC-promoter-size-174bp" in wts and "macAB-promoter-size-225bp" in wts
+    by_acc = {m.get("acc"): m for m in refdb.mutation_tables["neisseria_gonorrhoeae"]}
+    mtrC = by_acc["mtrC-promoter-size-174bp_1_U14993.1"]
+    macAB = by_acc["macAB-promoter-size-225bp_1_AE004969.1"]
+    assert mtrC.get("type") == "NUC" and mtrC["codon"] == -120
+    assert mtrC["ref_nuc"] == "C" and mtrC["res_nucs"] == ["T"]
+    assert macAB.get("type") == "NUC" and macAB["codon"] == -48
+    assert macAB["ref_nuc"] == "G" and macAB["res_nucs"] == ["T"]
+    # the frames verify: no shipped contradiction, no dead rows
+    assert refdb.pf_nuc_ref_mismatch == []
+    assert refdb.pf_rows_without_wt["neisseria_gonorrhoeae"] == 0
+    # insertions stay skipped: the staph pbp4 -290 'ins' row is not a point
+    # mutation and must not load as a callable row
+    refdb2 = ReferenceDB("refdb", "pfdb", pointfinder_species=["staphylococcus_aureus"])
+    assert not any(m.get("codon") == -290
+                   for m in refdb2.mutation_tables["staphylococcus_aureus"])
+
 def test_pf_allele_resolved_hyphen_accession():
     """flaw 454 regression: the shipped campylobacter table spells one gyrA_2
     row's accession "gyrA_2-CP035927.1" (hyphen) where the wild-type record is
@@ -465,7 +495,13 @@ def test_pointfinder_negative_position_never_fabricates_a_call():
     fired = [(m["gene"], m["change"]) for m in muts]
     assert fired == [("gyrA", "S87F")], fired
     assert not any("C120" in c for _, c in fired), fired
-    assert stats["codons_zero_codon_rows"] == 1, stats["codons_zero_codon_rows"]
+    # flaw 455: a negative Codon_pos now reclassifies into the NUC path, where
+    # this fixture's row (Ref_codon "C", Res_codon "F") fails the clean
+    # single-base check -- "F" is not a base -- and is skipped at LOAD,
+    # honestly counted in mutation_rows_skipped, instead of riding into the
+    # scan as a dead AA row counted in codons_zero_codon_rows
+    assert stats["codons_zero_codon_rows"] == 0, stats["codons_zero_codon_rows"]
+    assert stats["mutation_rows_skipped"] == 1, stats["mutation_rows_skipped"]
 
 
 def test_point_mutation_rows_carry_strand_and_csv_emits_it():

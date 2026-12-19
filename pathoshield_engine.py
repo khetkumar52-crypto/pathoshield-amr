@@ -540,6 +540,21 @@ class ReferenceDB:
                     if type_ not in ("AA", "NUC"):
                         self.pf_rows_skipped += 1
                         continue
+                    # a NEGATIVE Codon_pos is a promoter-relative NUCLEOTIDE
+                    # position in this engine's model (amino-acid codons start
+                    # at 1). The shipped gonorrhoeae table labels its mtrC -120
+                    # and macAB -48 promoter rows TypeGene=AA while
+                    # Ref_codon/Res_codon carry the single bases (C->T, G->T),
+                    # which also read as valid amino-acid letters, so they
+                    # loaded as AA rows -- and the scan then skipped every AA
+                    # row with a negative codon, leaving two real published
+                    # resistance rows that could never fire. Reclassify: a
+                    # negative-codon row reads in the NUC path whatever the
+                    # TypeGene label says (a nucleotide insertion still fails
+                    # the clean-single-base check and stays skipped).
+                    pos_text = str(row.get("Codon_pos", "")).strip()
+                    if pos_text.startswith("-"):
+                        type_ = "NUC"
                     if type_ == "AA":
                         if str(row.get("Ref_codon", "")).strip() not in _AA_LETTERS:
                             # 'ins' rows and nucleotide insertions: not codon-level
@@ -551,11 +566,15 @@ class ReferenceDB:
                         # lives here): they were skipped wholesale, so a genome
                         # carrying A1401G reported zero point mutations while
                         # the PointFinder table held the answer. Only clean
-                        # single-base rows load: ranges ("269-312"),
-                        # insertions ('ins') and promoter-relative negatives
-                        # stay skipped and counted.
-                        pos_text = str(row.get("Codon_pos", "")).strip()
+                        # single-base rows load: ranges ("269-312") and
+                        # insertions ('ins') stay skipped and counted.
+                        # (Promoter-relative NEGATIVE positions now also load:
+                        # they are the NUC path's own shape, see above.)
                         ref_nuc = str(row.get("Ref_nuc", "")).strip().upper()
+                        if not ref_nuc:
+                            # some shipped rows (mtrC/macAB promoters) carry the
+                            # reference base only in Ref_codon
+                            ref_nuc = str(row.get("Ref_codon", "")).strip().upper()
                         res_nucs = [a.strip().upper() for a in
                                     str(row.get("Res_codon", "")).split(",") if a.strip()]
                         # a leading '-' is a promoter-relative position (the
