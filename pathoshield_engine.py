@@ -487,7 +487,17 @@ class ReferenceDB:
                         # loads with its sign so the frame-shifted readout can
                         # place it inside the promoter segment
                         digits = pos_text[1:] if pos_text.startswith("-") else pos_text
+                        # Codon_pos 0 is not a real position in either frame:
+                        # gene-relative numbering starts at 1 and
+                        # promoter-relative positions are negative. A "0" row
+                        # passed the digits check and loaded, and on a promoter
+                        # gene the scan read it at wt_pos = promo + 0, the
+                        # EXACT base codon 1 reads, so one sample base fired a
+                        # duplicate resistance call labeled codon 0 (change
+                        # "A0G") beside the real codon-1 call. Rejected and
+                        # counted like the other skipped shapes.
                         if (not digits.isdigit()
+                                or int(digits) == 0
                                 or ref_nuc not in _NUC_BASES
                                 or not res_nucs
                                 or any(b not in _NUC_BASES for b in res_nucs)):
@@ -579,7 +589,8 @@ class ReferenceDB:
                            and m.get("type", "AA") == "AA" and m["codon"] > 0]
                 nuc_rows = [m for m in muts if m["gene"] == stem
                             and m.get("type", "AA") == "NUC"
-                            and m.get("ref_nuc") in _NUC_BASES]
+                            and m.get("ref_nuc") in _NUC_BASES
+                            and m["codon"] != 0]
                 verified_aa = 0
                 for m in aa_rows:
                     start = promo_len + (m["codon"] - 1) * 3
@@ -589,7 +600,23 @@ class ReferenceDB:
                             verified_aa += 1
                 verified_nuc = 0
                 for m in nuc_rows:
-                    idx = promo_len + m["codon"]  # negative positions sit upstream
+                    # the SAME base the point scan reads: positive codons are
+                    # gene-relative 1-based (codon 1 sits at index promo_len,
+                    # exactly where the AA branch's start = promo_len +
+                    # (codon - 1) * 3 puts codon 1), negatives are
+                    # promoter-relative and sit upstream. The old formula,
+                    # idx = promo_len + codon for every sign, read one base
+                    # PAST the scanned base for positive codons, so a table
+                    # whose Ref_nuc matched the base the scan actually reads
+                    # failed verification and its whole wild-type file was
+                    # rejected (every row dead in pf_rows_without_wt), while
+                    # a one-base-shifted table could pass. Codon-0 rows are
+                    # excluded the way the post-load verifier excludes them:
+                    # position 0 is not a gene-relative or promoter-relative
+                    # base, and verifying one against the codon-1 base let a
+                    # bogus row pass the gate.
+                    idx = (promo_len + m["codon"] - 1 if m["codon"] > 0
+                           else promo_len + m["codon"])
                     if 0 <= idx < len(seq_p) and seq_p[idx].upper() == m["ref_nuc"]:
                         verified_nuc += 1
                 # a frame is trusted when the amino-acid rows verify at >=80%,
@@ -1340,11 +1367,16 @@ def detect_point_mutations(genome_index, refdb):
                     if m["gene"] != gene:
                         continue
                     codon = m["codon"]
-                    if codon <= 0 and (promo == 0 or m.get("type", "AA") == "AA"):
-                        # codon 0 is meaningless in any frame. Negative codons
-                        # are promoter-relative NUC positions on promoter genes
-                        # (bases upstream of the gene start, counted from it)
-                        # and read there; on regular genes they stay meaningless
+                    if codon == 0 or (codon < 0 and (promo == 0 or m.get("type", "AA") == "AA")):
+                        # codon 0 is meaningless in every frame: the loader now
+                        # rejects it, and this guard is the belt-and-suspenders
+                        # read path. On a promoter gene the old guard let a
+                        # codon-0 NUC row through to wt_pos = promo + 0, the
+                        # exact base codon 1 reads, double-firing one base.
+                        # Negative codons are promoter-relative NUC positions
+                        # on promoter genes (bases upstream of the gene start,
+                        # counted from it) and read there; on regular genes
+                        # they stay meaningless
                         codons_zero_codon_rows += 1
                         continue
                     if m.get("type", "AA") == "NUC":

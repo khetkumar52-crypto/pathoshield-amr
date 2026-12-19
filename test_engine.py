@@ -1501,6 +1501,103 @@ def test_interpret_reports_1based_inclusive_coordinates():
     # the caller's own dicts stay 0-based: the conversion happens on copies
     assert hits[0]["start"] == 99 and muts[0]["codon_start"] == 246
 
+def test_promoter_wt_verification_checks_the_base_the_scan_reads():
+    """The promoter WT-file verification block checked NUC rows at
+    idx = promo_len + codon, one base PAST the base the point scan actually
+    reads (wt_pos = promo_len + codon - 1 for positive gene-relative codons;
+    the AA branch and the post-load verifier both put codon 1 at index
+    promo_len). A table whose Ref_nuc matched the scanned base therefore
+    failed verification and its whole wild-type file was rejected wholesale
+    (every row dead in pf_rows_without_wt), while a one-base-shifted table
+    could pass. Also: codon-0 rows sat in the verification gate although the
+    post-load verifier excludes them, and position 0 verified against the
+    codon-1 base. Codon 1 now verifies at the scanned base, codon 0 is
+    excluded, and the gene loads."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+
+        def build(ref_codon1, extra_rows=()):
+            d = os.path.join(pfdb_dir, "testsp2")
+            os.makedirs(d, exist_ok=True)
+            promoter = "ACGTTTGCAAGGCCTTAAGG"                 # 20 nt
+            gene = "ATGAAACCCGGGTTTAAATAA" + "GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC" * 14
+            wt = promoter + gene                              # gene base 1 = index 20
+            assert wt[20] == "A"
+            with open(os.path.join(d, "pGene-promoter-size-20bp.fsa"), "w") as fh:
+                fh.write(">pGene-promoter\n" + wt + "\n")
+            with open(os.path.join(d, "phenotypes.txt"), "w") as fh:
+                fh.write("TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\t"
+                         "Class\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
+                fh.write("NUC\tA\t%s\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n"
+                         % ref_codon1)
+                for row in extra_rows:
+                    fh.write(row)
+            return ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                               pointfinder_species=["testsp2"])
+
+        # ref matches the base the scan reads (wt[20]) -> file loads
+        db = build("A")
+        assert "pGene-promoter-size-20bp" in db.species_tables["testsp2"], db.species_tables
+        # the old formula would check wt[21] and reject this same file
+        # ref one base past the scanned base -> does NOT verify, file stays out
+        db_shifted = build("T")
+        assert "pGene-promoter-size-20bp" not in db_shifted.species_tables["testsp2"]
+        # a codon-0 row never enters the verification gate, even when it
+        # would "verify" against the codon-1 base
+        db_zero = build("A", ("NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\t"
+                              "Fluoroquinolone\tres\t2\tx\t\n",))
+        assert "pGene-promoter-size-20bp" in db_zero.species_tables["testsp2"]
+
+
+def test_loader_rejects_nuc_codon_zero_rows_and_scan_never_fires_them():
+    """A NUC row with Codon_pos 0 passed the loader's digits check (position
+    0 is not a gene-relative or promoter-relative base: gene numbering starts
+    at 1, promoter positions are negative). On a promoter gene the scan then
+    read it at wt_pos = promo + 0, the EXACT base codon 1 reads, so one
+    sample base fired a duplicate resistance call labeled codon 0 (change
+    "A0G") beside the real codon-1 call. The loader now rejects and counts
+    the row, and the read-path guard skips codon 0 in every frame."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp3")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        promoter = "ACGTTTGCAAGGCCTTAAGG"
+        gene = "ATGAAACCCGGGTTTAAATAA" + "GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC" * 14
+        wt = promoter + gene
+        with open(os.path.join(sp_dir, "pGene-promoter-size-20bp.fsa"), "w") as fh:
+            fh.write(">pGene-promoter\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\t"
+                     "Class\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("NUC\tA\tA\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n")
+            fh.write("NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t2\tx\t\n")
+        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                         pointfinder_species=["testsp3"])
+        muts = db.mutation_tables["testsp3"]
+        assert [(m["codon"]) for m in muts] == [1], muts   # the 0 row is gone
+        assert db.pf_rows_skipped == 1, db.pf_rows_skipped
+        # and the read path: a genome carrying the change fires ONE call, not two
+        genome = "TTTTTTTTTT" + wt[:20] + "G" + wt[21:] + "TTTTTTTTTT"
+        contigs = read_fasta(">c1\n" + genome + "\n", is_path=False)
+        gi = GenomeIndex(contigs)
+        res, mapped, stats = detect_point_mutations(gi, db)
+        assert len(res) == 1, res
+        assert res[0]["codon"] == 1 and res[0]["change"] == "A1G", res
+        assert stats["codons_zero_codon_rows"] == 0, stats
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
