@@ -1436,7 +1436,7 @@ def dedupe_mutations(muts):
             # "quinolone, Quinolone" in the CSV and TXT, and the by-class
             # summary next to them already folds casings, so the two lanes
             # disagreed about how many classes one mutation touches.
-            def union(field, sep, incoming, keep_first=False):
+            def union(field, sep, incoming):
                 existing = out[key].get(field, "")
                 # split the stored value with the SAME tolerant split the
                 # incoming value gets: a cell re-exported from Excel can drop
@@ -1456,14 +1456,10 @@ def dedupe_mutations(muts):
                     t = t.strip()
                     if t and t.lower() not in have_t:
                         have_t[t.lower()] = t
-                vals = [have_t[k] for k in sorted(have_t)] if keep_first else list(have_t.values())
-                # keep_first preserves insertion order instead of alphabetical:
-                # the row reads the way the first table spelled it
-                if keep_first:
-                    vals = list(dict.fromkeys(
-                        [t for t in parts if t] +
-                        [t for t in (incoming.split(sep) if sep else [incoming]) if t.strip()]
-                        if False else vals))
+                # insertion order: the stored value's tokens first, new ones
+                # after, so the merged cell reads the way the first table
+                # spelled it (case-insensitive first-casing-wins via setdefault)
+                vals = list(have_t.values())
                 return sep.join(vals) if sep else (vals[0] if vals else "")
 
             out[key]["phenotype"] = union("phenotype", ", ", mu["phenotype"])
