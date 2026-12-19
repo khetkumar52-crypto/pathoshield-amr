@@ -1297,6 +1297,34 @@ def test_json_export_survives_nan_and_infinity():
     assert not math.isnan(1.5)
 
 
+def test_critical_marker_named_once_per_gene():
+    """flaw 456 regression: a multi-copy critical gene fires one hit row per
+    locus, and the four critical-name surfaces (HTML verdict banner, the
+    plain-language "Stop and pay attention" line, the TXT CRITICAL PRIORITY
+    MARKERS line and the copyable summary) joined the RAW rows, so one marker
+    in two copies read "blaOXA-48, blaOXA-48" and the banner called one marker
+    "markers". Every surface now names each marker once, sorted, and the
+    banner's plural counts distinct names."""
+    from app import _write_txt, render_results
+    base = {"call": "detected", "gene": "blaOXA-48", "allele": "blaOXA-48_1_A",
+            "identity_pct": 99.5, "coverage_pct": 99.0, "drug_class": "beta-lactam",
+            "phenotype": "Imipenem", "contig": "c1", "strand": "+"}
+    h1 = dict(base, start=100, end=900, accession="A")
+    h2 = dict(base, start=5000, end=5800, accession="A")
+    report = {"detected": [h1, h2], "partial": [], "low_confidence": [],
+              "critical": [h1, h2], "by_class": [], "mutations": []}
+    meta = {"generated_human": "now", "source": "x", "thresholds": {},
+            "ambiguous_bases_pct": 0, "db_line": "d"}
+    import tempfile as tf
+    txt_path = os.path.join(tf.mkdtemp(), "r.txt")
+    _write_txt(report, meta, txt_path)
+    text = open(txt_path, encoding="utf-8").read()
+    assert text.count("blaOXA-48") == 1, text
+    html = render_results(report)
+    assert html.count("blaOXA-48") >= 2  # badge + banner + summary carry it
+    assert "blaOXA-48, blaOXA-48" not in html
+    assert "marker detected</h2>" in html  # singular: one distinct marker
+
 def test_txt_highest_identity_survives_nan_and_strings():
     """flaw 448 regression: _write_txt picked the highest-identity call with
     max(det, key=identity_pct), which silently returns the FIRST row whenever
