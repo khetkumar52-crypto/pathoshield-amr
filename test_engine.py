@@ -1202,6 +1202,83 @@ def test_pointfinder_mechanism_stored_and_deduped():
 
 
 
+def test_pointfinder_promoter_wts_load_only_with_verified_frame():
+    """The shipped MTB phenotype table keys hundreds of rows (katG, pncA,
+    ahpC, embA, fabG1, eis, idsA2, thyX, nuoA) to the promoter WT file stems,
+    and E. coli keys its ampC promoter rows the same way, so skipping every
+    'promoter' .fsa left those rows permanently dead (pf_rows_without_wt):
+    no katG or pncA resistance call could ever fire. A promoter file now
+    loads only when rows reference it AND its gene-relative codon frame
+    verifies against the rows' own references (AA rows >=80%, or every clean
+    NUC row for tables with only nucleotide rows). ethA's file follows
+    neither (2/29 AA rows, 0/1 NUC rows) and stays unloaded, honestly
+    counted in pf_rows_without_wt."""
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("mycobacterium_tuberculosis",
+                                          "escherichia_coli"))
+    myco = db.species_tables["mycobacterium_tuberculosis"]
+    ec = db.species_tables["escherichia_coli"]
+    for stem in ("katG-promoter-size-107bp", "pncA-promoter-size-107bp",
+                 "ahpC-promoter-size-180bp", "embA-promoter-size-115bp",
+                 "fabG1-promoter-size-223bp", "eis-promoter-size-119bp",
+                 "idsA2-promoter-size-181bp", "thyX-promoter-size-259bp",
+                 "nuoA-promoter-size-365bp"):
+        assert stem in myco, stem
+    assert "ethA-promoter-size-74bp" not in myco
+    assert "ampC-promoter-size-53bp" in ec
+    dead = {m["gene"] for m in db.mutation_tables["mycobacterium_tuberculosis"]
+            if m["gene"] not in myco}
+    assert dead == {"ethA-promoter-size-74bp"}, dead
+    assert db.pf_rows_without_wt["escherichia_coli"] == 0
+
+
+def test_promoter_gene_frame_shifted_readout_fires_call():
+    """End to end: a mutation in a promoter pseudo-gene must be read at its
+    gene-relative position shifted by the promoter length and fire a call;
+    the same substitution placed at the unshifted (file-relative) codon
+    position must NOT produce a call at that codon."""
+    from Bio.Seq import Seq
+    import itertools
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("mycobacterium_tuberculosis",))
+    sp = "mycobacterium_tuberculosis"
+    wt = db.species_tables[sp]["katG-promoter-size-107bp"]
+    promo = 107
+    row = None
+    for m in db.mutation_tables[sp]:
+        if (m["gene"] != "katG-promoter-size-107bp"
+                or m["codon"] <= 0 or m.get("type", "AA") != "AA"
+                or not m["res_list"]):
+            continue
+        target = next((a for a in m["res_list"] if a != m["ref_aa"]), None)
+        if target is None:
+            continue
+        start = promo + (m["codon"] - 1) * 3
+        ref_codon = wt[start:start + 3].upper()
+        if str(Seq(ref_codon).translate()) != m["ref_aa"]:
+            continue
+        mut_codon = next((c for c in ("".join(b) for b in
+                                      itertools.product("ACGT", repeat=3))
+                          if c != ref_codon and str(Seq(c).translate()) == target),
+                         None)
+        if mut_codon:
+            row = m
+            break
+    assert row is not None, "no usable katG promoter row for the probe"
+    mutated = wt[:start] + mut_codon + wt[start + 3:]
+    res, _, _ = detect_point_mutations(GenomeIndex([("c1", mutated)]), db)
+    calls = [m for m in res if m["gene"] == "katG-promoter-size-107bp"]
+    assert calls, row
+    assert calls[0]["codon"] == row["codon"], calls[0]
+    assert calls[0]["call"] == "detected", calls[0]
+    # control: the same substitution at the unshifted position
+    unshifted = (row["codon"] - 1) * 3
+    mutated_wrong = wt[:unshifted] + mut_codon + wt[unshifted + 3:]
+    res_w, _, _ = detect_point_mutations(GenomeIndex([("c1", mutated_wrong)]), db)
+    assert not [m for m in res_w if m["gene"] == "katG-promoter-size-107bp"
+                and m["codon"] == row["codon"]]
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

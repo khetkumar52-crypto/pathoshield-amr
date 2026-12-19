@@ -419,8 +419,16 @@ class ReferenceDB:
                     gene_whitelist = {ln.strip().split("#")[0].strip()
                                       for ln in fh
                                       if ln.strip() and ln.strip().split("#")[0].strip()}
+            promoter_files = []
             for fn in os.listdir(sp_dir):
-                if not fn.endswith(".fsa") or "promoter" in fn:
+                if not fn.endswith(".fsa"):
+                    continue
+                if "promoter" in fn:
+                    # promoter WT files (the MTB katG/pncA/ethA/ahpC/embA set)
+                    # are handled after the mutation table is parsed: they load
+                    # only when phenotype rows reference them and the file's
+                    # codon frame verifies against those rows' reference aas
+                    promoter_files.append(fn)
                     continue
                 gene = fn[:-4]
                 if gene_whitelist and gene not in gene_whitelist:
@@ -473,7 +481,12 @@ class ReferenceDB:
                         ref_nuc = str(row.get("Ref_nuc", "")).strip().upper()
                         res_nucs = [a.strip().upper() for a in
                                     str(row.get("Res_codon", "")).split(",") if a.strip()]
-                        if (not pos_text.isdigit()
+                        # a leading '-' is a promoter-relative position (the
+                        # ahpC/embA rows sit upstream of the gene start); it
+                        # loads with its sign so the frame-shifted readout can
+                        # place it inside the promoter segment
+                        digits = pos_text[1:] if pos_text.startswith("-") else pos_text
+                        if (not digits.isdigit()
                                 or ref_nuc not in _NUC_BASES
                                 or not res_nucs
                                 or any(b not in _NUC_BASES for b in res_nucs)):
@@ -533,6 +546,58 @@ class ReferenceDB:
                         "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
                         "notes": str(row.get("Notes", "")).strip(),
                     })
+            # Promoter pseudo-genes: the shipped MTB tables key hundreds of
+            # rows (katG, pncA, ethA, ahpC, embA) to the promoter WT file
+            # stems, so with those files skipped wholesale the rows could
+            # never match a wild type and every katG/pncA resistance call
+            # they carry was dead on arrival. Load a promoter file only when
+            # phenotype rows reference it, and only when its codon frame
+            # verifies: the numbering is gene-relative with the promoter
+            # segment named in the filename prepended, checked here against
+            # the rows' own reference amino acids, or, for tables with only
+            # nucleotide rows, against the rows' reference bases. ethA's file
+            # follows neither (2/29 aa rows and 0/1 nucleotide rows verify)
+            # and stays unloaded, its rows honestly counted in
+            # pf_rows_without_wt.
+            mut_genes = {m["gene"] for m in muts}
+            for fn in promoter_files:
+                stem = fn[:-4]
+                if stem not in mut_genes:
+                    continue
+                if gene_whitelist and stem not in gene_whitelist:
+                    continue
+                m_promo = re.search(r"size-(\d+)bp$", stem)
+                if not m_promo:
+                    continue
+                promo_len = int(m_promo.group(1))
+                recs_p = read_fasta(os.path.join(sp_dir, fn), is_path=True)
+                if not recs_p:
+                    continue
+                seq_p = recs_p[0][1]
+                aa_rows = [m for m in muts if m["gene"] == stem
+                           and m.get("type", "AA") == "AA" and m["codon"] > 0]
+                nuc_rows = [m for m in muts if m["gene"] == stem
+                            and m.get("type", "AA") == "NUC"
+                            and m.get("ref_nuc") in _NUC_BASES]
+                verified_aa = 0
+                for m in aa_rows:
+                    start = promo_len + (m["codon"] - 1) * 3
+                    if 0 <= start and start + 3 <= len(seq_p):
+                        obs = str(Seq(seq_p[start:start + 3].upper()).translate())
+                        if obs == m["ref_aa"]:
+                            verified_aa += 1
+                verified_nuc = 0
+                for m in nuc_rows:
+                    idx = promo_len + m["codon"]  # negative positions sit upstream
+                    if 0 <= idx < len(seq_p) and seq_p[idx].upper() == m["ref_nuc"]:
+                        verified_nuc += 1
+                # a frame is trusted when the amino-acid rows verify at >=80%,
+                # or, for promoter tables that carry only nucleotide rows
+                # (fabG1, eis, idsA2, thyX, nuoA, E. coli ampC), when every
+                # clean nucleotide row verifies: a wrong frame would miss most
+                if (aa_rows and verified_aa * 5 >= len(aa_rows) * 4) or \
+                        (nuc_rows and verified_nuc == len(nuc_rows)):
+                    wts[stem] = seq_p
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
             self.pf_gene_counts[sp] = len(wts)
@@ -1040,6 +1105,11 @@ def detect_point_mutations(genome_index, refdb):
     aligner = _POINT_ALIGNER
     for sp, wts in refdb.species_tables.items():
         for gene, seq in wts.items():
+            # promoter pseudo-genes carry gene-relative numbering over a WT
+            # with the promoter segment prepended: every codon/base position
+            # shifts by the promoter length named in the filename
+            m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+            promo = int(m_promo.group(1)) if m_promo else 0
             km = allele_kmers(seq, stride=POINT_KMER_STRIDE)
             if km.size == 0:
                 genes_no_kmers += 1
@@ -1185,11 +1255,12 @@ def detect_point_mutations(genome_index, refdb):
                                      'start': int(st['start']), 'end': int(st['end'])})
             mapped_gene_keys.add((sp, gene))
             muts = refdb.mutation_tables[sp]
-            needed_starts = {(m['codon'] - 1) * 3 for m in muts
+            needed_starts = {promo + (m['codon'] - 1) * 3 for m in muts
                              if m['gene'] == gene and m['codon'] > 0
                              and m.get('type', 'AA') == 'AA'}
-            needed_starts |= {m['codon'] - 1 for m in muts
-                              if m['gene'] == gene and m['codon'] > 0
+            needed_starts |= {promo + m['codon'] - 1 if m['codon'] > 0
+                              else promo + m['codon'] for m in muts
+                              if m['gene'] == gene and m['codon'] != 0
                               and m.get('type', 'AA') == 'NUC'}
             # mutation readout needs a same-species mapping at or above the
             # call gates; cross-species hits must never vote on resistance codons
@@ -1210,11 +1281,12 @@ def detect_point_mutations(genome_index, refdb):
                 # walk the wild-type against seg, but only track the codon starts
                 # the species' mutation table actually asks about (not every base)
                 muts = refdb.mutation_tables[sp]
-                needed_starts = {(m["codon"] - 1) * 3 for m in muts
+                needed_starts = {promo + (m["codon"] - 1) * 3 for m in muts
                                  if m["gene"] == gene and m["codon"] > 0
                                  and m.get("type", "AA") == "AA"}
-                needed_starts |= {m["codon"] - 1 for m in muts
-                                  if m["gene"] == gene and m["codon"] > 0
+                needed_starts |= {promo + m["codon"] - 1 if m["codon"] > 0
+                                  else promo + m["codon"] for m in muts
+                                  if m["gene"] == gene and m["codon"] != 0
                                   and m.get("type", "AA") == "NUC"}
                 if not needed_starts:
                     genes_no_codon_rows += 1
@@ -1234,13 +1306,18 @@ def detect_point_mutations(genome_index, refdb):
                     if m["gene"] != gene:
                         continue
                     codon = m["codon"]
-                    if codon <= 0:
+                    if codon <= 0 and (promo == 0 or m.get("type", "AA") == "AA"):
+                        # codon 0 is meaningless in any frame. Negative codons
+                        # are promoter-relative NUC positions on promoter genes
+                        # (bases upstream of the gene start, counted from it)
+                        # and read there; on regular genes they stay meaningless
                         codons_zero_codon_rows += 1
                         continue
                     if m.get("type", "AA") == "NUC":
                         # single-base read at the gene position: no codon
                         # arithmetic and no contiguity check, one base only
-                        seg_idx = wt_pos_to_seg.get(codon - 1)
+                        wt_pos = promo + codon - 1 if codon > 0 else promo + codon
+                        seg_idx = wt_pos_to_seg.get(wt_pos)
                         if seg_idx is None or seg_idx >= len(seg):
                             nucs_outside_alignment += 1
                             continue
@@ -1283,7 +1360,7 @@ def detect_point_mutations(genome_index, refdb):
                             "call": "detected",
                         })
                         continue
-                    wt_codon_start = (codon - 1) * 3
+                    wt_codon_start = promo + (codon - 1) * 3
                     seg_idx = wt_pos_to_seg.get(wt_codon_start)
                     if seg_idx is None or seg_idx + 3 > len(seg):
                         codons_outside_alignment += 1
