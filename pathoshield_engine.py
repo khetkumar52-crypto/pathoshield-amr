@@ -132,7 +132,7 @@ def revcomp(s):
 
 @functools.lru_cache(maxsize=4096)
 def _rc_cached(seq):
-    """revcomp with a cache: _region_stats asks for the same allele repeatedly."""
+    """revcomp with a cache: re-alignment keeps asking for the same allele's reverse complement."""
     return revcomp(seq)
 
 # gaps (FASTA "-" and the legacy "." filler) are removed, digits are formatting
@@ -765,18 +765,6 @@ def _align_in_region(allele, region, min_block_bp=1):
     return {"identity": identity, "coverage": coverage, "matches": matches,
             "aligned": aligned, "t0": t0, "t1": t1,
             "strand": "+" if fwd_better else "-"}
-
-def _region_stats(allele, contigs, ci, start, end):
-    """Best local match of allele in contig slice [start,end).
-    Returns start/end as a 0-based half-open span on the FORWARD contig strand,
-    regardless of which orientation matched (the strand field says which)."""
-    seq = contigs[ci][1]
-    lo = max(0, start); hi = min(len(seq), end)
-    st = _align_in_region(allele, seq[lo:hi])
-    return {"identity": st["identity"], "coverage": st["coverage"],
-            "contig": contigs[ci][0], "ci": ci,
-            "start": lo + st["t0"], "end": lo + st["t1"],
-            "strand": st["strand"]}
 
 # -----------------------------------------------------------------------------
 # The detector
