@@ -716,6 +716,40 @@ def test_no_shipped_carbapenem_phenotype_allele_escapes_critical():
         assert rep["critical"], f"{a['name']} screened badge-less through interpret()"
 
 
+def test_point_rows_read_their_own_allele_wildtype():
+    """The loader kept only each gene's WT file's FIRST record and derived
+    every row's gene from acc.split("_")[0], so the campylobacter gyrA_2
+    rows (the C. coli allele, ~72% identity to gyrA_1) were verified and
+    read against gyrA_1's wild type. A gyrA_2 sample carrying the table's
+    own T86I quinolone mutation fired NO call at all: probed, zero calls
+    before the fix. Now a row whose Gene_accession matches a non-first
+    record's name reads that record under a "gene@accession" key, calls
+    still report the root gene with the accession as gene_ref, and
+    single-record genes (every other species) are untouched."""
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["campylobacter"])
+    wts = db.species_tables["campylobacter"]
+    assert "gyrA" in wts and "gyrA@gyrA_2_CP035927.1" in wts
+    recs = read_fasta("pfdb/campylobacter/gyrA.fsa", is_path=True)
+    g1, g2 = recs[0][1], recs[1][1]
+    # the allele tables really do differ at the listed positions: gyrA_1
+    # holds ACA at codon 86, gyrA_2 holds ACT, both Thr
+    assert g1[(86 - 1) * 3:(86 - 1) * 3 + 3] == "ACA"
+    assert g2[(86 - 1) * 3:(86 - 1) * 3 + 3] == "ACT"
+    for label, g1_seq, g2_seq, want in (
+            ("gyrA_1 T86I", g1[:(86 - 1) * 3] + "ATT" + g1[(86 - 1) * 3 + 3:], g2, ("gyrA", "T86I", "gyrA_1_LR134511.1")),
+            ("gyrA_2 T86I", g1, g2[:(86 - 1) * 3] + "ATT" + g2[(86 - 1) * 3 + 3:], ("gyrA", "T86I", "gyrA_2_CP035927.1"))):
+        sample = ">" + "c1\n" + "ACGT" * 200 + g1_seq + "TTTT" * 50 + g2_seq + "ACGT" * 200 + "\n"
+        gi = GenomeIndex(read_fasta(sample, is_path=False))
+        muts, mapped, stats = detect_point_mutations(gi, db)
+        got = [(m["gene"], m["change"], m["gene_ref"]) for m in muts if m["change"] == "T86I"]
+        assert got == [want], (label, got)
+    # stats still count one biological gene, not two allele mappings
+    sample = ">" + "c1\n" + "ACGT" * 200 + g2 + "ACGT" * 200 + "\n"
+    gi = GenomeIndex(read_fasta(sample, is_path=False))
+    muts, mapped, stats = detect_point_mutations(gi, db)
+    assert stats["genes_distinct"] == 1, stats["genes_distinct"]
+
+
 def test_dedupe_mutations_unions_casing_variants_once():
     """Species tables overlap, and one table can spell the same value with a
     different casing ('Quinolone' vs 'quinolone') for the same class of the

@@ -413,6 +413,7 @@ class ReferenceDB:
                 self.pf_tables_missing.append(sp)
                 continue
             wts = {}
+            wt_records = {}   # gene -> ALL records of its .fsa, header first
             genes_txt = os.path.join(sp_dir, "genes.txt")
             gene_whitelist = None
             if os.path.exists(genes_txt):
@@ -436,6 +437,7 @@ class ReferenceDB:
                     continue
                 recs = read_fasta(os.path.join(sp_dir, fn), is_path=True)
                 if recs:
+                    wt_records[gene] = recs
                     wts[gene] = recs[0][1]
                     if len(recs) > 1:
                         self.pf_multi_record_genes += 1
@@ -557,6 +559,31 @@ class ReferenceDB:
                         "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
                         "notes": str(row.get("Notes", "")).strip(),
                     })
+            # allele-resolved wild types: a gene's WT file can carry one
+            # record PER ALLELE (the shipped campylobacter gyrA.fsa holds
+            # gyrA_1 and gyrA_2), and the phenotype table keys each row to
+            # its allele's accession. The loader used to keep only the file's
+            # FIRST record and derive every row's gene from
+            # acc.split("_")[0], so the gyrA_2 rows (the C. coli allele,
+            # ~72% identity to gyrA_1) were verified and read against
+            # gyrA_1's wild type: a gyrA_2 sample carrying the table's own
+            # T86I quinolone mutation fired NO call at all (probed). When a
+            # row's accession matches a NON-first record's name, that record
+            # loads under its own "gene@accession" key and the row is read
+            # against it; every other row keeps the first record exactly as
+            # before, so single-record genes (every other species) are
+            # unaffected.
+            for m in muts:
+                a = m.get("acc", "").lstrip("#")
+                recs_g = wt_records.get(m["gene"])
+                if not a or not recs_g:
+                    continue
+                for name, seq_r in recs_g[1:]:
+                    if name == a:
+                        key = f"{m['gene']}@{name}"
+                        m["wt_key"] = key
+                        wts[key] = seq_r
+                        break
             # Promoter pseudo-genes: the shipped MTB tables key hundreds of
             # rows (katG, pncA, ethA, ahpC, embA) to the promoter WT file
             # stems, so with those files skipped wholesale the rows could
@@ -636,12 +663,12 @@ class ReferenceDB:
             # unexplained base change. Verify at load and surface the
             # contradiction; the scan then classifies a sample base matching
             # the bundled wild-type as wild-type.
-            nuc_by_gene = {}
+            nuc_by_key = {}
             for m in muts:
                 if m.get("type", "AA") == "NUC":
-                    nuc_by_gene.setdefault(m["gene"], []).append(m)
+                    nuc_by_key.setdefault(m.get("wt_key", m["gene"]), []).append(m)
             for gene, seq_g in wts.items():
-                rows_g = nuc_by_gene.get(gene)
+                rows_g = nuc_by_key.get(gene)
                 if not rows_g:
                     continue
                 m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
@@ -1171,6 +1198,10 @@ def detect_point_mutations(genome_index, refdb):
             # shifts by the promoter length named in the filename
             m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
             promo = int(m_promo.group(1)) if m_promo else 0
+            # a suffixed key (gene@accession) is an ALLELE of the same gene,
+            # not a second gene: stats, mapped-gene rows and call rows all
+            # report the root name
+            root_gene = gene.split("@", 1)[0]
             km = allele_kmers(seq, stride=POINT_KMER_STRIDE)
             if km.size == 0:
                 genes_no_kmers += 1
@@ -1309,19 +1340,19 @@ def detect_point_mutations(genome_index, refdb):
             # best-locus-only readout would read the wild-type codon and
             # swallow the resistance call entirely
             for st in loci:
-                mapped_genes.append({'species_ref': sp.replace('_', ' '), 'gene': gene,
+                mapped_genes.append({'species_ref': sp.replace('_', ' '), 'gene': root_gene,
                                      'identity_pct': round(100 * st['identity'], 1),
                                      'coverage_pct': round(100 * st['coverage'], 1),
                                      'contig': st['contig'],
                                      'start': int(st['start']), 'end': int(st['end'])})
-            mapped_gene_keys.add((sp, gene))
+            mapped_gene_keys.add((sp, root_gene))
             muts = refdb.mutation_tables[sp]
             needed_starts = {promo + (m['codon'] - 1) * 3 for m in muts
-                             if m['gene'] == gene and m['codon'] > 0
+                             if m.get('wt_key', m['gene']) == gene and m['codon'] > 0
                              and m.get('type', 'AA') == 'AA'}
             needed_starts |= {promo + m['codon'] - 1 if m['codon'] > 0
                               else promo + m['codon'] for m in muts
-                              if m['gene'] == gene and m['codon'] != 0
+                              if m.get('wt_key', m['gene']) == gene and m['codon'] != 0
                               and m.get('type', 'AA') == 'NUC'}
             # mutation readout needs a same-species mapping at or above the
             # call gates; cross-species hits must never vote on resistance codons
@@ -1343,11 +1374,11 @@ def detect_point_mutations(genome_index, refdb):
                 # the species' mutation table actually asks about (not every base)
                 muts = refdb.mutation_tables[sp]
                 needed_starts = {promo + (m["codon"] - 1) * 3 for m in muts
-                                 if m["gene"] == gene and m["codon"] > 0
+                                 if m.get("wt_key", m["gene"]) == gene and m["codon"] > 0
                                  and m.get("type", "AA") == "AA"}
                 needed_starts |= {promo + m["codon"] - 1 if m["codon"] > 0
                                   else promo + m["codon"] for m in muts
-                                  if m["gene"] == gene and m["codon"] != 0
+                                  if m.get("wt_key", m["gene"]) == gene and m["codon"] != 0
                                   and m.get("type", "AA") == "NUC"}
                 if not needed_starts:
                     genes_no_codon_rows += 1
@@ -1364,7 +1395,7 @@ def detect_point_mutations(genome_index, refdb):
                     for w in range(qs, qe):
                         wt_pos_to_seg[w] = ts + (w - qs)
                 for m in muts:
-                    if m["gene"] != gene:
+                    if m.get("wt_key", m["gene"]) != gene:
                         continue
                     codon = m["codon"]
                     if codon == 0 or (codon < 0 and (promo == 0 or m.get("type", "AA") == "AA")):
@@ -1415,10 +1446,10 @@ def detect_point_mutations(genome_index, refdb):
                             continue
                         results.append({
                             "species_ref": sp.replace("_", " "),
-                            "gene": gene,
+                            "gene": root_gene,
                             "codon": codon,
                             "change": f'{m["ref_nuc"]}{codon}{obs_nuc}',
-                            "gene_ref": m["acc"] or f"{gene}_wt",
+                            "gene_ref": m["acc"] or f"{root_gene}_wt",
                             "identity_pct": round(100 * mapped["identity"], 1),
                             "coverage_pct": round(100 * mapped["coverage"], 1),
                             "start": int(mapped["start"]), "end": int(mapped["end"]),
@@ -1479,10 +1510,10 @@ def detect_point_mutations(genome_index, refdb):
                         continue
                     results.append({
                             "species_ref": sp.replace("_", " "),
-                            "gene": gene,
+                            "gene": root_gene,
                             "codon": codon,
                             "change": f'{m["ref_aa"]}{codon}{obs_aa}',
-                            "gene_ref": m["acc"] or f"{gene}_wt",
+                            "gene_ref": m["acc"] or f"{root_gene}_wt",
                             "identity_pct": round(100 * mapped["identity"], 1),
                             "coverage_pct": round(100 * mapped["coverage"], 1),
                             "start": int(mapped["start"]), "end": int(mapped["end"]),
