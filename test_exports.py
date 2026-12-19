@@ -1275,6 +1275,28 @@ def test_point_rows_keep_empty_strand_cell():
     assert rows[1][15].startswith("'"), rows[1]
 
 
+def test_json_export_survives_nan_and_infinity():
+    """flaw 447 regression: json.dumps by default writes NaN/Infinity as bare
+    tokens, which is not valid JSON; a strict reader (jq, a browser's
+    JSON.parse, R) refuses the whole file, so one non-finite number in a
+    report row exported as a file no downstream tool can open. Non-finite
+    floats are now exported as null."""
+    import json as _json
+    import math
+    report = {"detected": [], "partial": [], "low_confidence": [],
+              "mutations": [{"gene": "gyrA", "identity_pct": float("nan"),
+                             "coverage_pct": float("inf")}]}
+    text = _json.dumps(app._finite_report(report), indent=1, default=str)
+    assert "NaN" not in text and "Infinity" not in text, text
+    back = _json.loads(text)   # strict round trip
+    m = back["mutations"][0]
+    assert m["identity_pct"] is None and m["coverage_pct"] is None, m
+    # finite numbers pass through untouched
+    r2 = app._finite_report({"a": 1.5, "b": 3, "s": "x"})
+    assert r2 == {"a": 1.5, "b": 3, "s": "x"}
+    assert not math.isnan(1.5)
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1330,7 +1352,8 @@ if __name__ == "__main__":
                test_strand_column_neutralized_only_when_not_the_enum,
                test_bar_survives_nan_and_nonnumeric_pct,
                test_unused_pf_species_named_in_all_note,
-               test_point_rows_keep_empty_strand_cell):
+               test_point_rows_keep_empty_strand_cell,
+               test_json_export_survives_nan_and_infinity):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

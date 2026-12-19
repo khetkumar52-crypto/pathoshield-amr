@@ -4,7 +4,7 @@ Research-use screening tool. Not a clinical diagnostic.
 Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 """
 import functools
-import os, csv, gzip, json, re, time, tempfile, shutil, threading, uuid
+import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid
 from datetime import datetime, timezone
 from html import escape as _esc
 import gradio as gr
@@ -349,6 +349,22 @@ def _csv_pmids(pmids):
     if isinstance(pmids, (list, tuple)):
         return "; ".join(str(p_) for p_ in pmids)
     return str(pmids or "")
+
+def _finite_report(obj):
+    """flaw 447: json.dumps by default writes NaN and Infinity as bare tokens,
+    which is NOT valid JSON: strict readers (jq, a browser's JSON.parse, R's
+    fromJSON) refuse the whole file, so one non-finite number in a report row
+    exported as a file no downstream tool can open. Non-finite floats become
+    null instead, which every reader accepts and which honestly says 'no
+    number here' (the same value prints as nan in the CSV/TXT)."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    if isinstance(obj, dict):
+        return {k: _finite_report(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite_report(v) for v in obj]
+    return obj
+
 
 def _write_csv(report, meta, path):
     # utf-8-sig: the BOM makes Excel read the file as UTF-8 instead of mojibake
@@ -747,7 +763,7 @@ def _finish_screen(report, meta, t_db, t_index, t_alleles, t_point):
                 # non-ASCII contig name (or database string) either mojibake'd
                 # the JSON or killed the export with UnicodeEncodeError
                 with open(p, "w", encoding="utf-8") as fh:
-                    fh.write(json.dumps(report, indent=1, default=str))
+                    fh.write(json.dumps(_finite_report(report), indent=1, default=str))
             else:
                 writer(report, meta, p)
         out_paths = wrote
