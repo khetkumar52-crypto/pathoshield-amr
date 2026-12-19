@@ -374,7 +374,7 @@ def _write_csv(report, meta, path):
             for i, c in enumerate(row):
                 if i in TEXT_COLS:
                     out.append(str(_csv_safe(c)))
-                elif i == 15 and str(c) not in ("+", "-"):
+                elif i == 15 and str(c) not in ("", "+", "-"):
                     out.append("'" + str(c))
                 else:
                     out.append(str(c))

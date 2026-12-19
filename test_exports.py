@@ -1254,6 +1254,27 @@ def test_unused_pf_species_named_in_all_note():
     assert "docs2" not in app._unused_pf_note(10, root=d)
 
 
+def test_point_rows_keep_empty_strand_cell():
+    """flaw 446 regression: point-mutation rows have no strand, and the
+    flaw-442 strand guard neutralized ANY value that is not exactly "+" or
+    "-", so every point row's strand cell came out as a stray apostrophe in
+    the CSV. An empty strand is not smugglable; it stays empty."""
+    import tempfile, os
+    report = {"detected": [], "partial": [], "low_confidence": [],
+              "mutations": [{"gene": "gyrA", "codon": 87, "change": "S87N",
+                             "gene_ref": "gyrA_1_NC", "identity_pct": 100.0,
+                             "drug_class": "Quinolone", "phenotype": "res"}]}
+    p = os.path.join(tempfile.mkdtemp(), "out.csv")
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    assert rows[1][15] == "", rows[1]
+    # the guard still fires on a real smugglable strand value
+    report["mutations"][0]["strand"] = "=cmd|' /C calc'!A0"
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    assert rows[1][15].startswith("'"), rows[1]
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1308,7 +1329,8 @@ if __name__ == "__main__":
                test_identical_multicopy_loci_both_reported,
                test_strand_column_neutralized_only_when_not_the_enum,
                test_bar_survives_nan_and_nonnumeric_pct,
-               test_unused_pf_species_named_in_all_note):
+               test_unused_pf_species_named_in_all_note,
+               test_point_rows_keep_empty_strand_cell):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
