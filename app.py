@@ -982,8 +982,26 @@ def render_results(r):
             plain.append("- A few partial look-alikes were found; these are usually harmless relatives "
                          "of resistance genes, but the collapsed table below lists every one.")
     if not plain:
-        plain.append("- Nothing flagged. This looks like a susceptible profile at the genotype level, "
-                     "but only a lab culture test (AST) can confirm that.")
+        # flaw 440: "susceptible profile" needs the scan to have actually read
+        # the sample. When the point scan could map almost none of the
+        # species' wild-type genes on a genome-sized input, the scan cannot
+        # support a susceptibility claim, so the verdict must say that instead.
+        # Small inputs keep the old wording: for a plasmid-sized sample few
+        # core genes are expected to map, and the size is already on the pills.
+        _ps = r.get("point_stats") or {}
+        _attempted = int(_ps.get("genes_attempted") or 0)
+        _mapped = int(_ps.get("genes_mapped") or 0)
+        _bp = int(r.get("genome_bp") or 0)
+        if _attempted and _bp >= 1_000_000 and _mapped < 0.10 * _attempted:
+            plain.append(
+                "- Nothing flagged, but this scan read almost none of this sample's genes "
+                f"({_mapped} of {_attempted} wild-type gene(s) mapped on a {_bp:,} bp genome), "
+                "so this is not evidence of a susceptible profile. Check whether the sample "
+                "really belongs to the species tables used: the point-scan stats below say "
+                "exactly how many genes were read.")
+        else:
+            plain.append("- Nothing flagged. This looks like a susceptible profile at the genotype level, "
+                         "but only a lab culture test (AST) can confirm that.")
     plain_html = ('<h4 class="ps-h">What this means (plain language)</h4>'
                   '<div class="ps-card"><ul style="margin:0 0 0 18px; padding:0; line-height:1.65">'
                   + "".join(f"<li>{p}</li>" for p in plain) + "</ul></div>")

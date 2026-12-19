@@ -237,6 +237,50 @@ def test_point_section_reports_the_real_reason():
     assert "no readable pointfinder wild-type genes" in h.lower()
 
 
+def test_verdict_admits_when_the_scan_could_not_read_the_sample():
+    """flaw 440: with zero calls anywhere, the plain-language verdict used to
+    claim "this looks like a susceptible profile" no matter how little of the
+    sample the scan could actually read. On a genome-sized input where the
+    point scan mapped almost none of the species' wild-type genes (the wrong
+    species, or genes too diverged to seed), a susceptibility claim has no
+    evidence behind it, so the verdict must say that instead. Plasmid-sized
+    inputs keep the old wording: few core genes mapping there is normal, and
+    the genome size is already on the pills."""
+    def report_for(genome_bp, mapped, attempted=103):
+        return {
+            "tool": "PathoShield 3.0.0", "generated": "2026-12-19T12:00:00+00:00",
+            "generated_human": "Sat Dec 19, 2026 12:00 UTC",
+            "source": "probe", "genome_bp": genome_bp, "contigs": 1,
+            "contig_lengths": [genome_bp], "contig_lengths_capped": False,
+            "ambiguous_bases_pct": 0.0, "seconds_alleles": 0.1, "seconds_point": 0.1,
+            "seconds_index": 0.1, "seconds_db": 0.1,
+            "species_tables": ["Mycobacterium tuberculosis"], "point_mode": "all",
+            "point_mode_note": "", "db_cached": False,
+            "point_stats": {"wildtype_genes_loaded": attempted,
+                            "genes_attempted": attempted, "genes_mapped": mapped,
+                            "genes_distinct": mapped, "tables_missing": []},
+            "mapped_genes": mapped, "db_alleles_skipped": 0, "db_pheno_gaps": 0,
+            "db_pheno_blank_keys": 0, "db_pheno_dup_keys": 0,
+            "db_line": "3,212 bundled ResFinder alleles",
+            "scan": {"genome_bp_indexed": genome_bp},
+            "thresholds": {"min_identity": 0.9, "min_coverage": 0.9,
+                           "partial_coverage": 0.6, "min_report_identity": 0.7},
+            "references": "CGE", "citations": "CGE", "detected": [], "partial": [],
+            "low_confidence": [], "mutations": [], "critical": [], "by_class": [],
+        }
+
+    h = app.render_results(report_for(2_400_000, 1))
+    assert "not evidence of a susceptible profile" in h, "verdict must admit the scan could not read the sample"
+    assert "looks like a susceptible profile" not in h, "old overclaim must be gone"
+    assert "1 of 103 wild-type gene(s) mapped" in h, h[h.find("read almost none"):h.find("read almost none") + 200]
+    # plasmid-sized input keeps the old wording
+    h2 = app.render_results(report_for(33287, 0))
+    assert "looks like a susceptible profile" in h2, "plasmid-sized inputs keep the old wording"
+    # a genome that actually maps its genes keeps the old wording too
+    h3 = app.render_results(report_for(2_400_000, 95))
+    assert "looks like a susceptible profile" in h3, "a well-read genome keeps the old wording"
+
+
 def test_ensure_dbs_degrades_when_pfdb_corrupt():
     """A corrupt PointFinder archive skips the point scan; ResFinder still loads."""
     import tarfile, tempfile as tf, shutil as sh
