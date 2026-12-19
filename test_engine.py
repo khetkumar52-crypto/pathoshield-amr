@@ -536,6 +536,99 @@ def test_merged_cluster_keeps_truncated_sibling():
     assert calls[0][1] < calls[1][0] < calls[1][1]
 
 
+def test_masked_packing_masks_ignored_positions():
+    """The rescue mask must do what it says: bases on ignored positions stop
+    mattering, bases on kept positions still do."""
+    import numpy as np
+    from pathoshield_engine import _pack_kmers_masked, _LUT, SPACED_MASK_IGNORE
+    def codes(s):
+        return _LUT[np.frombuffer(s.encode(), dtype=np.uint8)]
+    flip = {"A": "C", "C": "A", "G": "T", "T": "G"}
+    # one window exactly K long: the mask ignores relative positions 6/9/12,
+    # so flips there leave the key untouched; a flip at a kept position moves it
+    a = "ACGTACGTACGTACG"          # K = 15 bases: exactly one window
+    assert len(a) == 15
+    b = "".join(flip[c] if j in SPACED_MASK_IGNORE else c
+                for j, c in enumerate(a))
+    pa, _ = _pack_kmers_masked(codes(a), SPACED_MASK_IGNORE)
+    pb, _ = _pack_kmers_masked(codes(b), SPACED_MASK_IGNORE)
+    assert pa.size == 1 and pb.size == 1
+    assert pa[0] == pb[0], (pa[0], pb[0])
+    c = list(a)
+    c[0] = "T" if c[0] != "T" else "A"   # position 0 is kept
+    pc, _ = _pack_kmers_masked(codes("".join(c)), SPACED_MASK_IGNORE)
+    assert pc[0] != pa[0], "kept-position change must change the key"
+
+
+def _spacevar_refdb(allele_seq):
+    import types
+    allele = {"name": "spacevar_1_ABCDEF", "family": "spacevar",
+              "gene": "spacevar_1", "accession": "ABCDEF", "seq": allele_seq,
+              "cls": "colistin",
+              "pheno": {"class": "colistin", "phenotype": "colistin",
+                        "mechanism": "", "pmids": ""}}
+    return types.SimpleNamespace(family_index={"spacevar": [0]},
+                                 alleles=[allele])
+
+
+def test_spaced_divergent_allele_rescued():
+    """flaw 439: an allele with one mismatch every 10 bp (the spacing real
+    divergent variants show) shares no exact 15-mer with the genome, so the
+    family gathered zero seeds and vanished from the report at ~90% identity
+    and full coverage, while the same mutation count clustered in one block
+    aligned to a clean call. The spaced-seed rescue pass must find it."""
+    import random
+    rng = random.Random(439)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(1000))
+    alt = {"A": "G", "C": "T", "G": "A", "T": "C"}
+    spaced = list(allele_seq)
+    for i in range(100):          # one mismatch every 10 bp: 90% identity
+        spaced[i * 10] = alt[spaced[i * 10]]
+    spaced = "".join(spaced)
+    def junk(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+    genome = junk(800) + spaced + junk(2000)
+    gi = GenomeIndex([("g1", genome)])
+    hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
+    called = [h for h in hits if h["call"] in ("detected", "partial")]
+    assert called, [(h["start"], h["call"]) for h in hits]
+    assert called[0]["identity_pct"] >= 88.0, called[0]
+    assert stats["families_rescued"] == 1, stats
+    assert stats["masked_rescue_built"] is True, stats
+
+
+def test_rescue_does_not_invent_calls_on_junk():
+    """The rescue runs on every zero-hit screen, so a junk genome must stay
+    exactly that: no masked-seed cluster may ever pass the trigger and
+    fabricate a call."""
+    import random
+    rng = random.Random(4390)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(1000))
+    gi = GenomeIndex([("g1", "".join(rng.choice("ACGT") for _ in range(20000)))])
+    hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
+    assert hits == [], [(h["gene"], h["call"]) for h in hits]
+    assert stats["masked_rescue_built"] is True, stats
+    assert stats["families_rescued"] == 0, stats
+
+
+def test_rescue_skips_huge_genomes_but_stays_honest():
+    """Over MASKED_INDEX_MAX_BP the rescue is skipped (memory guard), and the
+    stats must say so instead of pretending the pass ran."""
+    import random
+    import pathoshield_engine as eng
+    rng = random.Random(4391)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(600))
+    gi = GenomeIndex([("g1", "".join(rng.choice("ACGT") for _ in range(5000)))])
+    old = eng.MASKED_INDEX_MAX_BP
+    eng.MASKED_INDEX_MAX_BP = 100
+    try:
+        hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
+    finally:
+        eng.MASKED_INDEX_MAX_BP = old
+    assert stats["masked_rescue_skipped_genome"] is True, stats
+    assert stats["masked_rescue_built"] is False, stats
+
+
 def test_engine_smoke():
     if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
         print("  (refdb/pfdb not extracted; skipping engine smoke test)")

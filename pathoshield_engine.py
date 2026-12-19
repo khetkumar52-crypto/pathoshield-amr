@@ -41,6 +41,11 @@ MIN_ALIGNED_BP = 100        # alignments shorter than this are alignment noise, 
 MIN_HOMOLOGY_BLOCK_BP = 40  # masked re-alignments (no seed cluster vouching for the
                             # locus) count only blocks this long: shorter ones are chain noise
 MAX_ALLELE_SHORTLIST = 5     # alleles aligned per candidate region, by seed rank
+SPACED_MASK_IGNORE = (6, 9, 12)  # spaced-seed rescue mask: 12 of 15 seed positions kept,
+                            # so an allele whose mismatches sit ~10 bp apart (real
+                            # divergent-variant spacing) still throws seeds
+MASKED_INDEX_MAX_BP = 8_000_000  # the rescue builds a second genome index: genomes larger
+                            # than this skip the rescue (memory guard), recorded in stats
 STRIDE_SMALL, STRIDE_MEDIUM, STRIDE_LARGE = 2, 5, 10   # seed sampling stride by family size
 SEED_CLUSTER_GAP_GENE = 800  # bp gap that splits two seed clusters of one family
 SEED_CLUSTER_GAP_POINT = 1000
@@ -719,28 +724,56 @@ def _pack_kmers(codes):
         bad |= (cs[j + 1:n - K + 2 + j] - cs[j:n - K + 1 + j]) > 0
     return packed, bad
 
+def _pack_kmers_masked(codes, ignore):
+    """Spaced-seed variant of _pack_kmers: pack only the kept positions of each
+    K-window, so a window whose mismatches all sit on ignored positions still
+    hashes to the allele's key. The bad flag keeps the whole-window rule: a
+    window with any non-ACGT base never enters the index, on either side, so a
+    masked seed can only match where every base of the window is ACGT."""
+    keep = [j for j in range(K) if j not in ignore]
+    if not keep:
+        raise ValueError("spaced-seed mask must keep at least one position")
+    n = len(codes)
+    if n < K:
+        return None, None
+    packed = np.zeros(n - K + 1, dtype=np.uint64)
+    for bit, j in enumerate(keep):
+        packed += codes[j:n - K + 1 + j].astype(np.uint64) << np.uint64(2 * (len(keep) - 1 - bit))
+    bad = np.zeros(n - K + 1, dtype=bool)
+    nonacgt = (codes > 3).astype(np.int8)
+    cs = np.cumsum(np.concatenate(([0], nonacgt)))
+    for j in range(K):
+        bad |= (cs[j + 1:n - K + 2 + j] - cs[j:n - K + 1 + j]) > 0
+    return packed, bad
+
 class GenomeIndex:
     """Canonical k-mer index over a list of contigs: strand-resolved lookup in
     stage B. Memory scales with genome size; k-mers matching more than
     MAX_POS_PER_KMER positions are treated as low-complexity noise and dropped.
     A k-mer whose packed value is 0 (A/T homopolymer windows) is excluded from
     both the index and the queries: it carries no specificity and would only
-    ever hit the low-complexity cap."""
+    ever hit the low-complexity cap.
 
-    def __init__(self, contigs):
+    mask (optional tuple of ignored 0-based window positions) builds a
+    spaced-seed index instead of an exact one: used only by the detect_alleles
+    rescue pass for families that gathered zero exact seeds."""
+
+    def __init__(self, contigs, mask=None):
         self.contigs = contigs
         self.skipped_short_contigs = 0   # contigs shorter than K can hold no seeds
         keys_all, pos_all, cidx_all = [], [], []
         for ci, (name, seq) in enumerate(contigs):
             codes = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
-            pf, badf = _pack_kmers(codes)
+            pf, badf = (_pack_kmers_masked(codes, mask) if mask is not None
+                        else _pack_kmers(codes))
             if pf is None:
                 self.skipped_short_contigs += 1
                 continue
             # reverse-strand codes without materializing a revcomp string:
             # complementing A<->T and C<->G is (3 - code) for ACGT, then reverse
             codes_r = np.where(codes <= 3, 3 - codes, codes)[::-1]
-            pr, badr = _pack_kmers(codes_r)
+            pr, badr = (_pack_kmers_masked(codes_r, mask) if mask is not None
+                        else _pack_kmers(codes_r))
             # Q[i] = reverse-strand kmer hash for fwd window i: pr holds the
             # revcomp hashes of fwd windows n-K..0, so pr[::-1][i] is window i's
             # own revcomp partner
@@ -809,13 +842,15 @@ class GenomeIndex:
         seq_idx = np.cumsum(delta)
         return key_idx, self.pos[seq_idx], self.cidx[seq_idx]
 
-def allele_kmers(seq, stride=1):
+def allele_kmers(seq, stride=1, ignore=None):
     codes = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
-    packed, bad = _pack_kmers(codes)
+    packed, bad = (_pack_kmers_masked(codes, ignore) if ignore is not None
+                   else _pack_kmers(codes))
     if packed is None:
         return np.zeros(0, dtype=np.uint64)
     codes_r = np.where(codes <= 3, 3 - codes, codes)[::-1]
-    pr, badr = _pack_kmers(codes_r)
+    pr, badr = (_pack_kmers_masked(codes_r, ignore) if ignore is not None
+                else _pack_kmers(codes_r))
     q = pr[::-1].copy()   # pr[::-1][i] is fwd window i's own revcomp hash
     bad = bad | badr[::-1].copy()
     canon = np.minimum(packed, q)
@@ -925,7 +960,9 @@ def _align_in_region(allele, region, min_block_bp=1):
 def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_FAMILY):
     """Stage A+B: k-mer seeding, then Smith-Waterman confirmation.
     max_alleles_per_family caps how many of a family's alleles (ranked by seed
-    density) get aligned per candidate region. Returns (hits, scan_stats)."""
+    density) get aligned per candidate region. Families that gathered zero
+    exact seeds get one spaced-seed rescue pass (see the flaw 439 comment on
+    the rescue block). Returns (hits, scan_stats)."""
     families = sorted(refdb.family_index.items())  # deterministic order across runs
     # 1. gather family k-mer queries
     fam_ids, hashes = [], []
@@ -945,6 +982,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         hashes.append(arr)
     if not hashes:
         return [], {"families_total": len(families), "families_with_seeds": 0,
+                    "families_rescued": 0, "masked_rescue_built": False,
+                    "masked_rescue_skipped_genome": False,
                     "alignments_done": 0, "regions_skipped_too_large": 0,
                     "seeds_looked_up": 0}
     hash_cat = np.concatenate(hashes)
@@ -956,6 +995,64 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     fam_positions = defaultdict(list)
     for hi_pos, pos, ci in zip(hit_idx, positions, cidx):
         fam_positions[int(fam_of[hi_pos])].append((pos, int(ci)))
+
+    # flaw 439 rescue: an allele whose mismatches sit closer together than K bp
+    # (one every ~10 bp is the real spacing in divergent variant families)
+    # shares NO exact 15-mer with the genome, so its family gathers zero seeds
+    # and vanishes from the report even at ~90% identity and full coverage --
+    # while the same mutation count clustered in one block aligns to a clean
+    # detected call. Visibility was decided by mutation spacing, not by
+    # identity, which breaks the reporting floor this tool promises (>=70%
+    # identity is supposed to surface). Families with zero exact seeds get one
+    # rescue pass over a spaced-seed index (12 of 15 positions kept): a
+    # mismatch on an ignored position no longer kills the seed, a ~10%-
+    # divergent allele throws a dense seed cluster, and the ordinary cluster
+    # trigger + Smith-Waterman confirmation below decide the call. The point
+    # scan deliberately gets no rescue: a wild-type gene diverged this far is
+    # the wrong species reference, not a missed mapping.
+    # the gate is "can this family ever pass the seed trigger on its exact
+    # seeds", not just "zero seeds": an allele diverged at even spacing still
+    # leaves a few exact 15-mers in any clean stretch (a plasmid tail, the
+    # region after the last mismatch), enough to put the family on the board
+    # with 11 seeds but never enough to pass MIN_FAMILY_SEEDS -- invisible all
+    # the same. A family that cannot pass gets the rescue.
+    def _can_pass_trigger(plist):
+        if not plist:
+            return False
+        arr = np.array([p for p, _ in plist])
+        for _c0, _c1, cnt in _cluster_positions(arr, gap=SEED_CLUSTER_GAP_GENE):
+            if cnt >= MIN_FAMILY_SEEDS:
+                return True
+        return False
+
+    missing = [fi for fi in range(len(families))
+               if not _can_pass_trigger(fam_positions.get(fi))]
+    rescued = set()
+    masked_index = None
+    if missing and genome_index.total_bp <= MASKED_INDEX_MAX_BP:
+        masked_index = GenomeIndex(genome_index.contigs, mask=SPACED_MASK_IGNORE)
+        for fi in missing:
+            fam, idxs = families[fi]
+            # full density, deliberately NOT the family's usual sampling stride:
+            # which masked windows survive depends on where the mismatches sit
+            # relative to each window start, and a stride that aliases the
+            # mismatch spacing (stride 10 against a mismatch every 10 bp, the
+            # real divergent-variant case) samples only dead phases and finds
+            # nothing. Only stride 1 is safe here.
+            seen = set()
+            for ai in idxs:
+                for h in allele_kmers(refdb.alleles[ai]["seq"], stride=1,
+                                      ignore=SPACED_MASK_IGNORE):
+                    if h:   # belt and braces, as in the primary pass above
+                        seen.add(int(h))
+            if not seen:
+                continue
+            arr = np.fromiter(seen, dtype=np.uint64, count=len(seen))
+            hit_idx, positions, cidx = masked_index.lookup(arr)
+            if hit_idx.size:
+                fam_positions[fi] = [(pos, int(ci))
+                                     for pos, ci in zip(positions, cidx)]
+                rescued.add(fi)
 
     hits = []
     alignments_done = 0
@@ -979,10 +1076,17 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         scored = []
         for ai in idxs:
             allele = refdb.alleles[ai]
-            km = allele_kmers(allele["seq"], stride=1)   # full density: the ranking metric must not miss seeds
-            # distinct matched k-mers, not total copies: the ranking metric
-            # must stay independent of how many genome copies an allele has
-            m = np.unique(genome_index.lookup(km)[0]).size
+            if fi in rescued:
+                # a rescued family's exact lookups are all empty by definition,
+                # so its shortlist would be a name-order coincidence: rank on
+                # the same masked seeds that found the cluster
+                km = allele_kmers(allele["seq"], stride=1, ignore=SPACED_MASK_IGNORE)
+                m = np.unique(masked_index.lookup(km)[0]).size
+            else:
+                km = allele_kmers(allele["seq"], stride=1)   # full density: the ranking metric must not miss seeds
+                # distinct matched k-mers, not total copies: the ranking metric
+                # must stay independent of how many genome copies an allele has
+                m = np.unique(genome_index.lookup(km)[0]).size
             scored.append((m, ai))
         # rank by seed count, then by allele name so ties are reproducible no
         # matter the order the database happened to load in
@@ -1133,6 +1237,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "families_with_seeds": len(fam_ids),
              "genome_bp_indexed": int(genome_index.total_bp),
              "families_without_genome_hits": len(families) - len(fam_positions),
+             "families_rescued": len(rescued),
+             "masked_rescue_built": masked_index is not None,
+             "masked_rescue_skipped_genome": bool(missing) and masked_index is None,
              "alleles_shortlisted": len(shortlisted_ids),
              "wide_clusters_split": wide_clusters_split,
              "tandem_arrays_accepted": tandem_arrays_accepted,
