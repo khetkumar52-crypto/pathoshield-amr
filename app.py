@@ -62,6 +62,8 @@ MAX_DECOMPRESSED_MB = 200      # gzip cap: 40 MB of .gz can expand >100x, so the
 QUEUE_MAX = 8                  # gradio queue depth; requests past this are turned away
                                # (nothing already running is ever dropped)
 MAX_GENOME_BP = 40_000_000  # sequence size guard (plasmid/isolate screener, not a pangenome tool)
+MAX_PASTE_CHARS = MAX_DECOMPRESSED_MB * 1_000_000  # paste-path cap: the same
+                               # ceiling the gzip upload path already enforces
 
 REFDB, PFDB = "refdb", "pfdb"
 # Plain text only: HTML middots are added at render time, so the JSON, CSV and
@@ -600,9 +602,24 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
                  "Factory reboot on the Space usually clears it.")
 
     # ---- input guards run FIRST: bad input never pays the database-load cost
+    # paste-path size cap: the upload path caps the file (40 MB) and its
+    # decompressed content (200 MB), but a PASTED string arrived uncapped, so a
+    # multi-GB paste through the paste box or the gradio API was parsed in full
+    # -- and read_fasta holds several copies of the text at once (raw, split
+    # lines, joined chunks, cleaned copy) -- which can OOM the whole Space.
+    if isinstance(fasta_text, str) and len(fasta_text) > MAX_PASTE_CHARS:
+        return _error_card(
+            f"That paste is {len(fasta_text)/1e6:,.0f} MB of text. PathoShield screens "
+            "genomes and plasmids, so sequence text is capped at "
+            f"{MAX_PASTE_CHARS//1_000_000} MB. If this is a whole-genome shotgun run, "
+            "screen one assembly at a time.",
+            title="The pasted sequence is too large")
     cleanup = {}
     try:
         contigs = read_fasta(fasta_text, is_path=False, notes=cleanup)
+    except MemoryError:
+        return _error_card("The Space ran out of memory reading this sequence. "
+                           "Try a smaller plasmid or contig subset first.")
     except ValueError as e:
         return _error_card(str(e))
     except Exception:

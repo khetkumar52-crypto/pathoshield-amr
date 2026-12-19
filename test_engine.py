@@ -228,6 +228,30 @@ def test_allele_kmers_short_seq():
     from pathoshield_engine import allele_kmers, K
     assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
 
+def test_paste_path_size_cap():
+    """flaw 453 regression: the upload path caps the file (40 MB) and its
+    decompressed content (200 MB), but a PASTED string arrived uncapped, so a
+    multi-GB paste through the paste box or the gradio API was parsed in full
+    (read_fasta holds several copies of the text at once) and could OOM the
+    whole Space with a raw error instead of the friendly card. The paste path
+    now enforces the same ceiling."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    real_cap = appmod.MAX_PASTE_CHARS
+    appmod.MAX_PASTE_CHARS = 1000   # shrink so the test stays light
+    try:
+        html, paths, secs = appmod.run_screen("A" * 1001, "")
+        assert "too large" in html.lower() and paths is None and secs == ""
+        # under the cap the old parse path still runs (empty text -> no-sequence card)
+        html, paths, secs = appmod.run_screen("", "")
+        assert "No sequence found" in html and paths is None
+        # a non-string paste (API abuse) still degrades to the parse card, not a crash
+        html, paths, secs = appmod.run_screen(None, "")
+        assert "could not be parsed" in html
+    finally:
+        appmod.MAX_PASTE_CHARS = real_cap
+
 def test_point_scan_plan_bad_types():
     """flaw 452 regression: run_screen's species branch evaluated
     `species_choice in PF_SPECIES` unguarded, so a gradio API caller sending a
