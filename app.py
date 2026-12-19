@@ -416,11 +416,36 @@ def _write_csv(report, meta, path):
                    m.get("strand", ""), m.get("species_ref", "")]
             w.writerow(guarded(row))
 
+def _cleanup_note(cleanup):
+    """flaw 449: read_fasta removes gap characters ('-', '.', '*'), digits and
+    internal whitespace from inside sequence lines, which SHIFTS every reported
+    coordinate after a removed character relative to the caller's original
+    file. A reader cross-checking a locus against the original FASTA in a
+    genome browser would land on the wrong base and never learn why, so the
+    report carries this note whenever anything was removed. Empty (nothing
+    removed) returns "", so clean files render nothing new."""
+    if not cleanup or not cleanup.get("total_removed"):
+        return ""
+    return ("This file carried %s character(s) inside its sequence lines that were "
+            "removed before screening (gap/dot/star: %s, digits: %s, spaces: %s) "
+            "across %s record(s). Coordinates in this report count the cleaned "
+            "sequence, so a position after a removed character sits earlier than "
+            "in the original file."
+            % (f"{cleanup.get('total_removed', 0):,}",
+               f"{cleanup.get('gap_chars_removed', 0):,}",
+               f"{cleanup.get('digits_removed', 0):,}",
+               f"{cleanup.get('spaces_removed', 0):,}",
+               f"{cleanup.get('records_affected', 0):,}"))
+
+
 def _write_txt(report, meta, path):
     L = []
     L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
     src_name = str(meta.get("source", "pasted sequence")).replace("\n", " ").replace("\r", " ")
     L.append("Input: %s" % src_name)
+    _cl_note = _cleanup_note(meta.get("sequence_cleanup"))
+    if _cl_note:
+        L.append("Note: " + _cl_note)
     L.append("Generated: %s" % meta.get("generated_human", ""))
     L.append("")
     det = report.get("detected", [])
@@ -558,8 +583,9 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
                  "Factory reboot on the Space usually clears it.")
 
     # ---- input guards run FIRST: bad input never pays the database-load cost
+    cleanup = {}
     try:
-        contigs = read_fasta(fasta_text, is_path=False)
+        contigs = read_fasta(fasta_text, is_path=False, notes=cleanup)
     except ValueError as e:
         return _error_card(str(e))
     except Exception:
@@ -745,6 +771,8 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         "disclaimer": "Research-use in silico screen. Not a clinical diagnostic. "
                       "Every call is hypothesis-level and needs phenotypic AST confirmation.",
     }
+    if cleanup.get("total_removed"):
+        meta["sequence_cleanup"] = dict(cleanup)
     report.update(meta)
     progress(1.0, desc="Done")
 
@@ -1334,6 +1362,8 @@ def render_results(r):
     extras.append('<details class="ps-d"><summary>Copy-paste text summary</summary><div>'
                   '<pre class="ps-plain">' + _esc("\n".join(txt_lines)) + "</pre></div></details>")
 
+    _cl_note = _cleanup_note(r.get("sequence_cleanup"))
+    _cl_html = f'<p class="ps-note">{_esc(_cl_note)}</p>' if _cl_note else ""
     generated_human = r.get("generated_human") or r.get("generated") or "an unknown timestamp"
     foot = (f'<p class="ps-foot">&#9432; Research-use in silico screen. Not a clinical diagnostic; '
             f'confirm every call with phenotypic AST. Report generated {_esc(generated_human)} '
@@ -1346,7 +1376,7 @@ def render_results(r):
     return (CSS + f'<div class="ps-wrap">{verdict}{pills}{chips and "<div>" + chips + "</div>"}'
             f'{plain_html}<h4 class="ps-h">Acquired resistance genes ({len(det)})</h4>{det_tbl}'
             f'<h4 class="ps-h">Resistance point mutations ({len(muts)})</h4>{mut_tbl}'
-            + "".join(extras) + foot + "</div>")
+            + "".join(extras) + _cl_html + foot + "</div>")
 
 # ------------------------------------------------------------------ UI
 

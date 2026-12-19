@@ -1853,6 +1853,29 @@ def test_truncated_refdb_fails_loud_not_silent_clean():
         assert r2.n_alleles == 1
 
 
+def test_read_fasta_notes_counts_removed_chars():
+    """flaw 449: gap/digit/space removal inside sequence lines shifts every
+    reported coordinate after a removed character relative to the caller's
+    original file, and nothing in the report used to say so. The optional
+    notes dict must count what was removed; the default call stays
+    byte-identical to before."""
+    text = ">c1\nATG-GC 12T\nGCA\n>c2\nACGT\n"
+    notes = {}
+    recs = read_fasta(text, is_path=False, notes=notes)
+    assert [s for _, s in recs] == ["ATGGCTGCA", "ACGT"], recs
+    assert notes["gap_chars_removed"] == 1, notes
+    assert notes["digits_removed"] == 2, notes
+    assert notes["spaces_removed"] == 1, notes
+    assert notes["records_affected"] == 1, notes
+    assert notes["total_removed"] == 4, notes
+    # the default call is unchanged: no notes, no behaviour change
+    assert read_fasta(text, is_path=False) == recs
+    # a clean file counts nothing and affects no record
+    clean = {}
+    assert read_fasta(">a\nACGTACGTAC\n", is_path=False, notes=clean) == [("a", "ACGTACGTAC")]
+    assert clean["total_removed"] == 0 and clean["records_affected"] == 0, clean
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

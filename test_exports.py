@@ -1324,6 +1324,20 @@ def test_txt_highest_identity_survives_nan_and_strings():
     assert "Highest-identity call: str_gene" in body2, body2
 
 
+
+def test_cleanup_note_hidden_when_clean_and_honest_when_dirty():
+    """flaw 449: the coordinate-shift note must stay silent on clean files and
+    name exactly what was removed (and which report surface says it) otherwise."""
+    assert app._cleanup_note({}) == ""
+    assert app._cleanup_note(None) == ""
+    assert app._cleanup_note({"total_removed": 0}) == ""
+    note = app._cleanup_note({"total_removed": 4, "gap_chars_removed": 1,
+                              "digits_removed": 2, "spaces_removed": 1,
+                              "records_affected": 1})
+    assert "4 character(s)" in note and "gap/dot/star: 1" in note, note
+    assert "digits: 2" in note and "spaces: 1" in note and "1 record(s)" in note, note
+    assert "count the cleaned sequence" in note, note
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,

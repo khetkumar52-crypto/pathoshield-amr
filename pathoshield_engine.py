@@ -172,7 +172,7 @@ def _reject_lost_orphan(orphan):
             "that leading block if it is not your sequence.")
 
 
-def read_fasta(path_or_text, is_path=True):
+def read_fasta(path_or_text, is_path=True, notes=None):
     """Return list of (contig_name, sequence_upper).
 
     Guards (added in 2.1, extended in 2.2): FASTQ input is rejected loudly; ALL
@@ -185,6 +185,14 @@ def read_fasta(path_or_text, is_path=True):
     and IUPAC ambiguity codes (R, Y, K, M, ...) are preserved for correct
     reverse-complement handling. An empty record no longer consumes a unique
     name slot, so a dropped blank header cannot force a rename on a real record.
+
+    notes (optional dict, flaw 449): when a dict is passed, it is filled with an
+    honest count of the characters this cleanup REMOVED from inside sequence
+    lines: gap_chars_removed ('-', '.', '*'), digits_removed, spaces_removed,
+    records_affected (how many committed records carried any) and total_removed.
+    Removal shifts every reported coordinate after a removed character relative
+    to the caller's original file, so the report must say so; without a dict the
+    behaviour is byte-identical to before and nothing is counted.
     """
     if is_path:
         with open(path_or_text, "r", encoding="utf-8", errors="replace") as fh:
@@ -200,6 +208,9 @@ def read_fasta(path_or_text, is_path=True):
     contigs, name, chunks = [], None, []
     orphan = []   # sequence lines seen before the first '>' header
     used_names, dup_counter = set(), {}
+    _n_gaps = _n_digits = _n_spaces = 0   # flaw 449 cleanup counters
+    _rec_removed = 0
+    _records_affected = 0
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
         if not line:
@@ -218,6 +229,9 @@ def read_fasta(path_or_text, is_path=True):
                 if seq:
                     contigs.append((name, seq))
                     used_names.add(name)
+                    if _rec_removed:
+                        _records_affected += 1
+                _rec_removed = 0
             # parse the ORIGINAL header line: the whitespace-stripped copy has
             # the id and its free-text description glued together, so
             # ">contig_1 Escherichia coli plasmid" used to become the contig
@@ -244,6 +258,15 @@ def read_fasta(path_or_text, is_path=True):
                 name = base
             chunks = []
         else:
+            if notes is not None:
+                _ws = len(raw_line) - len(line)
+                _gone = len(line) - len(line.translate(_STRIP_TABLE))
+                if _ws or _gone:
+                    _n_spaces += _ws
+                    _g = line.count("-") + line.count(".") + line.count("*")
+                    _n_gaps += _g
+                    _n_digits += _gone - _g
+                    _rec_removed += _ws + _gone
             text = line.upper().translate(_STRIP_TABLE)
             cleaned = _NOT_IUPAC.sub("N", text)
             if name is None:
@@ -255,7 +278,15 @@ def read_fasta(path_or_text, is_path=True):
         if seq:               # same digit/gap-only rule as the mid-loop flush
             contigs.append((name, seq))
             used_names.add(name)
+            if _rec_removed:
+                _records_affected += 1
     _reject_lost_orphan(orphan)
+    if notes is not None:
+        notes["gap_chars_removed"] = _n_gaps
+        notes["digits_removed"] = _n_digits
+        notes["spaces_removed"] = _n_spaces
+        notes["records_affected"] = _records_affected
+        notes["total_removed"] = _n_gaps + _n_digits + _n_spaces
     return contigs
 
 def write_fasta(path, records, width=70):
