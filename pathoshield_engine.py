@@ -1063,8 +1063,16 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                              for f, h in zip(fam_ids, hashes)])
     hit_idx, positions, cidx = genome_index.lookup(hash_cat)
 
-    # 2. per family, cluster matched genome positions
+    # 2. per family, cluster matched genome positions. Exact-seed positions and
+    # masked-rescue positions are kept in SEPARATE stores (flaw 450): clustering
+    # the merge let a large family's masked seeds -- dense enough to appear all
+    # over the contig -- weld the real locus cluster and every junk hit into one
+    # genome-wide blob that the span check then skipped wholesale, so even a
+    # PERFECT reference allele (blaOXA-48_1 at 100% on its own benchmark
+    # plasmid) was never aligned while a parse-isolated singleton family fired
+    # a 99.2% call at the same locus.
     fam_positions = defaultdict(list)
+    fam_positions_masked = defaultdict(list)
     for hi_pos, pos, ci in zip(hit_idx, positions, cidx):
         fam_positions[int(fam_of[hi_pos])].append((pos, int(ci)))
 
@@ -1132,11 +1140,13 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                                    for f, h in zip(m_fids, m_hashes)])
             m_hit, m_pos, m_ci = masked_index.lookup(m_cat)
             for hi_pos, pos, ci in zip(m_hit, m_pos, m_ci):
-                fam_positions[int(m_of[hi_pos])].append((pos, int(ci)))
+                fam_positions_masked[int(m_of[hi_pos])].append((pos, int(ci)))
             # "rescued" keeps its meaning: a family whose exact seeds could
             # never pass the trigger but whose merged (masked) seeds now can.
             for fi in m_fids:
-                if not exact_qualifies[fi] and _can_pass_trigger(fam_positions.get(fi)):
+                if not exact_qualifies[fi] and _can_pass_trigger(
+                        list(fam_positions.get(fi, []))
+                        + list(fam_positions_masked.get(fi, []))):
                     rescued.add(fi)
 
     hits = []
@@ -1150,12 +1160,38 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     copies_capped = 0
     shortlisted_ids = set()
     loci_deduped = 0
-    for fi, plist in fam_positions.items():
+    for fi in sorted(set(fam_positions) | set(fam_positions_masked)):
         fam, idxs = families[fi]
         fam_len = max(len(refdb.alleles[i]["seq"]) for i in idxs)
+        plist = (list(fam_positions.get(fi, []))
+                 + list(fam_positions_masked.get(fi, [])))
+        # cluster the exact seeds first (the tight real-locus clusters the
+        # merge used to drown), then the masked-only clusters, dropping any
+        # masked cluster that merely restates an exact cluster's locus (it
+        # would re-align the same span for nothing)
         by_contig = defaultdict(list)
-        for pos, ci in plist:
+        for pos, ci in fam_positions.get(fi, []):
             by_contig[ci].append(pos)
+        cand = []
+        for ci, positions_c in by_contig.items():
+            for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
+                cand.append((int(ci), int(c0), int(c1), int(cnt)))
+        by_contig_m = defaultdict(list)
+        for pos, ci in fam_positions_masked.get(fi, []):
+            by_contig_m[ci].append(pos)
+        for ci, positions_c in by_contig_m.items():
+            for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
+                dup = False
+                for eci, ec0, ec1, _cnt in cand:
+                    if eci != ci:
+                        continue
+                    ov = min(ec1, c1) - max(ec0, c0)
+                    if ov > 0 and ov >= 0.5 * min(ec1 - ec0, c1 - c0):
+                        dup = True
+                        break
+                if not dup:
+                    cand.append((int(ci), int(c0), int(c1), int(cnt)))
+        cand.sort(key=lambda t: (t[0], t[1], t[2]))
         # 3. rank the family's alleles by seed density ONCE per family,
         # not once per seed cluster (the old code re-ran every lookup per cluster)
         scored = []
@@ -1280,43 +1316,43 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                 if len(excluded) >= MAX_CLUSTER_COPIES:
                     copies_capped += 1
                     break
-        for ci, positions_c in by_contig.items():
-            for c0, c1, cnt in _cluster_positions(np.array(positions_c), gap=SEED_CLUSTER_GAP_GENE):
-                span = c1 - c0
-                if cnt < MIN_FAMILY_SEEDS:
-                    clusters_skipped_seeds += 1
-                    continue
-                if span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
-                    # same flaw the point scan had: several copies of the
-                    # family inside one merged seed cluster inflate the span,
-                    # and dropping the cluster lost every copy at once. Split
-                    # at a per-copy gap; sub-clusters stand on their own seed
-                    # counts and the mask-realign walk handles the rest.
-                    members = np.array([p for p in positions_c if c0 <= p <= c1])
-                    usable = 0
-                    for sc0, sc1, scnt in _cluster_positions(members, gap=fam_len):
-                        if scnt < MIN_FAMILY_SEEDS:
-                            clusters_skipped_seeds += 1
-                            continue
-                        if sc1 - sc0 > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
-                            clusters_skipped_span += 1
-                            continue
-                        process_cluster(int(ci), int(sc0), int(sc1), int(scnt))
-                        usable += 1
-                    if usable > 1:
-                        wide_clusters_split += 1
+        for ci, c0, c1, cnt in cand:
+            span = c1 - c0
+            if cnt < MIN_FAMILY_SEEDS:
+                clusters_skipped_seeds += 1
+                continue
+            if span > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
+                # same flaw the point scan had: several copies of the
+                # family inside one merged seed cluster inflate the span,
+                # and dropping the cluster lost every copy at once. Split
+                # at a per-copy gap; sub-clusters stand on their own seed
+                # counts and the mask-realign walk handles the rest.
+                members = np.array([p for p, c in plist
+                                    if c == ci and c0 <= p <= c1])
+                usable = 0
+                for sc0, sc1, scnt in _cluster_positions(members, gap=fam_len):
+                    if scnt < MIN_FAMILY_SEEDS:
+                        clusters_skipped_seeds += 1
                         continue
-                    # same density rule as the point scan: direct tandem copies
-                    # never split, so a dense blob is a real amplified array -
-                    # walk it copy by copy; a sparse one is noise
-                    if (cnt >= ALLELE_TANDEM_MIN_SEEDS
-                            and cnt / max(span, 1) >= ALLELE_TANDEM_MIN_DENSITY):
-                        tandem_arrays_accepted += 1
-                        process_cluster(int(ci), int(c0), int(c1), int(cnt))
-                    else:
+                    if sc1 - sc0 > MAX_CLUSTER_SPAN_FACTOR * fam_len + MAX_CLUSTER_SPAN_PAD:
                         clusters_skipped_span += 1
+                        continue
+                    process_cluster(int(ci), int(sc0), int(sc1), int(scnt))
+                    usable += 1
+                if usable > 1:
+                    wide_clusters_split += 1
                     continue
-                process_cluster(int(ci), int(c0), int(c1), int(cnt))
+                # same density rule as the point scan: direct tandem copies
+                # never split, so a dense blob is a real amplified array -
+                # walk it copy by copy; a sparse one is noise
+                if (cnt >= ALLELE_TANDEM_MIN_SEEDS
+                        and cnt / max(span, 1) >= ALLELE_TANDEM_MIN_DENSITY):
+                    tandem_arrays_accepted += 1
+                    process_cluster(int(ci), int(c0), int(c1), int(cnt))
+                else:
+                    clusters_skipped_span += 1
+                continue
+            process_cluster(int(ci), int(c0), int(c1), int(cnt))
 
     # dedupe: keep the best call per genomic locus (see _dedupe_loci)
     hits.sort(key=lambda h: (h["contig"], h["start"]))

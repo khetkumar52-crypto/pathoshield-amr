@@ -1876,6 +1876,31 @@ def test_read_fasta_notes_counts_removed_chars():
     assert clean["total_removed"] == 0 and clean["records_affected"] == 0, clean
 
 
+def test_rescue_flood_cannot_bury_the_exact_locus_cluster():
+    """flaw 450: the flaw-441 masked-seed merge let a large family's masked
+    seeds (dense enough to appear all over the contig) weld the real locus
+    cluster and every junk hit into one genome-wide blob that the span check
+    then skipped wholesale, so even a PERFECT reference allele was never
+    aligned: on the bundled pOXA-48 benchmark plasmid the engine called
+    blaOXA-252 (99.2%) instead of the 100% blaOXA-48_1 match, and pEK499
+    silently lost blaCTX-M and blaOXA. Exact and masked seeds now cluster
+    separately and the cluster lists are processed as a union."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "examples", "pOXA48_oxa48.fasta")
+    if not os.path.exists(p):
+        return  # the example ships with the repo; skip quietly without it
+    db = ReferenceDB("refdb", "pfdb")
+    contigs = read_fasta(p, is_path=True)
+    hits, _st = detect_alleles(GenomeIndex(contigs), db)
+    bla48 = [h for h in hits if h["allele"].startswith("blaOXA-48_")]
+    assert bla48, [h["allele"] for h in hits]
+    best = max(bla48, key=lambda h: h["identity_pct"])
+    assert best["call"] == "detected", best
+    assert best["identity_pct"] >= 99.9, best
+    # the worse near-identical call must not shadow the true allele
+    assert not any(h["call"] == "detected" and h["allele"].startswith("blaOXA-252")
+                   for h in hits), [h["allele"] for h in hits]
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
