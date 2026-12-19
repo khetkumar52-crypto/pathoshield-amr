@@ -1551,7 +1551,8 @@ CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 
 def is_critical(gene):
     """True for WHO critical-priority markers: carbapenemases and colistin genes,
-    plus gram-positive anchors (mecA/mecC, vanA/vanB, optrA/poxtA/cfr) and tet(X4)."""
+    plus gram-positive anchors (the methicillin PBP family, vanA/vanB,
+    optrA/poxtA/cfr) and tet(X4)."""
     # "vanhax" too: the bundled CGE table stores the whole vanA operon as its
     # merged VanHAX record, and without it the vanA plasmid lost its CRITICAL badge
     g = gene.lower()
@@ -1560,11 +1561,25 @@ def is_critical(gene):
     # VanHBX (the vanB cluster) and VanHDX (the vanD cluster) plus a
     # VanHAX_PT variant, so the old exact "vanhax" left every vanB- and
     # vanD-type plasmid without its CRITICAL badge; cfr ships as cfr(B) and
-    # cfr(C); mecA homologues ship as mecA1/mecA2; the tigecycline-inactivating
-    # tet(X) predates tet(X4) but carries the same phenotype rows.
+    # cfr(C); the tigecycline-inactivating tet(X) predates tet(X4) but carries
+    # the same phenotype rows. The first prefix pass only prefixed "meca",
+    # which still let the bundled database's OWN methicillin PBP spellings
+    # through badge-less: mecB and mecD (Macrococcus-origin mec homologues)
+    # and the mecC homologue mecC2 all ship in beta-lactam.fsa, and mecA2 got
+    # a badge while mecC2 got none. poxtA likewise ships as poxtA-Ef (the
+    # E. faecium variant; its own phenotype row names linezolid), and the
+    # OXA-48-like and OXA-23-like carbapenemase families ship numbered
+    # variants (480/482/484/485/486/488/489 and 230/233/234/235/236/237/239)
+    # beside their flagged anchors blaOXA-48 and blaOXA-23: blaOXA-235's own
+    # phenotype row names Imipenem and Meropenem, yet a screen detecting it
+    # printed the "none of the critical-priority markers" verdict. The
+    # prefixes stay per-gene ("meca/mecb/mecc/mecd", not a bare "mec") so the
+    # regulatory mecI/mecR genes, if a future database refresh ships them,
+    # keep their correct non-marker status.
     return (g.startswith(("blandm", "blakpc", "blavim", "blaimp", "mcr-",
-                          "vanh", "cfr", "meca", "tet(x"))
-            or g in ("vana", "vanb", "mecc", "optra", "poxta")
+                          "vanh", "cfr", "meca", "mecb", "mecc", "mecd",
+                          "tet(x", "poxta", "blaoxa-48", "blaoxa-23"))
+            or g in ("vana", "vanb", "optra")
             or g in CARBAPENEM_OXA_LOWER)
 
 def dedupe_mutations(muts):

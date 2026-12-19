@@ -634,6 +634,31 @@ def test_critical_covers_db_operon_spellings():
         assert not is_critical(g), g
 
 
+def test_critical_covers_db_homolog_and_family_spellings():
+    """The prefix-form fix covered van/cfr/mecA/tet(X) spellings, but the
+    bundled database still ships critical-family alleles the list missed: the
+    methicillin PBP family also ships as mecB, mecC2 and mecD (beside the
+    mecA1/mecA2 homologues that DID get badges), poxtA ships as poxtA-Ef (the
+    E. faecium variant; its own phenotype row names linezolid), and the
+    OXA-48-like and OXA-23-like carbapenemase families ship numbered variants
+    (480/482/484/485/486/488/489 and 230/233/234/235/236/237/239) beside
+    their flagged anchors blaOXA-48/blaOXA-23, with blaOXA-235's own
+    phenotype row naming Imipenem and Meropenem. A screen detecting any of
+    them printed the "none of the critical-priority markers" verdict right
+    above its own gene table. The mec prefixes stay per-gene so the
+    regulatory mecI/mecR genes, if a future database refresh ships them,
+    keep their correct non-marker status."""
+    for g in ("mecB", "mecC2", "mecD", "poxtA-Ef",
+              "blaOXA-480", "blaOXA-482", "blaOXA-484", "blaOXA-485",
+              "blaOXA-486", "blaOXA-488", "blaOXA-489",
+              "blaOXA-230", "blaOXA-233", "blaOXA-234", "blaOXA-235",
+              "blaOXA-236", "blaOXA-237", "blaOXA-239"):
+        assert is_critical(g), g
+    for g in ("mecI", "mecR1", "blaOXA-1", "vanC", "vanE", "tet(M)",
+              "blaTEM-1", "blaCTX-M-15"):
+        assert not is_critical(g), g
+
+
 def test_dedupe_mutations_unions_casing_variants_once():
     """Species tables overlap, and one table can spell the same value with a
     different casing ('Quinolone' vs 'quinolone') for the same class of the
