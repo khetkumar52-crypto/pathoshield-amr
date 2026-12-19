@@ -1232,6 +1232,28 @@ def test_bar_survives_nan_and_nonnumeric_pct():
             assert 'width:0.0%' in _bar(bad, "#123456"), (bad, _bar(bad, "#123456"))
 
 
+def test_unused_pf_species_named_in_all_note():
+    """flaw 444 regression: the bundled PointFinder database can carry a
+    species table the curated list never offers (it ships with a complete
+    plasmodium falciparum wild-type set); the all-species scan note must name
+    what sits on disk but is not offered, instead of claiming 'all' silently."""
+    import tempfile, os
+    import app
+    note = app._unused_pf_note(len(app.PF_SPECIES))
+    assert "plasmodium_falciparum" in note, note
+    assert str(len(app.PF_SPECIES)) in note
+    # a stray folder without a wild-type .fsa never counts as a species table
+    d = tempfile.mkdtemp()
+    assert app._pf_dirs_with_tables(root=d) == []
+    assert app._unused_pf_note(10, root=d) == ""
+    sp = os.path.join(d, "fakesp2"); os.makedirs(sp)
+    open(os.path.join(sp, "X.fsa"), "w").write(">x\nACGT\n")
+    note2 = app._unused_pf_note(10, root=d)
+    assert "fakesp2" in note2, note2
+    os.makedirs(os.path.join(d, "docs2"))
+    assert "docs2" not in app._unused_pf_note(10, root=d)
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1285,7 +1307,8 @@ if __name__ == "__main__":
                test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported,
                test_strand_column_neutralized_only_when_not_the_enum,
-               test_bar_survives_nan_and_nonnumeric_pct):
+               test_bar_survives_nan_and_nonnumeric_pct,
+               test_unused_pf_species_named_in_all_note):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

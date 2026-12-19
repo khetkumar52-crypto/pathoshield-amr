@@ -484,6 +484,38 @@ def _write_txt(report, meta, path):
 
 # ------------------------------------------------------------------ screening
 
+def _pf_dirs_with_tables(root=PFDB):
+    """Species directories in the bundled PointFinder database that carry at
+    least one wild-type .fsa, whatever the curated species list offers. A
+    stray folder like docs/ has no .fsa and never counts."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
+    out = []
+    for d in sorted(names):
+        p = os.path.join(root, d)
+        if os.path.isdir(p) and any(f.endswith(".fsa") for f in os.listdir(p)):
+            out.append(d)
+    return out
+
+
+def _unused_pf_note(species_count, root=PFDB):
+    """flaw 444: the bundled PointFinder database used to carry species tables
+    the curated list never offers (it shipped with a complete plasmodium
+    falciparum wild-type set), so the 'all species tables' claim was not
+    literally true and nothing told anyone. The all-species scan note now
+    names what sits on disk but is not offered."""
+    extra = [d for d in _pf_dirs_with_tables(root) if d not in PF_SPECIES]
+    if not extra:
+        return ""
+    return ("the bundled PointFinder database also carries wild-type tables for "
+            + ", ".join(extra)
+            + ", which this build does not offer as an organism choice, so "
+            "'all species tables' means the "
+            + str(species_count) + " offered species")
+
+
 def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     """Screen FASTA text; returns (results_html, report_files, runtime_text)."""
     if progress is None:              # a fresh Progress per call, never a module-level shared one
@@ -542,7 +574,8 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         point_mode_note = (f"the organism choice {species_choice!r} matched no supported "
                            "PointFinder species, so the point-mutation scan was skipped")
     else:
-        species, point_mode, point_mode_note = list(PF_SPECIES), "all", ""
+        species, point_mode = list(PF_SPECIES), "all"
+        point_mode_note = _unused_pf_note(len(species))
     progress(0.05, desc="Loading reference databases ...")
     # read BEFORE the load: a wall-clock guess cannot tell a cache hit from a
     # fast warm disk, so the flag comes from the cache itself
