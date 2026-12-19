@@ -327,8 +327,20 @@ class ReferenceDB:
     def parse_allele_name(header):
         """ResFinder header: gene_alleleNo_accession, e.g. mcr-1.1_1_KP347127.
         Returns (family, gene, accession): family is the gene WITHOUT its trailing
-        allele number (mcr-1.1 -> mcr-1, blaCTX-M-15 -> blaCTX-M); gene keeps it."""
+        allele number (mcr-1.1 -> mcr-1, blaCTX-M-15 -> blaCTX-M); gene keeps it.
+        RefSeqGene accessions carry their own underscore (blaOXA-252_1_NG_050608):
+        the old 3-part rule filed the gene as "blaOXA-252_1_NG" with accession
+        "050608", which shredded 68 shipped records into bogus one-allele
+        families (breaking the family's seed-density ranking and the same-family
+        locus merge) and printed a wrong gene name in every report."""
         parts = header.split("_")
+        if (len(parts) >= 4 and parts[-1].isdigit()
+                and re.fullmatch(r"[A-Z]{2}", parts[-2])):
+            # the last TWO parts are one underscored accession (NG_050608)
+            gene = "_".join(parts[:-3])
+            accession = parts[-2] + "_" + parts[-1]
+            family = re.sub(r"[-.]\d+$", "", gene)
+            return family, gene, accession
         if len(parts) >= 3:
             gene = "_".join(parts[:-2])
             accession = parts[-1]

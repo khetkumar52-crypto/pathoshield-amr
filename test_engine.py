@@ -1901,6 +1901,20 @@ def test_rescue_flood_cannot_bury_the_exact_locus_cluster():
     assert not any(h["call"] == "detected" and h["allele"].startswith("blaOXA-252")
                    for h in hits), [h["allele"] for h in hits]
 
+def test_parse_allele_name_ng_accession():
+    """flaw 451: RefSeqGene accessions carry their own underscore
+    (blaOXA-252_1_NG_050608); the old 3-part rule filed the gene as
+    "blaOXA-252_1_NG" with accession "050608", shredding 68 shipped records
+    into bogus one-allele families and printing a wrong gene name."""
+    fam, gene, acc = ReferenceDB.parse_allele_name("blaOXA-252_1_NG_050608")
+    assert (fam, gene, acc) == ("blaOXA", "blaOXA-252", "NG_050608"), (fam, gene, acc)
+    fam, gene, acc = ReferenceDB.parse_allele_name("Gar_1_NG_070891")
+    assert (fam, gene, acc) == ("Gar", "Gar", "NG_070891"), (fam, gene, acc)
+    # every previously-correct shape stays correct
+    assert ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127") == ("mcr-1", "mcr-1.1", "KP347127")
+    assert ReferenceDB.parse_allele_name("blaCTX-M-15_1_AY044436") == ("blaCTX-M", "blaCTX-M-15", "AY044436")
+    assert ReferenceDB.parse_allele_name("aadD_2") == ("aadD", "aadD", "")
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
