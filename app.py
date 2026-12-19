@@ -1028,9 +1028,28 @@ def render_results(r):
                    '<tr><th scope="col">Gene (species table)</th><th scope="col">Mutation</th><th scope="col">Drug class</th>'
                    '<th scope="col">Phenotype</th><th scope="col">Evidence</th><th scope="col">Notes</th>'
                    '<th scope="col">Location</th></tr>' + "".join(mrows) + "</table></div>")
+    elif r.get("point_mode") == "skipped" and r.get("point_mode_note"):
+        # the scan itself did not run (a broken PointFinder archive, or an
+        # organism choice that matched no table): name the real reason. The
+        # old fallback said "no PointFinder species table applies to this
+        # selection. Choose All species tables", which is false twice when
+        # the visitor already chose all species (the dropdown default) and
+        # when the database, not the selection, is the problem; the honest
+        # cause then only lived in the collapsed machinery note
+        mut_tbl = f'<p class="ps-note">{_esc(r["point_mode_note"])}</p>'
     elif r.get("point_stats") and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) > 0
-                                   or (r.get("mapped_genes", 0) or 0) > 0):
-        if ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0:
+                                   or (r.get("mapped_genes", 0) or 0) > 0
+                                   or ((r.get("point_stats", {}) or {}).get("tables_missing") or [])):
+        if (((r.get("point_stats", {}) or {}).get("tables_missing") or [])
+                and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) or 0) == 0
+                and ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0):
+            # the scan ran but its species tables are missing from the bundle:
+            # lead with that, not with "no species table applies", which the
+            # appended missing-tables note below would then contradict
+            mut_tbl = ('<p class="ps-note">The point-mutation scan ran, but its species table(s) '
+                       'are missing from the bundled PointFinder database (named below), so no '
+                       'wild-type gene loaded and no point mutation could be read.</p>')
+        elif ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0:
             mut_tbl = ('<p class="ps-note">No PointFinder wild-type gene mapped to this genome, '
                        'so no resistance point mutation could be read. If your isolate is not one '
                        'of the bundled PointFinder species, that is expected: the acquired-gene '
@@ -1049,9 +1068,12 @@ def render_results(r):
                           f"just not a known resistance one)."
                           if _pstats.get('codons_read_other') else "") + '</p>')
     else:
-        mut_tbl = ('<p class="ps-note">Point-mutation scan did not run: no PointFinder species '
-                   'table applies to this selection. Choose "All species tables" to scan '
-                   'chromosomal resistance markers.</p>')
+        # reached only when a species table was requested but loaded nothing
+        # readable (the skipped and missing-table cases have their own cards)
+        mut_tbl = ('<p class="ps-note">No readable PointFinder wild-type genes came out of this '
+                   'run: either no species table applies to this selection, or the bundled '
+                   'tables loaded nothing. The run details below name what was requested and '
+                   'loaded.</p>')
     pst_missing = ((r.get("point_stats", {}) or {}).get("tables_missing") or [])
     if pst_missing:
         mut_tbl += ('<p class="ps-note">Point-mutation tables were missing from the bundled '

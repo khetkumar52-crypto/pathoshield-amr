@@ -194,6 +194,49 @@ def test_prune_report_files_keeps_newest():
     assert removed == 3
     assert left == ["pathoshield_report_3.json", "pathoshield_report_4.json"]
 
+def test_point_section_reports_the_real_reason():
+    """The point-mutation section's fallback card said "no PointFinder species
+    table applies to this selection. Choose All species tables" in every case
+    where no mutations were read, which is false twice when the visitor
+    already chose all species (the dropdown default) or when the database,
+    not the selection, is the problem. A broken PointFinder archive now
+    surfaces its own skip note, a run whose species tables are missing leads
+    with the missing-tables message, and the hollow-tables fallback no longer
+    tells the reader to switch selections that cannot help."""
+    def report_for(note, mode, wt_loaded, mapped, tables_missing=()):
+        return {
+            "tool": "PathoShield 3.0.0", "generated": "2026-12-19T12:00:00+00:00",
+            "generated_human": "Sat Dec 19, 2026 12:00 UTC",
+            "source": "probe", "genome_bp": 60000, "contigs": 1,
+            "contig_lengths": [60000], "contig_lengths_capped": False,
+            "ambiguous_bases_pct": 0.0, "seconds_alleles": 0.1, "seconds_point": 0.1,
+            "seconds_index": 0.1, "seconds_db": 0.1,
+            "species_tables": ["Campylobacter jejuni / C. coli"], "point_mode": mode,
+            "point_mode_note": note, "db_cached": False,
+            "point_stats": {"wildtype_genes_loaded": wt_loaded, "genes_mapped": mapped,
+                            "genes_distinct": mapped, "tables_missing": list(tables_missing)},
+            "mapped_genes": mapped, "db_alleles_skipped": 0, "db_pheno_gaps": 0,
+            "db_pheno_blank_keys": 0, "db_pheno_dup_keys": 0,
+            "db_line": "3,212 bundled ResFinder alleles",
+            "scan": {"genome_bp_indexed": 60000},
+            "thresholds": {"min_identity": 0.9, "min_coverage": 0.9,
+                           "partial_coverage": 0.6, "min_report_identity": 0.7},
+            "references": "CGE", "citations": "CGE", "detected": [], "partial": [],
+            "low_confidence": [], "mutations": [], "critical": [], "by_class": [],
+        }
+
+    note = ("the PointFinder database could not be prepared (OSError), so the "
+            "point-mutation scan was skipped; the acquired-gene scan is unaffected")
+    h = app.render_results(report_for(note, "skipped", 0, 0))
+    assert "no PointFinder species table applies to this selection" not in h
+    assert "could not be prepared" in h
+    h = app.render_results(report_for("", "one", 0, 0, ("campylobacter",)))
+    assert "no PointFinder species table applies to this selection" not in h
+    assert "species table(s)" in h and "missing from the bundled PointFinder" in h
+    h = app.render_results(report_for("", "one", 0, 0))
+    assert "no readable pointfinder wild-type genes" in h.lower()
+
+
 def test_ensure_dbs_degrades_when_pfdb_corrupt():
     """A corrupt PointFinder archive skips the point scan; ResFinder still loads."""
     import tarfile, tempfile as tf, shutil as sh
@@ -1116,7 +1159,8 @@ if __name__ == "__main__":
                test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
                test_read_gzip_capped_refuses_bomb,
                test_gzip_cap_counts_bytes_not_chars, test_locate_payload_tolerates_stray_files,
-               test_prune_report_files_keeps_newest, test_ensure_dbs_degrades_when_pfdb_corrupt,
+               test_prune_report_files_keeps_newest, test_point_section_reports_the_real_reason,
+               test_ensure_dbs_degrades_when_pfdb_corrupt,
                test_ensure_dbs_keeps_old_db_when_swap_fails,
                test_csv_species_ref_injection_guarded,
                test_example_species_choice_wiring,
