@@ -1305,31 +1305,6 @@ def test_empty_index_short_contig_message_kept():
     assert "highly repetitive" not in html
 
 
-if __name__ == "__main__":
-    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    """Run EVERY test_* function defined in this module, in definition order.
-    The old runner named tests in a hand-maintained tuple: any test added
-    later silently never ran - 25 of 67 were skipped, including a regression
-    test that FAILS (its fixture lacked a field the readout reads) and the
-    multi-copy readout tests. Discovery here is structural: a test defined in
-    this file runs in this file, and a failing test fails the exit code."""
-    import types
-    ran, failed = [], []
-    for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
-                failed.append((name, repr(e)))
-                print(f"  FAIL {name}: {e!r}")
-    print(f"RAN {len(ran)} tests")
-    if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
-        raise SystemExit(1)
-    print("ALL PASS")
-
 
 def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
     """_align_stats read its aligned-block coords off Bio.Align numpy arrays,
@@ -1421,3 +1396,29 @@ def test_point_benign_substitution_is_counted():
     res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", seg2)]), refdb)
     assert [(m["gene"], m["change"]) for m in res2] == [("gA", "Y2C")]
     assert stats2["codons_read_other"] == 0, stats2
+
+
+if __name__ == "__main__":
+    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
+    """Run EVERY test_* function defined in this module, in definition order.
+    The old runner named tests in a hand-maintained tuple: any test added
+    later silently never ran - 25 of 67 were skipped, including a regression
+    test that FAILS (its fixture lacked a field the readout reads) and the
+    multi-copy readout tests. Discovery here is structural: a test defined in
+    this file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, repr(e)))
+                print(f"  FAIL {name}: {e!r}")
+    print(f"RAN {len(ran)} tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("ALL PASS")
