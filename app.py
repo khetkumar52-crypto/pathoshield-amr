@@ -431,9 +431,22 @@ def _write_txt(report, meta, path):
         L.append("CRITICAL PRIORITY MARKERS: " + ", ".join(h["gene"] for h in crit))
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
-        best = max(det, key=lambda h: h["identity_pct"])
+        # flaw 448: max() over identity_pct picks the FIRST row whenever a NaN
+        # sits in the list (every NaN comparison is False, so later rows never
+        # beat it), so the TXT named a wrong gene "Highest-identity call"; and
+        # a non-numeric identity raised TypeError, killing the whole export.
+        # Rank only rows whose identity is a finite number; fall back to the
+        # first row when none is, and never crash on a string value.
+        def _num_pct(v):
+            return (isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and math.isfinite(v))
+        ranked = [h for h in det if _num_pct(h.get("identity_pct"))]
+        best = max(ranked, key=lambda h: float(h["identity_pct"])) if ranked else det[0]
+        def _fmt_pct(v):
+            return ("%.2f" % float(v)) if _num_pct(v) else str(v)
         L.append("Highest-identity call: %s at %s%% identity, %s%% allele coverage"
-                 % (best["allele"], best["identity_pct"], best["coverage_pct"]))
+                 % (best["allele"], _fmt_pct(best.get("identity_pct")),
+                    _fmt_pct(best.get("coverage_pct"))))
     for c in report.get("by_class", []):
         if isinstance(c, dict):
             L.append("  %s: %s" % (c.get("drug_class", "") or "unknown class",

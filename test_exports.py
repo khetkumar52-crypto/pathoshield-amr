@@ -1297,6 +1297,33 @@ def test_json_export_survives_nan_and_infinity():
     assert not math.isnan(1.5)
 
 
+def test_txt_highest_identity_survives_nan_and_strings():
+    """flaw 448 regression: _write_txt picked the highest-identity call with
+    max(det, key=identity_pct), which silently returns the FIRST row whenever
+    a NaN sits in the list (a NaN never beats anything, so the real best was
+    never chosen) and raises TypeError on a non-numeric identity, killing the
+    whole TXT export. Rank only finite numeric identities; fall back to the
+    first row when none is."""
+    import tempfile as tf
+    rep = dict(SAMPLE, by_class=[], partial=[], low_confidence=[], mutations=[],
+               detected=[{"allele": "suspect_nan_gene", "gene": "nanGene",
+                          "identity_pct": float("nan"), "coverage_pct": 98.0},
+                         {"allele": "real_best_gene", "gene": "bestGene",
+                          "identity_pct": 99.9, "coverage_pct": 100.0}])
+    p = os.path.join(tf.mkdtemp(), "r.txt")
+    app._write_txt(rep, SAMPLE, p)
+    body = open(p, encoding="utf-8").read()
+    assert "real_best_gene at 99.90% identity" in body, body
+    # a non-numeric identity must not kill the export
+    rep2 = dict(SAMPLE, by_class=[], partial=[], low_confidence=[], mutations=[],
+                detected=[{"allele": "str_gene", "gene": "strGene",
+                           "identity_pct": "n/a", "coverage_pct": 90.0}])
+    p2 = os.path.join(tf.mkdtemp(), "r2.txt")
+    app._write_txt(rep2, SAMPLE, p2)
+    body2 = open(p2, encoding="utf-8").read()
+    assert "Highest-identity call: str_gene" in body2, body2
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1353,7 +1380,8 @@ if __name__ == "__main__":
                test_bar_survives_nan_and_nonnumeric_pct,
                test_unused_pf_species_named_in_all_note,
                test_point_rows_keep_empty_strand_cell,
-               test_json_export_survives_nan_and_infinity):
+               test_json_export_survives_nan_and_infinity,
+               test_txt_highest_identity_survives_nan_and_strings):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")
