@@ -570,6 +570,23 @@ def _unused_pf_note(species_count, root=PFDB):
             + str(species_count) + " offered species")
 
 
+def _point_scan_plan(species_choice):
+    """Turn the organism dropdown/API value into (species, point_mode, note).
+
+    A non-string value (a JSON array or object sent through the gradio API)
+    used to crash `species_choice in PF_SPECIES` with a raw TypeError
+    (unhashable type) instead of taking the honest "unrecognized" path:
+    the branch exists to tolerate bad choices, so a bad TYPE must degrade
+    the same way, not kill the screen after the databases loaded.
+    """
+    if isinstance(species_choice, str) and species_choice in PF_SPECIES:
+        return [species_choice], "one", ""
+    if species_choice:
+        return [], "skipped", (f"the organism choice {species_choice!r} matched no supported "
+                               "PointFinder species, so the point-mutation scan was skipped")
+    return list(PF_SPECIES), "all", ""
+
+
 def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     """Screen FASTA text; returns (results_html, report_files, runtime_text)."""
     if progress is None:              # a fresh Progress per call, never a module-level shared one
@@ -622,15 +639,10 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
                            "), so the point-mutation scan was skipped; the "
                            "acquired-gene scan is unaffected")
     # species choice: one table (fast), all tables (slow), or an unrecognized value (skip)
-    elif species_choice in PF_SPECIES:
-        species, point_mode, point_mode_note = [species_choice], "one", ""
-    elif species_choice:
-        species, point_mode = [], "skipped"
-        point_mode_note = (f"the organism choice {species_choice!r} matched no supported "
-                           "PointFinder species, so the point-mutation scan was skipped")
     else:
-        species, point_mode = list(PF_SPECIES), "all"
-        point_mode_note = _unused_pf_note(len(species))
+        species, point_mode, point_mode_note = _point_scan_plan(species_choice)
+        if point_mode == "all":
+            point_mode_note = _unused_pf_note(len(species))
     progress(0.05, desc="Loading reference databases ...")
     # read BEFORE the load: a wall-clock guess cannot tell a cache hit from a
     # fast warm disk, so the flag comes from the cache itself

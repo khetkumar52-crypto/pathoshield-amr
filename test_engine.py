@@ -228,6 +228,25 @@ def test_allele_kmers_short_seq():
     from pathoshield_engine import allele_kmers, K
     assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
 
+def test_point_scan_plan_bad_types():
+    """flaw 452 regression: run_screen's species branch evaluated
+    `species_choice in PF_SPECIES` unguarded, so a gradio API caller sending a
+    JSON array or object as the organism value crashed with a raw TypeError
+    (unhashable type) instead of taking the honest "unrecognized" skip path.
+    The branch exists to tolerate bad choices; a bad TYPE must degrade the
+    same way."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    plan = appmod._point_scan_plan
+    sp, mode, note = plan("escherichia_coli")
+    assert sp == ["escherichia_coli"] and mode == "one" and note == ""
+    sp, mode, note = plan("")
+    assert mode == "all" and len(sp) == len(appmod.PF_SPECIES)
+    for bad in (["escherichia_coli"], {"a": 1}, ("klebsiella",), 5, ["klebsiella"]):
+        sp, mode, note = plan(bad)
+        assert sp == [] and mode == "skipped" and "matched no supported" in note
+
 def test_is_critical_case_insensitive():
     assert is_critical("MCR-1") and is_critical("VanA") and is_critical("MECA")
 
