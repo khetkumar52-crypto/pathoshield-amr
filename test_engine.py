@@ -1398,6 +1398,66 @@ def test_point_benign_substitution_is_counted():
     assert stats2["codons_read_other"] == 0, stats2
 
 
+def test_nuc_row_ref_disagreeing_with_wildtype_reads_wildtype():
+    """A shipped table row can name a reference base its own wild-type file
+    does not hold (the bundled salmonella table carries CYS-1192 with Ref C
+    against a wild-type that holds G there). Before this fix the scan
+    compared the sample base only against the table's Ref cell: a wild-type
+    sample read G != C and fell into nucs_read_other, a bucket that claims a
+    real unexplained base change, on EVERY wild-type genome. The scan now
+    also compares against the bundled wild-type base: sample == wild-type
+    reads as wild-type, a listed resistance base still fires, and a base
+    matching neither is still honestly counted as other."""
+    import types, random
+    random.seed(6)
+    wt = "".join(random.choice("ACGT") for _ in range(400))
+    pos = 201                       # 1-based gene position
+    wt_base = wt[pos - 1]           # G here by construction? no: pinned below
+    # force the disagreement the shipped data has: table says C, file holds G
+    if wt_base == "G":
+        wt = wt[:pos - 1] + "A" + wt[pos:]
+        wt_base = "A"
+    table_ref = "C" if wt_base != "C" else "T"
+    res_nuc = "T" if table_ref != "T" else "A"
+    if res_nuc == wt_base:          # a resistance base equal to the wild-type base is degenerate
+        res_nuc = ({"A", "C", "G", "T"} - {wt_base, table_ref}).pop()
+    mut = {"gene": "gN", "acc": "gN_X1", "type": "NUC", "codon": pos,
+           "ref_nuc": table_ref, "res_nucs": [res_nuc], "class": "aminoglycoside",
+           "phenotype": "spectinomycin", "pmids": "9", "mechanism": "", "notes": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"gN": wt}},
+        mutation_tables={"test_species": [mut]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    # wild-type sample: obs == bundled wild-type base -> wild-type, NOT other
+    res, _, stats = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
+    assert res == [] and stats["nucs_read_wildtype"] == 1, (res, stats)
+    assert stats["nucs_read_other"] == 0, stats
+    # a base matching neither table nor wild-type is still counted as other
+    other = ({"A", "C", "G", "T"} - {wt_base, res_nuc, table_ref}).pop()
+    seg_other = wt[:pos - 1] + other + wt[pos:]
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", seg_other)]), refdb)
+    assert res2 == [] and stats2["nucs_read_other"] == 1, (res2, stats2)
+    # the listed resistance base still fires the call
+    seg_res = wt[:pos - 1] + res_nuc + wt[pos:]
+    res3, _, stats3 = detect_point_mutations(GenomeIndex([("c1", seg_res)]), refdb)
+    assert len(res3) == 1 and res3[0]["change"] == f"{table_ref}{pos}{res_nuc}", res3
+
+
+def test_loader_flags_shipped_salmonella_rrsD_ref_mismatch():
+    """The load-time verifier catches the one shipped inconsistency: the
+    salmonella CYS-1192 spectinomycin row names Ref C, but the bundled
+    16S-rrsD wild-type file (byte-identical to upstream PointFinder's) holds
+    G at that position. The verifier reports it by species/gene/codon and
+    leaves every consistent row silent."""
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("salmonella",))
+    mm = db.pf_nuc_ref_mismatch
+    assert len(mm) == 1, mm
+    assert "salmonella/16S-rrsD" in mm[0] and "codon 1192" in mm[0], mm
+    assert "Ref C" in mm[0] and "wild-type G" in mm[0], mm
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

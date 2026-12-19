@@ -403,6 +403,7 @@ class ReferenceDB:
         self.pf_multi_record_genes = 0
         self.pf_gene_counts = {}
         self.pf_rows_without_wt = {}
+        self.pf_nuc_ref_mismatch = []
         if not os.path.isdir(pfdb_dir):
             raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
                              "database looks missing or unpacked to the wrong place")
@@ -598,6 +599,39 @@ class ReferenceDB:
                 if (aa_rows and verified_aa * 5 >= len(aa_rows) * 4) or \
                         (nuc_rows and verified_nuc == len(nuc_rows)):
                     wts[stem] = seq_p
+            # A NUC row's Ref_nuc should match the bundled wild-type at the
+            # position the point scan actually reads (positive positions read
+            # 0-based: promo + codon - 1). A row that disagrees with its own
+            # reference allele can never be read as wild-type: the shipped
+            # salmonella table carries CYS-1192 with Ref C against a wild-type
+            # file that holds G there, so every wild-type genome scanned fell
+            # silently into nucs_read_other, a bucket that claims a real
+            # unexplained base change. Verify at load and surface the
+            # contradiction; the scan then classifies a sample base matching
+            # the bundled wild-type as wild-type.
+            nuc_by_gene = {}
+            for m in muts:
+                if m.get("type", "AA") == "NUC":
+                    nuc_by_gene.setdefault(m["gene"], []).append(m)
+            for gene, seq_g in wts.items():
+                rows_g = nuc_by_gene.get(gene)
+                if not rows_g:
+                    continue
+                m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+                promo_len = int(m_promo.group(1)) if m_promo else 0
+                for m in rows_g:
+                    codon = m["codon"]
+                    if codon == 0 or (codon < 0 and promo_len == 0):
+                        # rows the point scan never reads: skip verifying them
+                        continue
+                    wt_pos = promo_len + codon - 1 if codon > 0 else promo_len + codon
+                    if not (0 <= wt_pos < len(seq_g)):
+                        continue
+                    wt_base = seq_g[wt_pos].upper()
+                    if m["ref_nuc"] != wt_base:
+                        self.pf_nuc_ref_mismatch.append(
+                            f"{sp}/{gene} codon {codon}: table Ref "
+                            f"{m['ref_nuc']} vs wild-type {wt_base}")
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
             self.pf_gene_counts[sp] = len(wts)
@@ -1335,6 +1369,13 @@ def detect_point_mutations(genome_index, refdb):
                         if obs_nuc == m["ref_nuc"]:
                             nucs_read_wildtype += 1
                             continue
+                        if obs_nuc == seq[wt_pos].upper():
+                            # The sample matches the bundled wild-type allele at
+                            # this position even though the table's Ref cell
+                            # disagrees with that allele. The sample is
+                            # wild-type here, not an unexplained change.
+                            nucs_read_wildtype += 1
+                            continue
                         if obs_nuc not in m["res_nucs"]:
                             # a real base change the table does not list as
                             # resistance: not a call, but the reader sees why
@@ -1461,6 +1502,8 @@ def detect_point_mutations(genome_index, refdb):
         "nucs_outside_alignment": nucs_outside_alignment,
         "nucs_with_ambiguity": nucs_with_ambiguity,
         "nucs_read_other": nucs_read_other,
+        "nucs_ref_mismatch_rows": len(getattr(refdb, "pf_nuc_ref_mismatch", [])),
+        "nucs_ref_mismatch_detail": list(getattr(refdb, "pf_nuc_ref_mismatch", []))[:10],
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }

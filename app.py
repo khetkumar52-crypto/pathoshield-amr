@@ -1174,6 +1174,12 @@ def render_results(r):
                          f" {pst.get('nucs_read_other', 0)} carried a base change the table does not list as resistance."
                          if (pst.get('nucs_read_wildtype') or pst.get('nucs_outside_alignment')
                              or pst.get('nucs_with_ambiguity') or pst.get('nucs_read_other')) else "")
+                      + (f" {pst.get('nucs_ref_mismatch_rows', 0)} shipped table row(s) name a reference base"
+                         f" their own wild-type file does not hold"
+                         + (f" ({_esc('; '.join(pst.get('nucs_ref_mismatch_detail', []) or []))})"
+                            if pst.get('nucs_ref_mismatch_detail') else "")
+                         + "; a sample matching the wild-type allele there reads as wild-type."
+                         if pst.get('nucs_ref_mismatch_rows') else "")
                       + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):
