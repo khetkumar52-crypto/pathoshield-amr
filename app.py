@@ -573,6 +573,17 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
             if pct_amb >= 1:
                 _why = (f"{pct_amb:.1f}% of the {total_bp:,} bases are ambiguous "
                         "(N and IUPAC codes)")
+            elif any(len(s) >= 15 for _, s in contigs):
+                # flaw 429: a long UNAMBIGUOUS contig can still empty the index:
+                # a homopolymer (AAAA...) or a two-letter repeat (ATATAT...)
+                # yields only a few distinct 15-letter windows, each lighting up
+                # far more genome positions than MAX_POS_PER_KMER, so every
+                # seed is dropped as low-complexity noise. The old card blamed
+                # short contigs here, which was false for a 600bp poly-A file.
+                _why = ("the sequence is highly repetitive (runs of the same or "
+                        "two alternating letters), so its few distinct 15-letter "
+                        "windows light up too many positions and are all skipped "
+                        "as low-complexity seeds")
             else:
                 _why = (f"every one of the {len(contigs)} contigs is shorter than "
                         f"the 15-base seed length")

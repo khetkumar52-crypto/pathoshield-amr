@@ -1279,6 +1279,32 @@ def test_promoter_gene_frame_shifted_readout_fires_call():
                 and m["codon"] == row["codon"]]
 
 
+
+def test_empty_index_homopolymer_message_is_truthful():
+    """flaw 429: a 600bp all-A (or all-AT) contig empties the index because its
+    few distinct 15-letter windows each light up hundreds of positions and are
+    dropped as low-complexity noise, yet the old card blamed 'every contig is
+    shorter than the 15-base seed length' - false, the contig is 600bp. The
+    card now names the real cause when a long unambiguous contig is present."""
+    import app as appmod
+    html = appmod.run_screen(">polyA\n" + "A" * 600, "Escherichia coli")[0]
+    assert "highly repetitive" in html, html[:400]
+    assert "shorter than the 15-base" not in html
+    html2 = appmod.run_screen(">polyT\n" + "T" * 600, "Escherichia coli")[0]
+    assert "highly repetitive" in html2, html2[:400]
+
+
+def test_empty_index_short_contig_message_kept():
+    """flaw 429: sub-15bp contigs still get the short-contig branch: 40 contigs
+    of 14bp pass the 500bp total floor, so the index is empty for the SHORT
+    reason and the message must say exactly that."""
+    import app as appmod
+    fa = "\n".join(">c%d\nACGTACGTACGTAC" % i for i in range(40))
+    html = appmod.run_screen(fa, "Escherichia coli")[0]
+    assert "shorter than the 15-base seed length" in html, html[:400]
+    assert "highly repetitive" not in html
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
