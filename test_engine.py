@@ -228,6 +228,23 @@ def test_allele_kmers_short_seq():
     from pathoshield_engine import allele_kmers, K
     assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
 
+def test_pf_allele_resolved_hyphen_accession():
+    """flaw 454 regression: the shipped campylobacter table spells one gyrA_2
+    row's accession "gyrA_2-CP035927.1" (hyphen) where the wild-type record is
+    "gyrA_2_CP035927.1" (underscore). The exact match missed it, so that row
+    (codon 85 D->Y, a quinolone marker) was verified and read against gyrA_1's
+    wild type -- the exact wrong-allele failure the allele-resolved keys were
+    built to kill, resurrected by one character. The match now also accepts
+    the hyphen/underscore-swapped spelling (records of one gene never differ
+    by only that separator)."""
+    refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["campylobacter"])
+    wts = refdb.species_tables["campylobacter"]
+    assert "gyrA@gyrA_2_CP035927.1" in wts
+    keyed = {m.get("acc"): m.get("wt_key") for m in refdb.mutation_tables["campylobacter"]
+             if m.get("acc", "").startswith("gyrA_2")}
+    assert keyed.get("gyrA_2_CP035927.1") == "gyrA@gyrA_2_CP035927.1"
+    assert keyed.get("gyrA_2-CP035927.1") == "gyrA@gyrA_2_CP035927.1"
+
 def test_paste_path_size_cap():
     """flaw 453 regression: the upload path caps the file (40 MB) and its
     decompressed content (200 MB), but a PASTED string arrived uncapped, so a

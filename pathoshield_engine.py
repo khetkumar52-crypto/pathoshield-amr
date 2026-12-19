@@ -653,7 +653,16 @@ class ReferenceDB:
                 if not a or not recs_g:
                     continue
                 for name, seq_r in recs_g[1:]:
-                    if name == a:
+                    # the shipped campylobacter table spells one gyrA_2 row's
+                    # accession "gyrA_2-CP035927.1" (hyphen) where the WT record
+                    # is "gyrA_2_CP035927.1" (underscore): the exact match
+                    # missed it, so that row (codon 85 D->Y, a quinolone
+                    # marker) read against gyrA_1's wild type -- the exact
+                    # wrong-allele failure the allele-resolved keys were built
+                    # to kill. Hyphen/underscore are the same separator in
+                    # this position, so the match also accepts the swapped
+                    # spelling; records of ONE gene never differ by only that.
+                    if name == a or name == a.replace("-", "_") or a == name.replace("-", "_"):
                         key = f"{m['gene']}@{name}"
                         m["wt_key"] = key
                         wts[key] = seq_r
