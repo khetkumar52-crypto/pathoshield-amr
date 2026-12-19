@@ -1548,6 +1548,21 @@ CARBAPENEM_OXA = {"blaOXA-48", "blaOXA-181", "blaOXA-232", "blaOXA-231",
                   "blaOXA-244", "blaOXA-245", "blaOXA-439", "blaOXA-483",
                   "blaOXA-23", "blaOXA-58"}
 CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
+# the bundled phenotype table is the ground truth for carbapenemase evidence:
+# 129 shipped alleles outside the curated name list (blaSME, blaSPM, blaGIM,
+# blaIND, blaIMI, blaBIC, blaBKC, blaGOB, the OXA-24-like/OXA-51-like/
+# OXA-58-like Acinetobacter families, ...) carry phenotype rows that name a
+# carbapenem drug, and every one of them screened without the CRITICAL badge
+CARBAPENEM_PHENO_DRUGS = ("imipenem", "meropenem", "ertapenem", "doripenem")
+
+
+def phenotype_names_carbapenem(phenotype):
+    """True when an allele's phenotype row names a carbapenem drug: the bundled
+    database's Phenotype column asserts the drugs the allele confers resistance
+    to, so such a row IS carbapenemase evidence even when the gene name sits
+    outside the curated CARBAPENEM_OXA / prefix list."""
+    p = (phenotype or "").lower()
+    return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
 
 def is_critical(gene):
     """True for WHO critical-priority markers: carbapenemases and colistin genes,
@@ -1709,7 +1724,12 @@ def interpret(hits, mutations):
     detected = [_report_coords(h) for h in hits if h["call"] == "detected"]
     partial = [_report_coords(h) for h in hits if h["call"] == "partial"]
     low = [_report_coords(h) for h in hits if h["call"] == "low-confidence"]
-    crit = [h for h in detected if is_critical(h["gene"])]
+    # the curated gene list is not the only carbapenemase evidence: the
+    # allele's own phenotype row naming a carbapenem drug is the bundled
+    # database's assertion that the allele confers carbapenem resistance, so
+    # it earns the badge even when the gene family is outside the curated list
+    crit = [h for h in detected if is_critical(h["gene"])
+            or phenotype_names_carbapenem(h.get("phenotype"))]
     lines = []
     by_class = defaultdict(list)
     class_display = {}

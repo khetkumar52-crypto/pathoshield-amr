@@ -5,7 +5,8 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_alleles,
                                 detect_point_mutations, dedupe_mutations, interpret,
-                                revcomp, is_critical, PATHOSHIELD_VERSION)
+                                revcomp, is_critical, phenotype_names_carbapenem,
+                                interpret, PATHOSHIELD_VERSION)
 
 def test_revcomp():
     assert revcomp("ACGTN") == "NACGT"
@@ -657,6 +658,62 @@ def test_critical_covers_db_homolog_and_family_spellings():
     for g in ("mecI", "mecR1", "blaOXA-1", "vanC", "vanE", "tet(M)",
               "blaTEM-1", "blaCTX-M-15"):
         assert not is_critical(g), g
+
+
+def test_carbapenem_phenotype_earns_critical_badge():
+    """The curated is_critical name list covers NDM/KPC/VIM/IMP and a few OXA
+    families, but the bundled database ships 129 more alleles whose phenotype
+    rows name a carbapenem drug (blaSME, blaSPM, blaGIM, blaIND, blaIMI,
+    blaBIC, blaBKC, blaGOB, the OXA-24-like/OXA-51-like/OXA-58-like
+    Acinetobacter families...). interpret() used to badge on the gene name
+    alone, so a screen detecting one of them printed the "none of the
+    critical-priority markers" verdict right above a gene table whose own
+    phenotype column said Imipenem. The row's phenotype is the database's
+    own assertion of what the allele confers, so it is carbapenemase
+    evidence too."""
+    assert phenotype_names_carbapenem("Imipenem, Meropenem")
+    assert phenotype_names_carbapenem("Amoxicillin, Ampicillin, Ertapenem")
+    assert phenotype_names_carbapenem("imipenem+cilastatin")
+    assert not phenotype_names_carbapenem("Amoxicillin, Ampicillin")
+    assert not phenotype_names_carbapenem("Unknown Beta-lactam")
+    assert not phenotype_names_carbapenem("")
+    assert not phenotype_names_carbapenem(None)
+    hit = {"call": "detected", "gene": "blaSME-1", "allele": "blaSME-1_1_X",
+           "identity_pct": 99.0, "coverage_pct": 100.0,
+           "drug_class": "Beta-lactam", "phenotype": "Imipenem, Meropenem",
+           "contig": "c1", "start": 100, "end": 800, "strand": "+"}
+    clean = dict(hit, gene="blaTEM-1", allele="blaTEM-1_1_Y",
+                 phenotype="Ampicillin", start=2000, end=2600)
+    rep = interpret([hit, clean], [])
+    assert [h["gene"] for h in rep["critical"]] == ["blaSME-1"], rep["critical"]
+
+
+def test_no_shipped_carbapenem_phenotype_allele_escapes_critical():
+    """Pinned over the real bundled database: flaws 435 and 436 fixed the
+    class of escape where a shipped carbapenemase allele screens without the
+    CRITICAL badge. The DB's carbapenem corpus (phenotype rows naming a
+    carbapenem drug) must stay badge-worthy through both routes, and the
+    interpret() wiring must be exercised by real shipped names whose gene
+    sits outside the curated list, so the badge comes from the row itself."""
+    db = ReferenceDB("refdb", "pfdb")
+    carb = [a for a in db.alleles
+            if phenotype_names_carbapenem(
+                db.phenotypes.get(a["name"], {}).get("phenotype", ""))]
+    assert len(carb) >= 100, (
+        f"the bundled carbapenem corpus shrank to {len(carb)} alleles; the "
+        "critical-badge pin needs re-anchoring")
+    outside = [a for a in carb if not is_critical(a["gene"])]
+    assert outside, ("no shipped carbapenem allele exercises the phenotype "
+                     "route; the corpus or the gene list changed")
+    step = max(1, len(outside) // 5)
+    for a in outside[::step][:5]:
+        hit = {"call": "detected", "gene": a["gene"], "allele": a["name"],
+               "identity_pct": 99.0, "coverage_pct": 100.0,
+               "drug_class": "Beta-lactam",
+               "phenotype": db.phenotypes[a["name"]]["phenotype"],
+               "contig": "c1", "start": 100, "end": 800, "strand": "+"}
+        rep = interpret([hit], [])
+        assert rep["critical"], f"{a['name']} screened badge-less through interpret()"
 
 
 def test_dedupe_mutations_unions_casing_variants_once():
