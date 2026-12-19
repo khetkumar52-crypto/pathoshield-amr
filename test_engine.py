@@ -1807,6 +1807,52 @@ def test_loader_rejects_nuc_codon_zero_rows_and_scan_never_fires_them():
         assert stats["codons_zero_codon_rows"] == 0, stats
 
 
+def test_truncated_refdb_fails_loud_not_silent_clean():
+    """flaw 445 regression: the phenotype table is the database's own manifest.
+    A refdb that lost some allele .fsa files (a truncated download or
+    extraction) still passed the swap's completeness check, which only demands
+    at least one .fsa, booted the fast path forever, and every screen then
+    scanned a skeleton database: the missing genes silently left the panel and
+    a sample could screen "clean" while its resistance genes were never looked
+    for. On a FULL load a phenotype family with no allele file must refuse the
+    screen instead. (A restricted include_classes load legitimately skips
+    files, so only the full load checks.)"""
+    import tempfile
+    def build(dirpath, families):
+        os.makedirs(dirpath)
+        with open(os.path.join(dirpath, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+            for fam in families:
+                fh.write(f"{fam}_1_X1\tAminoglycoside\tres\tmech\t1\n")
+        with open(os.path.join(dirpath, "aminoglycoside.fsa"), "w") as fh:
+            for fam in families:
+                fh.write(f">{fam}_1_X1\n" + "ACGT" * 60 + "\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        # healthy: every phenotype family has its allele file -> loads fine
+        ok = os.path.join(tmp, "ok")
+        build(ok, ["aadD"])
+        r = ReferenceDB(refdb_dir=ok, pfdb_dir="pfdb")
+        assert r.n_alleles == 1
+        # truncated: the manifest promises aadD AND ant2 but only aadD survives
+        bad = os.path.join(tmp, "bad")
+        os.makedirs(bad)
+        with open(os.path.join(bad, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+            fh.write("aadD_1_X1\tAminoglycoside\tres\tmech\t1\n")
+            fh.write("ant2ia_1_X2\tAminoglycoside\tres\tmech\t2\n")
+        with open(os.path.join(bad, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        try:
+            ReferenceDB(refdb_dir=bad, pfdb_dir="pfdb")
+        except ValueError as e:
+            assert "ant2ia" in str(e) and "truncated" in str(e), e
+        else:
+            raise AssertionError("a truncated refdb loaded silently and would screen clean")
+        # a restricted load skips files legitimately: no stranded-family refusal
+        r2 = ReferenceDB(refdb_dir=bad, pfdb_dir="pfdb", include_classes={"aminoglycoside"})
+        assert r2.n_alleles == 1
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

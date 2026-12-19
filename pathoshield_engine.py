@@ -392,6 +392,32 @@ class ReferenceDB:
                 f"{refdb_dir} contains no allele .fsa files: the ResFinder database "
                 "looks hollow (a phenotype manifest without the allele sequences), "
                 "so nothing can be screened. Re-extract the bundled refdb archive.")
+        if include_classes is None and self.phenotypes:
+            # flaw 445: the phenotype table is the database's own manifest of
+            # what the screen can call. A truncated refdb (a download or
+            # extraction that lost some allele .fsa files but kept
+            # phenotypes.txt) still passed the swap's completeness check
+            # (it only demands at least one .fsa), booted the fast path
+            # forever, and every screen then scanned a skeleton database:
+            # genes whose files went missing silently left the panel and a
+            # sample could screen "clean" while its resistance genes were
+            # simply never looked for. On the shipped database the coverage
+            # is exact (3212 phenotype families, 3212 allele families, zero
+            # strays), so on a FULL load any stranded family means a broken
+            # database; the screen must refuse rather than lie. A restricted
+            # load (include_classes) legitimately skips files, so the check
+            # applies only when the whole database is read.
+            pheno_fams = {self.parse_allele_name(k)[0] for k in self.phenotypes}
+            allele_fams = {a["family"] for a in self.alleles}
+            stranded = sorted(pheno_fams - allele_fams)
+            if stranded:
+                raise ValueError(
+                    f"{refdb_dir} is missing the allele files for {len(stranded)} gene "
+                    f"families its own phenotype table lists (for example "
+                    f"{', '.join(stranded[:3])}): the ResFinder database looks "
+                    "truncated, so every screen would silently miss those resistance "
+                    "genes and report a falsely clean profile. Re-extract the bundled "
+                    "refdb archive.")
         self.n_alleles = len(self.alleles)
         self.pheno_rows_skipped_blank_key = n_pheno_rows_blank_key
         self.pheno_rows_dup_key = n_pheno_rows_dup_key
