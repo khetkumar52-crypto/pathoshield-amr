@@ -1624,14 +1624,44 @@ def split_drug_classes(cls):
     callers turn into the "unknown" bucket."""
     return [c.strip() for c in re.split(r",\s*", cls or "") if c.strip()]
 
+def _report_coords(row):
+    """A copy of a result row with its coordinates in the 1-based inclusive
+    convention every genomic reader assumes (BLAST hit tables, VCF, GFF, IGV).
+
+    The engine works internally in 0-based half-open coordinates [start, end)
+    (see _align_in_region): convenient for slicing, but emitting them bare into
+    a report whose columns are named "start"/"end" made every position read one
+    base early and the "end" exclude the last base: a mutation living at 1-based
+    position 101 was reported as 100. The conversion is one arithmetic step, and
+    it is applied HERE, at the single boundary where detector rows become
+    report rows, so every internal consumer (_dedupe_loci's overlap arithmetic,
+    the region-exclusion bookkeeping) keeps the raw 0-based numbers it was
+    written against. start gains +1, end stays: [a, b) in 0-based half-open is
+    exactly [a+1, b] in 1-based inclusive, for both strands, because t0/t1 and
+    the gene mappings are already forward-strand spans. codon_start gains +1
+    the same way (codon_end is already the inclusive last base of the span).
+    Rows whose coordinates are missing or not integers pass through untouched:
+    the display layer already renders those as "?", and guessing a shift on a
+    half-row would corrupt the few rows that legitimately carry no locus."""
+    out = dict(row)
+    for key in ("start", "codon_start"):
+        s = out.get(key)
+        if isinstance(s, int) and not isinstance(s, bool):
+            out[key] = s + 1
+    return out
+
+
 def interpret(hits, mutations):
     """Bucket detector output into detected/partial/low-confidence/critical plus a
     drug-class summary. UI-neutral: no rendering, only report structure.
     Mutations come out sorted by (gene, codon, change); a class with no usable
-    drug_class string falls back to "unknown" rather than leaking phenotype text."""
-    detected = [h for h in hits if h["call"] == "detected"]
-    partial = [h for h in hits if h["call"] == "partial"]
-    low = [h for h in hits if h["call"] == "low-confidence"]
+    drug_class string falls back to "unknown" rather than leaking phenotype text.
+    Every row is a copy carrying 1-based inclusive coordinates (see
+    _report_coords): the CSV, TXT, HTML and JSON readers all consume these, and
+    none of them re-derives a span from the internal 0-based numbers."""
+    detected = [_report_coords(h) for h in hits if h["call"] == "detected"]
+    partial = [_report_coords(h) for h in hits if h["call"] == "partial"]
+    low = [_report_coords(h) for h in hits if h["call"] == "low-confidence"]
     crit = [h for h in detected if is_critical(h["gene"])]
     lines = []
     by_class = defaultdict(list)
@@ -1655,7 +1685,8 @@ def interpret(hits, mutations):
         drugs = sorted(seen_d.values(), key=str.lower)
         genes = sorted({h["gene"] for h in hs})
         lines.append({"drug_class": class_display[key], "drugs": drugs, "genes": genes})
-    mutations = sorted(mutations, key=lambda m: (m.get("gene", ""), m.get("codon", 0),
-                                                 m.get("change", "")))
+    mutations = sorted((_report_coords(m) for m in mutations),
+                       key=lambda m: (m.get("gene", ""), m.get("codon", 0),
+                                      m.get("change", "")))
     return {"detected": detected, "partial": partial, "critical": crit,
             "low_confidence": low, "by_class": lines, "mutations": mutations}

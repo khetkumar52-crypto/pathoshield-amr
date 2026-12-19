@@ -1458,6 +1458,49 @@ def test_loader_flags_shipped_salmonella_rrsD_ref_mismatch():
     assert "Ref C" in mm[0] and "wild-type G" in mm[0], mm
 
 
+
+def test_interpret_reports_1based_inclusive_coordinates():
+    """Detector rows carry internal 0-based half-open coordinates [start, end);
+    interpret is the single boundary where they become report rows, and the
+    report must speak the convention every genomic reader assumes (BLAST hit
+    tables, VCF, GFF, IGV: 1-based inclusive). A hit at internal [99, 200) is
+    bases 100..200, so the report must say start=100, end=200; a codon at
+    internal [246, 249) is bases 247..249, so codon_start=247, codon_end=249.
+    Before this fix the bare 0-based numbers shipped to the CSV/HTML/JSON, so
+    every reported position was off by one and the end excluded its last base.
+    start==end on a single-base row is the 1-based way to say "exactly this
+    base"; both strands convert the same because the engine's spans are already
+    forward-strand. The caller's own dicts must stay untouched: the conversion
+    happens on copies, so nothing downstream of detect_alleles sees shifted
+    numbers it did not ask for."""
+    hits = [{"gene": "gyrA", "allele": "gyrA_1_X", "accession": "X",
+             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
+             "mechanism": "", "pmids": "", "identity_pct": 99.0,
+             "coverage_pct": 100.0, "contig": "c1", "start": 99, "end": 200,
+             "strand": "+", "call": "detected"},
+            {"gene": "parC", "allele": "parC_1_X", "accession": "X",
+             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
+             "mechanism": "", "pmids": "", "identity_pct": 92.0,
+             "coverage_pct": 70.0, "contig": "c1", "start": 500, "end": 600,
+             "strand": "-", "call": "low-confidence"}]
+    muts = [{"gene": "gyrA", "codon": 83, "change": "S83L",
+             "species_ref": "e. coli", "gene_ref": "gyrA_wt",
+             "identity_pct": 99.0, "coverage_pct": 100.0,
+             "start": 99, "end": 200, "codon_start": 246, "codon_end": 249,
+             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
+             "mechanism": "", "pmids": "", "notes": "", "contig": "c1",
+             "strand": "-", "call": "detected"}]
+    rep = interpret(hits, muts)
+    d = rep["detected"][0]
+    assert d["start"] == 100 and d["end"] == 200, d
+    lc = rep["low_confidence"][0]
+    assert lc["start"] == 501 and lc["end"] == 600, lc
+    m = rep["mutations"][0]
+    assert m["start"] == 100 and m["end"] == 200, m
+    assert m["codon_start"] == 247 and m["codon_end"] == 249, m
+    # the caller's own dicts stay 0-based: the conversion happens on copies
+    assert hits[0]["start"] == 99 and muts[0]["codon_start"] == 246
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
