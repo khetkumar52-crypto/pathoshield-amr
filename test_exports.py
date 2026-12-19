@@ -1217,6 +1217,21 @@ def test_strand_column_neutralized_only_when_not_the_enum():
         assert out != evil and not out[:1] in ("=", "+", "@", "\t"), (evil, out)
 
 
+def test_bar_survives_nan_and_nonnumeric_pct():
+    """flaw 443 regression: _bar clamped with float(pct) directly, so a NaN
+    slipped both clamps (nan < 100.0 is False) and rendered as a full 100%
+    bar, and a text value crashed the whole results page."""
+    from app import _bar
+    out = _bar(float("nan"), "#123456")
+    assert "100.0%" not in out, out
+    assert out.startswith('<div class="ps-bar"') and 'width:0.0%' in out, out
+    for bad in (None, "abc", [1], "99.9"):
+        if bad == "99.9":
+            assert "99.9%" in _bar(bad, "#123456")     # a numeric string is fine
+        else:
+            assert 'width:0.0%' in _bar(bad, "#123456"), (bad, _bar(bad, "#123456"))
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1269,7 +1284,8 @@ if __name__ == "__main__":
                test_upload_name_tolerates_payload_shapes,
                test_ensure_dbs_concurrent_swap_is_serialized,
                test_identical_multicopy_loci_both_reported,
-               test_strand_column_neutralized_only_when_not_the_enum):
+               test_strand_column_neutralized_only_when_not_the_enum,
+               test_bar_survives_nan_and_nonnumeric_pct):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

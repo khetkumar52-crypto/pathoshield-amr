@@ -837,7 +837,17 @@ CSS = """
 def _bar(pct, color):
     """A clamped percentage bar with an accessible label; the number is shown
     inside the fill so the bar stays readable without hover."""
-    pct = max(0.0, min(100.0, float(pct)))
+    # a corrupted reference-table value (NaN, or text where a number should
+    # be) must not take the results page down or dress itself up as a full
+    # bar: float("nan") passes both clamps (nan < 100.0 is False) and used to
+    # render as 100.0%, the most confident bar in the report
+    try:
+        pct = float(pct)
+    except (TypeError, ValueError):
+        pct = 0.0
+    if pct != pct:                        # NaN
+        pct = 0.0
+    pct = max(0.0, min(100.0, pct))
     shown = round(pct, 1)
     return (f'<div class="ps-bar" role="img" aria-label="{shown:.1f}% bar">'
             f'<div class="ps-bar-fill" style="width:{shown:.1f}%;'
