@@ -1193,6 +1193,30 @@ def test_identical_multicopy_loci_both_reported():
 
 
 
+def test_strand_column_neutralized_only_when_not_the_enum():
+    """flaw 442 regression: the CSV writer left the strand column raw on the
+    assumption it is always the engine's enum "+" or "-"; any other value in
+    that column (a corrupted reference row, a future caller) is untrusted
+    free text and must be neutralized like the other text columns."""
+    from app import _write_csv
+    import tempfile, os, csv
+    def rep(strand):
+        return {"detected":[{"gene":"g","allele":"a","identity_pct":99.0,"coverage_pct":100.0,
+          "drug_class":"d","phenotype":"R","mechanism":"m","pmids":[],"contig":"c1",
+          "start":1,"end":2,"strand":strand}],"partial":[],"low_confidence":[],"mutations":[]}
+    def cells(strand):
+        path = os.path.join(tempfile.mkdtemp(), "t.csv")
+        _write_csv(rep(strand), {}, path)
+        return list(csv.reader(open(path, newline="", encoding="utf-8-sig")))
+    # the engine's real enum values stay raw so minus-strand rows stay intact
+    assert cells("+")[1][15] == "+"
+    assert cells("-")[1][15] == "-"
+    # anything else in that column is untrusted free text and gets neutralized
+    for evil in ("=cmd|' /C calc'!A0", "+HYPERLINK(\"http://x\",\"y\")", "@x", "\tx"):
+        out = cells(evil)[1][15]
+        assert out != evil and not out[:1] in ("=", "+", "@", "\t"), (evil, out)
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1244,7 +1268,8 @@ if __name__ == "__main__":
                test_unindexable_input_fails_loudly,
                test_upload_name_tolerates_payload_shapes,
                test_ensure_dbs_concurrent_swap_is_serialized,
-               test_identical_multicopy_loci_both_reported):
+               test_identical_multicopy_loci_both_reported,
+               test_strand_column_neutralized_only_when_not_the_enum):
         fn()
         print(f"  PASS {fn.__name__}")
     print("EXPORTS PASS")

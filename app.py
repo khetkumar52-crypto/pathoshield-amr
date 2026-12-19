@@ -366,9 +366,19 @@ def _write_csv(report, meta, path):
         # content: it gets the same injection guard as every other text column
         TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10, 16)
 
+        # strand (col 15) is the engine's enum "+" or "-", so it stays raw;
+        # anything else in that column (a corrupted reference row, a future
+        # caller) is free text from an untrusted source and gets neutralized
         def guarded(row):
-            return [str(_csv_safe(c)) if i in TEXT_COLS else str(c)
-                    for i, c in enumerate(row)]
+            out = []
+            for i, c in enumerate(row):
+                if i in TEXT_COLS:
+                    out.append(str(_csv_safe(c)))
+                elif i == 15 and str(c) not in ("+", "-"):
+                    out.append("'" + str(c))
+                else:
+                    out.append(str(c))
+            return out
         for call, group in (("detected", report.get("detected", [])),
                             ("partial", report.get("partial", [])),
                             # the TXT summary points readers at the CSV for the
