@@ -559,6 +559,8 @@ class ReferenceDB:
         self.pf_gene_counts = {}
         self.pf_rows_without_wt = {}
         self.pf_nuc_ref_mismatch = []
+        # flaw 478: same check for amino-acid rows
+        self.pf_aa_ref_mismatch = []
         if not os.path.isdir(pfdb_dir):
             raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
                              "database looks missing or unpacked to the wrong place")
@@ -871,6 +873,45 @@ class ReferenceDB:
                         self.pf_nuc_ref_mismatch.append(
                             f"{sp}/{gene} codon {codon}: table Ref "
                             f"{m['ref_nuc']} vs wild-type {wt_base}")
+            # flaw 478: the amino-acid rows get the same check the NUC rows
+            # got above. A shipped AA row whose Ref_codon does not match the
+            # bundled wild-type codon it names can never be read as wild-type,
+            # so every clean wild-type genome scanned fell silently into
+            # codons_read_other, the bucket that claims a real unexplained
+            # substitution. Klebsiella's ompK36 alone carries seven such rows
+            # (codons 49/183/184/260/354 name D/G/A/A/S against a wild type
+            # that translates N/A/T/Y/V) and acrR 197 another (ref L against
+            # wild-type F). Verify at load and surface the contradiction; the
+            # scan then classifies a sample codon matching the bundled
+            # wild-type as wild-type.
+            aa_by_key = {}
+            for m in muts:
+                if m.get("type", "AA") == "AA":
+                    aa_by_key.setdefault(m.get("wt_key", m["gene"]), []).append(m)
+            for gene, seq_g in wts.items():
+                rows_g = aa_by_key.get(gene)
+                if not rows_g:
+                    continue
+                m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+                promo_len = int(m_promo.group(1)) if m_promo else 0
+                for m in rows_g:
+                    codon = m["codon"]
+                    if codon <= 0:
+                        # the scan reads positive codons only: negative codons
+                        # are promoter-relative NUC positions, codon 0 never
+                        continue
+                    start = promo_len + (codon - 1) * 3
+                    if not (0 <= start and start + 3 <= len(seq_g)):
+                        continue
+                    wt_codon = seq_g[start:start + 3].upper()
+                    if any(c not in "ACGT" for c in wt_codon):
+                        # an ambiguous wild-type base verifies nothing
+                        continue
+                    wt_aa = str(Seq(wt_codon).translate())
+                    if m["ref_aa"] != wt_aa:
+                        self.pf_aa_ref_mismatch.append(
+                            f"{sp}/{gene} codon {codon}: table ref "
+                            f"{m['ref_aa']} vs wild-type {wt_aa}")
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
             self.pf_gene_counts[sp] = len(wts)
@@ -1915,6 +1956,13 @@ def detect_point_mutations(genome_index, refdb):
                     if obs_aa == m["ref_aa"]:
                         codons_read_wildtype += 1
                         continue
+                    if obs_aa == str(Seq(seq[wt_codon_start:wt_codon_start + 3].upper()).translate()):
+                        # flaw 478: the AA branch of the NUC rule above. The
+                        # sample matches the bundled wild-type codon even
+                        # though the table's Ref cell disagrees with that
+                        # codon: wild-type here, not an unexplained change.
+                        codons_read_wildtype += 1
+                        continue
                     if obs_aa == "*":
                         codons_read_stop += 1   # premature stop: never a resistance call, but say it happened
                     elif obs_aa not in m["res_list"]:
@@ -1998,6 +2046,8 @@ def detect_point_mutations(genome_index, refdb):
         "nucs_read_other": nucs_read_other,
         "nucs_ref_mismatch_rows": len(getattr(refdb, "pf_nuc_ref_mismatch", [])),
         "nucs_ref_mismatch_detail": list(getattr(refdb, "pf_nuc_ref_mismatch", []))[:10],
+        "aa_ref_mismatch_rows": len(getattr(refdb, "pf_aa_ref_mismatch", [])),
+        "aa_ref_mismatch_detail": list(getattr(refdb, "pf_aa_ref_mismatch", []))[:10],
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }

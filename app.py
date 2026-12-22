@@ -1433,6 +1433,12 @@ def render_results(r):
                             if pst.get('nucs_ref_mismatch_detail') else "")
                          + "; a sample matching the wild-type allele there reads as wild-type."
                          if pst.get('nucs_ref_mismatch_rows') else "")
+                      + (f" {pst.get('aa_ref_mismatch_rows', 0)} shipped table row(s) name a reference amino acid"
+                         f" their own wild-type codon does not translate to"
+                         + (f" ({_esc('; '.join(pst.get('aa_ref_mismatch_detail', []) or []))})"
+                            if pst.get('aa_ref_mismatch_detail') else "")
+                         + "; a sample matching the wild-type codon there reads as wild-type."
+                         if pst.get('aa_ref_mismatch_rows') else "")
                       + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):

@@ -2462,6 +2462,45 @@ def test_render_results_low_confidence_only_not_susceptible():
     assert "susceptible profile at the genotype level" in html
 
 
+
+def test_loader_flags_shipped_klebsiella_aa_ref_mismatch():
+    """The AA branch of the load-time ref verifier (flaw 478). The shipped
+    klebsiella table names reference amino acids its own wild-type files do
+    not translate to: ompK36 codons 49/183/184/260/354 say D/G/A/A/S against
+    a wild type that translates N/A/T/Y/V (seven rows - 183 and 184 are
+    doubled), and one acrR 197 row says ref L against wild-type F. The
+    verifier reports each by species/gene/codon; the consistent acrR row
+    (ref F, the wild type) stays silent."""
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
+    mm = db.pf_aa_ref_mismatch
+    omp = [m for m in mm if "ompK36" in m]
+    assert len(omp) == 7, mm
+    assert any("ompK36 codon 183: table ref G vs wild-type A" in m for m in omp), mm
+    assert any("ompK36 codon 354: table ref S vs wild-type V" in m for m in omp), mm
+    assert any("acrR codon 197: table ref L vs wild-type F" in m for m in mm), mm
+    assert not any("table ref F" in m for m in mm), mm
+
+
+def test_wt_only_klebsiella_reads_wildtype_not_other():
+    """A genome carrying the bundled wild-type ompK36 and acrR exactly must
+    read every annotated codon as wild-type. Before flaw 478 the eight rows
+    whose Ref cell contradicts the bundled wild-type fell into
+    codons_read_other, the bucket that tells the reader a real unexplained
+    substitution happened - the AA twin of the nucs_read_other flaw the NUC
+    branch already fixed."""
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
+    wts = db.species_tables["klebsiella"]
+    import random
+    random.seed(3)
+    junk = "".join(random.choice("ACGT") for _ in range(400))
+    contigs = [("c1", junk + wts["ompK36"] + junk),
+               ("c2", junk + wts["acrR"] + junk)]
+    res, mapped, stats = detect_point_mutations(GenomeIndex(contigs), db)
+    assert res == [], res
+    assert stats["codons_read_other"] == 0, stats
+    assert stats["codons_read_wildtype"] == 54, stats
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
