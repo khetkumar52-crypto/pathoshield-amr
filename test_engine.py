@@ -389,11 +389,17 @@ def test_pf_negative_codon_reclassified_as_nuc():
     assert refdb.pf_nuc_ref_mismatch == [
         "neisseria_gonorrhoeae/rpsE codon 78: table del GTT vs wild-type AGT"]
     assert refdb.pf_rows_without_wt["neisseria_gonorrhoeae"] == 0
-    # insertions stay skipped: the staph pbp4 -290 'ins' row is not a point
-    # mutation and must not load as a callable row
+    # flaw 482 superseded the old "insertions stay skipped" rule: published
+    # insertion rows now load and fire, including the staph pbp4 -290 36 bp
+    # duplication (a real cefazolin/ceftriaxone/ceftaroline marker, PMID
+    # 28373193), whose promoter wild-type file loads through the indel-only
+    # gate. Unknown-length 'N' tokens still stay skipped (they cannot be
+    # matched against a sample honestly).
     refdb2 = ReferenceDB("refdb", "pfdb", pointfinder_species=["staphylococcus_aureus"])
-    assert not any(m.get("codon") == -290
-                   for m in refdb2.mutation_tables["staphylococcus_aureus"])
+    pbp4_ins = [m for m in refdb2.mutation_tables["staphylococcus_aureus"]
+                if m.get("codon") == -290]
+    assert len(pbp4_ins) == 1 and pbp4_ins[0].get("ins"), pbp4_ins
+    assert "pbp4-promoter-size-304bp" in refdb2.species_tables["staphylococcus_aureus"]
 
 def test_pf_allele_resolved_hyphen_accession():
     """flaw 454 regression: the shipped campylobacter table spells one gyrA_2
@@ -1347,9 +1353,10 @@ def test_nuc_row_point_mutation_called():
 
 
 def test_nuc_loader_loads_single_base_rows_skips_rest():
-    """NUC rows load only as clean single-base substitutions at a positive
-    gene position: ranges, insertions and non-ACGT references stay skipped
-    and counted in pf_rows_skipped, exactly as before."""
+    """NUC rows load as clean single-base substitutions at a positive gene
+    position, and (flaw 482) as clean insertion rows (Ref_codon 'ins'):
+    ranges and non-ACGT references stay skipped and counted in
+    pf_rows_skipped."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
@@ -1373,10 +1380,12 @@ def test_nuc_loader_loads_single_base_rows_skips_rest():
     muts = r.mutation_tables["testsp"]
     nucs = [m for m in muts if m.get("type") == "NUC"]
     assert {(m["gene"], m["codon"], tuple(m["res_nucs"])) for m in nucs} == {
-        ("rrs", 1401, ("G",)), ("rrs", 1402, ("A", "T"))}, nucs
+        ("rrs", 1401, ("G",)), ("rrs", 1402, ("A", "T")), ("someGene", 139, ("G",))}, nucs
     assert any(m.get("type") == "AA" and (m["gene"], m["codon"]) == ("gyrA", 87) for m in muts), muts
-    # 'ins', the 269-312 range and the two-base res cell stay skipped
-    assert r.pf_rows_skipped == 3, r.pf_rows_skipped
+    assert any(m.get("ins") and m["codon"] == 139 for m in nucs), nucs
+    # the 269-312 range and the two-base res cell stay skipped; the clean
+    # ins row loads since flaw 482
+    assert r.pf_rows_skipped == 2, r.pf_rows_skipped
 
 
 def test_dedupe_mutations_keeps_best_locus_fields():
@@ -2504,7 +2513,9 @@ def test_wt_only_klebsiella_reads_wildtype_not_other():
     res, mapped, stats = detect_point_mutations(GenomeIndex(contigs), db)
     assert res == [], res
     assert stats["codons_read_other"] == 0, stats
-    assert stats["codons_read_wildtype"] == 54, stats
+    # 54 substitution reads + flaw 482's six loaded ompK36 insertion rows,
+    # each of which reads its site wild-type on a clean genome
+    assert stats["codons_read_wildtype"] == 60, stats
 
 
 
@@ -2630,6 +2641,70 @@ def test_pointfinder_nuc_del_rows_load_and_fire():
     assert stats2["nucs_del_fired"] == 0, stats2
     assert stats2["nucs_outside_alignment"] == 0, stats2
 
+
+
+def test_pointfinder_ins_rows_load_and_fire():
+    """flaw 482 regression: the shipped tables' published INSERTION rows
+    (Ref_codon 'ins': MTB katG/pncA/rpoB/thyA base insertions, the E. coli
+    ampC promoter insertions, neisseria penA/1035, staphylococcus rpoB
+    1419/pbp4-promoter -290, enterococcus pbp5 466/1396, klebsiella
+    ompK36/ompK37, campylobacter porA 139) failed the clean-single-base and
+    single-letter checks and were skipped wholesale, so a genome carrying a
+    real published resistance insertion reported clean. The loader now loads
+    the clean shape (one token or a comma list of clean bases / amino-acid
+    letters) as insertion rows, and the readout fires when the locus
+    alignment shows a QUERY gap (the sample's extra bases) whose sequence
+    matches the row's token, anchored at the annotated position or the one
+    before it; unknown-length 'N' tokens stay skipped, and unknown-length
+    'N' runs and dirty shapes stay counted in pf_rows_skipped."""
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("mycobacterium_tuberculosis",))
+    ins_rows = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
+                if m.get("ins")]
+    assert ins_rows, "no MTB insertion rows loaded"
+    assert all(all(b in "ACGT" for b in t)
+               for m in ins_rows for t in m["res_nucs"])
+    # the staph promoter that carries ONLY an insertion row now loads its
+    # wild-type file through the indel-only gate
+    dbs = ReferenceDB("refdb", "pfdb",
+                      pointfinder_species=("staphylococcus_aureus",))
+    pbp4 = [m for m in dbs.mutation_tables["staphylococcus_aureus"]
+            if m.get("ins") and m["codon"] == -290]
+    assert len(pbp4) == 1, pbp4
+    assert "pbp4-promoter-size-304bp" in dbs.species_tables["staphylococcus_aureus"]
+    # NUC fire: the published rpoB CGG insertion after base 1297 (rifampicin)
+    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    import random
+    random.seed(482)
+    junk = "".join(random.choice("ACGT") for _ in range(900))
+    res, _mapped, stats = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:1297] + "CGG" + wt[1297:] + junk)]), db)
+    ins_hits = [m for m in res
+                if m["gene"] == "rpoB" and m["change"] == "1297insCGG"]
+    assert len(ins_hits) == 1, res
+    assert "Rifampicin" in ins_hits[0]["phenotype"], ins_hits
+    assert stats["nucs_ins_fired"] >= 1, stats
+    # AA fire: the published klebsiella ompK36 131 ins SG (cephalosporins)
+    dbk = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
+    krow = [m for m in dbk.mutation_tables["klebsiella"]
+            if m.get("ins_aas") and m["gene"] == "ompK36" and m["codon"] == 131
+            and m["ins_aas"] == ["SG"]]
+    assert len(krow) == 1, krow
+    kwt = dbk.species_tables["klebsiella"]["ompK36"]
+    res2, _m2, stats2 = detect_point_mutations(
+        GenomeIndex([("c1", junk + kwt[:390] + "AGCGGC" + kwt[390:] + junk)]), dbk)
+    k_hits = [m for m in res2
+              if m["gene"] == "ompK36" and m["change"] == "131insSG"]
+    assert len(k_hits) == 1, res2
+    assert "Cephalosporins" in k_hits[0]["phenotype"], k_hits
+    assert stats2["codons_ins_fired"] >= 1, stats2
+    # controls: intact wild types read clean, no insertion fires
+    res3, _m3, stats3 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert res3 == [] and stats3["nucs_ins_fired"] == 0, (res3, stats3)
+    res4, _m4, stats4 = detect_point_mutations(
+        GenomeIndex([("c1", junk + kwt + junk)]), dbk)
+    assert res4 == [] and stats4["codons_ins_fired"] == 0, (res4, stats4)
 
 
 if __name__ == "__main__":

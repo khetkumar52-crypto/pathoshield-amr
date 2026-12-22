@@ -639,8 +639,49 @@ class ReferenceDB:
                     if pos_text.startswith("-"):
                         type_ = "NUC"
                     if type_ == "AA":
-                        if str(row.get("Ref_codon", "")).strip() not in _AA_LETTERS:
-                            # 'ins' rows and nucleotide insertions: not codon-level
+                        _ref_codon = str(row.get("Ref_codon", "")).strip()
+                        if _ref_codon.lower() == "ins":
+                            # flaw 482: the published protein-INSERTION rows
+                            # (campylobacter porA 139 ins ND/D ertapenem,
+                            # staphylococcus rpoB 475 ins G/H rifampicin,
+                            # klebsiella ompK36 131/184/234/311 and ompK37
+                            # 238/275, neisseria penA 346 ins D, enterococcus
+                            # pbp5 466 ins S/D) failed the single-letter check
+                            # and were skipped wholesale, so a genome carrying
+                            # a real published insertion reported clean. Load
+                            # the clean shape (Ref_codon 'ins', Res_codon one
+                            # token or a comma list of clean amino-acid
+                            # letters) as an insertion row; anything dirtier
+                            # stays skipped and counted.
+                            ins_toks = [a.strip().upper() for a in
+                                        str(row.get("Res_codon", "")).split(",") if a.strip()]
+                            if (ins_toks
+                                    and all(t and all(c in _AA_LETTERS for c in t)
+                                            for t in ins_toks)
+                                    and pos_text.isdigit() and int(pos_text) != 0):
+                                acc = str(row.get("Gene_accession", "")).strip()
+                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                muts.append({
+                                    "gene": gene,
+                                    "acc": acc,
+                                    "type": "AA",
+                                    "codon": int(pos_text),
+                                    "ref_aa": "ins",
+                                    "res_aa": str(row["Res_codon"]).strip(),
+                                    "res_list": [],
+                                    "ins_aas": ins_toks,
+                                    "class": str(row.get("Class", "")).strip(),
+                                    "phenotype": str(row["Phenotype"]).strip(),
+                                    "pmids": str(row.get("PMID", "")).strip(),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
+                                    "notes": str(row.get("Notes", "")).strip(),
+                                    "required": str(row.get("Required mutation", "")).strip(),
+                                })
+                                continue
+                            self.pf_rows_skipped += 1
+                            continue
+                        if _ref_codon not in _AA_LETTERS:
+                            # nucleotide insertions in an AA-labelled row: not codon-level
                             self.pf_rows_skipped += 1
                             continue
                     else:
@@ -665,6 +706,42 @@ class ReferenceDB:
                         # loads with its sign so the frame-shifted readout can
                         # place it inside the promoter segment
                         digits = pos_text[1:] if pos_text.startswith("-") else pos_text
+                        # flaw 482: the published NUC INSERTION rows (MTB
+                        # katG/pncA/rpoB/thyA ins rows, the E. coli ampC
+                        # promoter ins rows, neisseria 1035 ins GAT/GAC,
+                        # staphylococcus rpoB 1419 ins GGG/GGA/GGT/GGC)
+                        # carried Ref_nuc '-' with Ref_codon 'ins' and
+                        # failed the clean-single-base check, so a genome
+                        # carrying a real published insertion reported clean.
+                        # Load the clean shape (Ref_codon 'ins', Res_codon
+                        # one token or a comma list of clean bases) as an
+                        # insertion row with the alternative tokens kept;
+                        # unknown-length 'N' tokens and anything dirtier stay
+                        # skipped and counted.
+                        if str(row.get("Ref_codon", "")).strip().lower() == "ins":
+                            if (digits.isdigit() and int(digits) != 0 and res_nucs
+                                    and all(t and all(b in _NUC_BASES for b in t)
+                                            for t in res_nucs)):
+                                acc = str(row.get("Gene_accession", "")).strip()
+                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                muts.append({
+                                    "gene": gene,
+                                    "acc": acc,
+                                    "type": "NUC",
+                                    "codon": int(pos_text),
+                                    "ref_nuc": "-",
+                                    "res_nucs": res_nucs,
+                                    "ins": True,
+                                    "class": str(row.get("Class", "")).strip(),
+                                    "phenotype": str(row["Phenotype"]).strip(),
+                                    "pmids": str(row.get("PMID", "")).strip(),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
+                                    "notes": str(row.get("Notes", "")).strip(),
+                                    "required": str(row.get("Required mutation", "")).strip(),
+                                })
+                                continue
+                            self.pf_rows_skipped += 1
+                            continue
                         if ref_nuc == "-":
                             # flaw 481: the shipped tables' NUC deletion rows
                             # carry Ref_nuc '-' with Ref_codon 'del' and
@@ -879,6 +956,38 @@ class ReferenceDB:
                 if (aa_rows and verified_aa * 5 >= len(aa_rows) * 4) or \
                         (nuc_rows and verified_nuc == len(nuc_rows)):
                     wts[stem] = seq_p
+                else:
+                    # flaw 482: a promoter table whose only rows are published
+                    # INDEL rows (staphylococcus pbp4-promoter carries just
+                    # the -290 ins row behind the 36 bp duplication that
+                    # drives cefazolin/ceftriaxone/ceftaroline resistance)
+                    # has no substitution row to verify a frame with, so the
+                    # gates above can never accept its wild-type file and the
+                    # indel rows sat dead in pf_rows_without_wt. Accept the
+                    # file when every row referencing it is an indel row and
+                    # every row's span lands inside the sequence: a wrong
+                    # frame or wrong file fails that span check, and the
+                    # readout itself stays evidence-based (a deletion fires
+                    # only on a real query gap, an insertion only on a real
+                    # query-only stretch matching the row's own bases).
+                    indel_rows = [m for m in muts if m["gene"] == stem
+                                  and (m.get("ins") or m.get("ins_aas")
+                                       or m.get("del_len"))]
+                    if indel_rows and not aa_rows and not nuc_rows:
+
+                        def _indel_span_ok(mv, _seq=seq_p, _promo=promo_len):
+                            off = _promo + (mv["codon"] - 1 if mv["codon"] > 0
+                                            else mv["codon"])
+                            if mv.get("del_len"):
+                                span = mv["del_len"]
+                            elif mv.get("ins_aas"):
+                                span = max(len(t) for t in mv["ins_aas"]) * 3
+                            else:
+                                span = max(len(t) for t in mv["res_nucs"])
+                            return 0 <= off and off + span <= len(_seq)
+
+                        if all(_indel_span_ok(m2) for m2 in indel_rows):
+                            wts[stem] = seq_p
             # A NUC row's Ref_nuc should match the bundled wild-type at the
             # position the point scan actually reads (positive positions read
             # 0-based: promo + codon - 1). A row that disagrees with its own
@@ -923,6 +1032,9 @@ class ReferenceDB:
                                 f"{sp}/{gene} codon {codon}: table del "
                                 f"{m['res_nucs'][0]} vs wild-type {wt_bases}")
                         continue
+                    if m.get("ins"):
+                        # flaw 482: an insertion row claims no reference base
+                        continue
                     wt_base = seq_g[wt_pos].upper()
                     if m["ref_nuc"] != wt_base:
                         self.pf_nuc_ref_mismatch.append(
@@ -954,6 +1066,9 @@ class ReferenceDB:
                     if codon <= 0:
                         # the scan reads positive codons only: negative codons
                         # are promoter-relative NUC positions, codon 0 never
+                        continue
+                    if m.get("ins_aas"):
+                        # flaw 482: an insertion row claims no reference aa
                         continue
                     start = promo_len + (codon - 1) * 3
                     if not (0 <= start and start + 3 <= len(seq_g)):
@@ -1729,6 +1844,8 @@ def detect_point_mutations(genome_index, refdb):
     codons_deleted_fired = codons_deleted_no_row = 0
     nucs_read_wildtype = nucs_outside_alignment = nucs_with_ambiguity = nucs_read_other = 0
     nucs_del_fired = 0
+    nucs_ins_fired = 0
+    codons_ins_fired = 0
     codons_with_ambiguity = 0
     codons_untranslatable = 0
     codons_read_wildtype = 0
@@ -2014,6 +2131,74 @@ def detect_point_mutations(genome_index, refdb):
                             else:
                                 nucs_outside_alignment += 1
                             continue
+                        if m.get("ins"):
+                            # flaw 482: insertion rows read as a gap check:
+                            # the sample carries extra bases the wild type
+                            # does not have, which the alignment shows as a
+                            # QUERY gap between two aligned blocks. The gap's
+                            # sequence must match one of the row's inserted
+                            # tokens exactly and its anchor must sit at the
+                            # row's annotated position (the base before the
+                            # gap is the annotated position or the one before
+                            # it: the shipped rows name the insertion point
+                            # from either side). A matching gap fires the
+                            # call; no gap at the locus with the annotated
+                            # position inside an aligned block reads
+                            # wild-type.
+                            _ins_fired = False
+                            for _i in range(len(blocks) - 1):
+                                _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
+                                _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
+                                # an INSERTION shows as a TARGET gap: the
+                                # sample's extra bases sit unaligned between
+                                # two blocks while the query runs straight
+                                # through (the mirror image of the deletion
+                                # geometry, where the query skips the bases
+                                # the sample lost)
+                                if _qs_n != _qe_p or _ts_n - _te_p <= 0:
+                                    continue
+                                _ins_seq = seg[_te_p:_ts_n].upper().replace("U", "T")
+                                if _ins_seq not in m["res_nucs"]:
+                                    continue
+                                _anchor = _qe_p - promo if codon > 0 else _qe_p - 1 - promo
+                                if _anchor not in (codon - 1, codon):
+                                    continue
+                                if mapped["strand"] == "-":
+                                    _bs = mapped["end"] - _ts_n
+                                    _be = mapped["end"] - _te_p
+                                else:
+                                    _bs = mapped["start"] + _te_p
+                                    _be = mapped["start"] + _ts_n
+                                results.append({
+                                    "species_ref": sp.replace("_", " "),
+                                    "gene": root_gene,
+                                    "codon": codon,
+                                    "change": f'{codon}ins{_ins_seq}',
+                                    "required": m.get("required", ""),
+                                    "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                    "identity_pct": round(100 * mapped["identity"], 1),
+                                    "coverage_pct": round(100 * mapped["coverage"], 1),
+                                    "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                    "codon_start": int(_bs), "codon_end": int(_be),
+                                    "drug_class": m["class"],
+                                    "phenotype": m["phenotype"],
+                                    "mechanism": m["mechanism"],
+                                    "pmids": m["pmids"],
+                                    "notes": m["notes"],
+                                    "contig": mapped["contig"],
+                                    "strand": mapped["strand"],
+                                    "call": "detected",
+                                })
+                                nucs_ins_fired += 1
+                                _ins_fired = True
+                                break
+                            if _ins_fired:
+                                continue
+                            if any(qs <= wt_pos < qe for qs, qe, _, _ in blocks):
+                                nucs_read_wildtype += 1
+                            else:
+                                nucs_outside_alignment += 1
+                            continue
                         seg_idx = wt_pos_to_seg.get(wt_pos)
                         if seg_idx is None or seg_idx >= len(seg):
                             nucs_outside_alignment += 1
@@ -2112,6 +2297,77 @@ def detect_point_mutations(genome_index, refdb):
                             codons_deleted_fired += 1
                         else:
                             codons_deleted_no_row += 1
+                        continue
+                    if m.get("ins_aas"):
+                        # flaw 482: protein-insertion rows read the same gap
+                        # check as the NUC branch: a QUERY gap between two
+                        # aligned blocks carries the sample's extra bases.
+                        # The gap is translated in all three frames (an
+                        # insertion can sit at any codon offset) and fires
+                        # when a frame contains one of the row's inserted
+                        # amino-acid tokens, anchored at the annotated codon
+                        # or the one before it. No matching gap reads the
+                        # site wild-type when the annotated codon is aligned.
+                        _ins_fired = False
+                        for _i in range(len(blocks) - 1):
+                            _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
+                            _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
+                            # target gap, query continuous (see NUC branch)
+                            if _qs_n != _qe_p or _ts_n - _te_p <= 0:
+                                continue
+                            _gap_seq = seg[_te_p:_ts_n].upper()
+                            if any(c not in "ACGT" for c in _gap_seq):
+                                continue
+                            _frames = []
+                            for _o in range(3):
+                                _fr = []
+                                for _k in range(_o, len(_gap_seq) - 2, 3):
+                                    _c3 = _gap_seq[_k:_k + 3]
+                                    _fr.append(str(Seq(_c3).translate())
+                                               if all(b in "ACGT" for b in _c3) else "X")
+                                _frames.append("".join(_fr))
+                            _hit = next((t for t in m["ins_aas"]
+                                         if any(t in f for f in _frames)), None)
+                            if not _hit:
+                                continue
+                            _last_aa = (_qe_p - 1 - promo) // 3 + 1
+                            if _last_aa not in (codon - 1, codon):
+                                continue
+                            if mapped["strand"] == "-":
+                                _cs = mapped["end"] - _ts_n
+                                _ce = mapped["end"] - _te_p
+                            else:
+                                _cs = mapped["start"] + _te_p
+                                _ce = mapped["start"] + _ts_n
+                            results.append({
+                                "species_ref": sp.replace("_", " "),
+                                "gene": root_gene,
+                                "codon": codon,
+                                "change": f'{codon}ins{_hit}',
+                                "required": m.get("required", ""),
+                                "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                "identity_pct": round(100 * mapped["identity"], 1),
+                                "coverage_pct": round(100 * mapped["coverage"], 1),
+                                "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                "codon_start": int(_cs), "codon_end": int(_ce),
+                                "drug_class": m["class"],
+                                "phenotype": m["phenotype"],
+                                "mechanism": m["mechanism"],
+                                "pmids": m["pmids"],
+                                "notes": m["notes"],
+                                "contig": mapped["contig"],
+                                "strand": mapped["strand"],
+                                "call": "detected",
+                            })
+                            codons_ins_fired += 1
+                            _ins_fired = True
+                            break
+                        if _ins_fired:
+                            continue
+                        if any(qs <= wt_codon_start < qe for qs, qe, _, _ in blocks):
+                            codons_read_wildtype += 1
+                        else:
+                            codons_outside_alignment += 1
                         continue
                     seg_idx = wt_pos_to_seg.get(wt_codon_start)
                     if seg_idx is None or seg_idx + 3 > len(seg):
@@ -2239,6 +2495,8 @@ def detect_point_mutations(genome_index, refdb):
         "nucs_with_ambiguity": nucs_with_ambiguity,
         "nucs_read_other": nucs_read_other,
         "nucs_del_fired": nucs_del_fired,
+        "nucs_ins_fired": nucs_ins_fired,
+        "codons_ins_fired": codons_ins_fired,
         "nucs_ref_mismatch_rows": len(getattr(refdb, "pf_nuc_ref_mismatch", [])),
         "nucs_ref_mismatch_detail": list(getattr(refdb, "pf_nuc_ref_mismatch", []))[:10],
         "aa_ref_mismatch_rows": len(getattr(refdb, "pf_aa_ref_mismatch", [])),
