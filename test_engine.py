@@ -56,6 +56,20 @@ def test_dedupe_substring_notes_kept():
     assert len(out) == 1
     assert "S83 confers full fluoroquinolone resistance" in out[0]["notes"]
 
+def test_dedupe_notes_multitoken_cell_not_duplicated():
+    """flaw 468: the notes union checked the INCOMING cell as one whole string
+    against the stored tokens, so a table whose notes cell carries the " | "
+    separator duplicated every token the first row already held ("note one" +
+    "note one | note two" merged to "note one | note one | note two")."""
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "quinolone",
+            "pmids": "", "notes": "note one", "species_ref": "escherichia coli"}
+    twin = dict(base, notes="note one | note two", species_ref="klebsiella pneumoniae")
+    out = dedupe_mutations([base, twin])
+    assert len(out) == 1
+    assert out[0]["notes"] == "note one | note two", out[0]["notes"]
+    # idempotent: re-merging the merged row changes nothing
+    assert dedupe_mutations(out) == out
+
 def test_dedupe_union_splits_nospace_comma_cell():
     """A phenotype cell re-exported without the space after its comma must
     still split into its drugs when merged: union's existing-side split used

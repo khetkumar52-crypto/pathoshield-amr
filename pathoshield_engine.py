@@ -2068,11 +2068,23 @@ def dedupe_mutations(muts):
                 if q and q not in pm_have:
                     pm_have[q] = q
             out[key]["pmids"] = " ".join(pm_have.values())
-            nt = mu.get("notes", "")
-            have_nt = {t.strip().lower(): t.strip() for t in out[key].get("notes", "").split(" | ")}
-            if nt and nt.strip().lower() not in have_nt:
-                out[key]["notes"] = (out[key].get("notes", "") + " | " + nt).strip(" |")
-                have_nt[nt.strip().lower()] = nt.strip()
+            # flaw 468: the notes union checked the INCOMING cell as ONE whole
+            # string against the stored tokens, so a notes cell carrying the
+            # " | " separator duplicated every token the first row already
+            # held: "note one" + "note one | note two" merged to
+            # "note one | note one | note two" (probed). Split BOTH cells the
+            # same tolerant way and rebuild from unique tokens, first-seen
+            # casing kept, exactly like the pmids rebuild above.
+            have_nt = {}
+            for t in re.split(r"\s*\|\s*", out[key].get("notes", "")):
+                t = t.strip()
+                if t:
+                    have_nt.setdefault(t.lower(), t)
+            for t in re.split(r"\s*\|\s*", mu.get("notes", "")):
+                t = t.strip()
+                if t and t.lower() not in have_nt:
+                    have_nt[t.lower()] = t
+            out[key]["notes"] = " | ".join(have_nt.values())
             sr = mu.get("species_ref", "")
             have_sr = {s.strip().lower(): s.strip() for s in out[key].get("species_ref", "").split("; ")}
             if sr and sr.strip().lower() not in have_sr:
