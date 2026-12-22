@@ -665,6 +665,45 @@ class ReferenceDB:
                         # loads with its sign so the frame-shifted readout can
                         # place it inside the promoter segment
                         digits = pos_text[1:] if pos_text.startswith("-") else pos_text
+                        if ref_nuc == "-":
+                            # flaw 481: the shipped tables' NUC deletion rows
+                            # carry Ref_nuc '-' with Ref_codon 'del' and
+                            # Res_codon holding the DELETED bases (MTB rpoB
+                            # 1275 del CGGCAC rifampicin, the pncA / katG /
+                            # ethA promoter deletions, klebsiella acrR 382
+                            # del 15, neisseria rpsE 78 del GTT and
+                            # mtrR-promoter -57 del A). They failed the
+                            # clean-single-base check and were skipped
+                            # wholesale, so 79 real published resistance
+                            # deletions could never fire. Load the clean
+                            # shape (Ref_codon 'del', ONE token of clean
+                            # bases) as a deletion row; insertions ('ins')
+                            # and anything dirtier stay skipped and counted.
+                            del_seq = res_nucs[0] if len(res_nucs) == 1 else ""
+                            if (str(row.get("Ref_codon", "")).strip().lower() == "del"
+                                    and del_seq
+                                    and all(b in _NUC_BASES for b in del_seq)
+                                    and digits.isdigit() and int(digits) != 0):
+                                acc = str(row.get("Gene_accession", "")).strip()
+                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                muts.append({
+                                    "gene": gene,
+                                    "acc": acc,
+                                    "type": "NUC",
+                                    "codon": int(pos_text),
+                                    "ref_nuc": "-",
+                                    "res_nucs": [del_seq],
+                                    "del_len": len(del_seq),
+                                    "class": str(row.get("Class", "")).strip(),
+                                    "phenotype": str(row["Phenotype"]).strip(),
+                                    "pmids": str(row.get("PMID", "")).strip(),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
+                                    "notes": str(row.get("Notes", "")).strip(),
+                                    "required": str(row.get("Required mutation", "")).strip(),
+                                })
+                                continue
+                            self.pf_rows_skipped += 1
+                            continue
                         # Codon_pos 0 is not a real position in either frame:
                         # gene-relative numbering starts at 1 and
                         # promoter-relative positions are negative. A "0" row
@@ -867,6 +906,22 @@ class ReferenceDB:
                         continue
                     wt_pos = promo_len + codon - 1 if codon > 0 else promo_len + codon
                     if not (0 <= wt_pos < len(seq_g)):
+                        continue
+                    # flaw 481: a deletion row carries no reference base ('-'
+                    # is a shape marker, not a claim), so its check instead
+                    # verifies the DELETED bases against the wild-type at the
+                    # span the scan reads. The shipped neisseria rpsE 78 row
+                    # names GTT where the wild type holds AGT (the published
+                    # V27 deletion sits at 79-81, so the table's own position
+                    # is off by one): flagged like every other shipped
+                    # contradiction, and the readout stays evidence-based.
+                    del_len = m.get("del_len")
+                    if del_len:
+                        wt_bases = seq_g[wt_pos:wt_pos + del_len].upper().replace("U", "T")
+                        if wt_bases != m["res_nucs"][0]:
+                            self.pf_nuc_ref_mismatch.append(
+                                f"{sp}/{gene} codon {codon}: table del "
+                                f"{m['res_nucs'][0]} vs wild-type {wt_bases}")
                         continue
                     wt_base = seq_g[wt_pos].upper()
                     if m["ref_nuc"] != wt_base:
@@ -1673,6 +1728,7 @@ def detect_point_mutations(genome_index, refdb):
     codons_outside_alignment = 0
     codons_deleted_fired = codons_deleted_no_row = 0
     nucs_read_wildtype = nucs_outside_alignment = nucs_with_ambiguity = nucs_read_other = 0
+    nucs_del_fired = 0
     codons_with_ambiguity = 0
     codons_untranslatable = 0
     codons_read_wildtype = 0
@@ -1911,6 +1967,53 @@ def detect_point_mutations(genome_index, refdb):
                         # single-base read at the gene position: no codon
                         # arithmetic and no contiguity check, one base only
                         wt_pos = promo + codon - 1 if codon > 0 else promo + codon
+                        # flaw 481: NUC deletion rows read as a span check,
+                        # the NUC twin of the AA del readout: the span from
+                        # the annotated position through the listed deleted
+                        # bases is classified against the locus alignment.
+                        # Entirely inside a query gap = the sample deleted
+                        # those bases, the row FIRES with the join locus as
+                        # its coordinates; the annotated first base present =
+                        # no deletion happened, the site reads wild-type;
+                        # anything else stays outside the alignment.
+                        del_len = m.get("del_len")
+                        if del_len:
+                            _nstate, _ngap = _wt_span_alignment_state(
+                                blocks, wt_pos, del_len)
+                            if _nstate == "deleted":
+                                _te_p, _ts_n = _ngap
+                                if mapped["strand"] == "-":
+                                    _bs = mapped["end"] - _ts_n
+                                    _be = mapped["end"] - _te_p
+                                else:
+                                    _bs = mapped["start"] + _te_p
+                                    _be = mapped["start"] + _ts_n
+                                results.append({
+                                    "species_ref": sp.replace("_", " "),
+                                    "gene": root_gene,
+                                    "codon": codon,
+                                    "change": f'{m["res_nucs"][0]}{codon}del',
+                                    "required": m.get("required", ""),
+                                    "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                    "identity_pct": round(100 * mapped["identity"], 1),
+                                    "coverage_pct": round(100 * mapped["coverage"], 1),
+                                    "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                    "codon_start": int(_bs), "codon_end": int(_be),
+                                    "drug_class": m["class"],
+                                    "phenotype": m["phenotype"],
+                                    "mechanism": m["mechanism"],
+                                    "pmids": m["pmids"],
+                                    "notes": m["notes"],
+                                    "contig": mapped["contig"],
+                                    "strand": mapped["strand"],
+                                    "call": "detected",
+                                })
+                                nucs_del_fired += 1
+                            elif _nstate == "aligned":
+                                nucs_read_wildtype += 1
+                            else:
+                                nucs_outside_alignment += 1
+                            continue
                         seg_idx = wt_pos_to_seg.get(wt_pos)
                         if seg_idx is None or seg_idx >= len(seg):
                             nucs_outside_alignment += 1
@@ -2135,6 +2238,7 @@ def detect_point_mutations(genome_index, refdb):
         "nucs_outside_alignment": nucs_outside_alignment,
         "nucs_with_ambiguity": nucs_with_ambiguity,
         "nucs_read_other": nucs_read_other,
+        "nucs_del_fired": nucs_del_fired,
         "nucs_ref_mismatch_rows": len(getattr(refdb, "pf_nuc_ref_mismatch", [])),
         "nucs_ref_mismatch_detail": list(getattr(refdb, "pf_nuc_ref_mismatch", []))[:10],
         "aa_ref_mismatch_rows": len(getattr(refdb, "pf_aa_ref_mismatch", [])),

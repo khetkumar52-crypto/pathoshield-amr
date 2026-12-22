@@ -1427,9 +1427,11 @@ def render_results(r):
                       + (f" {pst.get('nucs_read_wildtype', 0)} NUC resistance position(s) read the wild-type base,"
                          f" {pst.get('nucs_outside_alignment', 0)} outside the alignment,"
                          f" {pst.get('nucs_with_ambiguity', 0)} ambiguous,"
-                         f" {pst.get('nucs_read_other', 0)} carried a base change the table does not list as resistance."
+                         f" {pst.get('nucs_read_other', 0)} carried a base change the table does not list as resistance,"
+                         f" {pst.get('nucs_del_fired', 0)} NUC deletion row(s) fired."
                          if (pst.get('nucs_read_wildtype') or pst.get('nucs_outside_alignment')
-                             or pst.get('nucs_with_ambiguity') or pst.get('nucs_read_other')) else "")
+                             or pst.get('nucs_with_ambiguity') or pst.get('nucs_read_other')
+                             or pst.get('nucs_del_fired')) else "")
                       + (f" {pst.get('nucs_ref_mismatch_rows', 0)} shipped table row(s) name a reference base"
                          f" their own wild-type file does not hold"
                          + (f" ({_esc('; '.join(pst.get('nucs_ref_mismatch_detail', []) or []))})"

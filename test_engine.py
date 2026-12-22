@@ -380,8 +380,14 @@ def test_pf_negative_codon_reclassified_as_nuc():
     assert mtrC["ref_nuc"] == "C" and mtrC["res_nucs"] == ["T"]
     assert macAB.get("type") == "NUC" and macAB["codon"] == -48
     assert macAB["ref_nuc"] == "G" and macAB["res_nucs"] == ["T"]
-    # the frames verify: no shipped contradiction, no dead rows
-    assert refdb.pf_nuc_ref_mismatch == []
+    # the frames verify: the promoter substitution rows carry no shipped
+    # contradiction. Flaw 481's newly loaded deletion rows DO surface one:
+    # the shipped rpsE 78 del row names GTT where the wild type holds AGT
+    # (the published V27 deletion sits at 79-81, so the table's own position
+    # is off by one) -- flagged like every other shipped contradiction,
+    # while the readout stays evidence-based.
+    assert refdb.pf_nuc_ref_mismatch == [
+        "neisseria_gonorrhoeae/rpsE codon 78: table del GTT vs wild-type AGT"]
     assert refdb.pf_rows_without_wt["neisseria_gonorrhoeae"] == 0
     # insertions stay skipped: the staph pbp4 -290 'ins' row is not a point
     # mutation and must not load as a callable row
@@ -2584,6 +2590,45 @@ def test_pointfinder_aa_del_row_fires_on_codon_deletion():
     assert res4 == [], res4
     assert stats4["codons_deleted_fired"] == 0, stats4
     assert stats4["codons_deleted_no_row"] == 0, stats4
+
+
+
+def test_pointfinder_nuc_del_rows_load_and_fire():
+    """flaw 481 regression: the shipped tables carry NUC deletion rows with
+    Ref_nuc '-' and Ref_codon 'del', Res_codon naming the DELETED bases (MTB
+    rpoB 1275 del CGGCAC rifampicin, the pncA/katG/ethA promoter deletions,
+    klebsiella acrR 382, neisseria rpsE 78 and mtrR-promoter -57). They
+    failed the clean-single-base check and were skipped wholesale, so 79
+    real published resistance deletions could never fire. The loader now
+    loads the clean shape (Ref_codon 'del', ONE token of clean bases) as
+    deletion rows, and the NUC readout classifies the deleted span against
+    the locus alignment: entirely inside a query gap FIRES the row with the
+    join locus as its coordinates; the annotated first base present reads
+    wild-type; anything else stays outside the alignment."""
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("mycobacterium_tuberculosis",))
+    del_rows = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
+                if m.get("del_len")]
+    assert len(del_rows) == 75, len(del_rows)
+    assert all(m["res_nucs"] == [m["res_nucs"][0]] for m in del_rows)
+    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    import random
+    random.seed(481)
+    junk = "".join(random.choice("ACGT") for _ in range(900))
+    # the published event: bases 1275-1280 (1-based) removed, in frame
+    res, _mapped, stats = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:1274] + wt[1280:] + junk)]), db)
+    dels = [m for m in res if m["gene"] == "rpoB" and m["codon"] == 1275]
+    assert len(dels) == 1, res
+    assert dels[0]["change"] == "CGGCAC1275del", dels
+    assert "Rifampicin" in dels[0]["phenotype"], dels
+    assert stats["nucs_del_fired"] >= 1, stats
+    # control: the intact wild type reads wild-type everywhere, no del fires
+    res2, _m2, stats2 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert res2 == [], res2
+    assert stats2["nucs_del_fired"] == 0, stats2
+    assert stats2["nucs_outside_alignment"] == 0, stats2
 
 
 
