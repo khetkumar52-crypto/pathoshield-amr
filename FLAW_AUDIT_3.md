@@ -396,3 +396,18 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
       silent); 125 tests ALL PASS; test_exports PASS; benchmark 18/18
       expected genes, 0 missed, 0 extras.
  485 | PointFinder insertion rows went blind when the aligner slid the gap into a repeat: exact-window token match found nothing, the readout gave up, and a real insertion mutation never surfaced. Nucleotide and amino-acid insertion rows now generate every tied gap placement inside the repeat, and a slid-window token match accepts any placement. Probe: previously 0 ins rows fired; now the slid insertion fires alongside the direct one. Test test_pointfinder_ins_row_fires_when_aligner_slides_gap added. Suite 126 pass, exports pass, benchmark clean.
+ 486 | The rescue trigger clustered seed positions with the contig index thrown
+      away, so seeds from DIFFERENT contigs merged into one cluster. Short
+      plasmid contigs all start near coordinate 0, so their seed bands
+      interleave naturally: 10 seeds on contig A and 10 on contig B at
+      overlapping coordinates read as one cluster of 20, the trigger passed,
+      and the rescue bookkeeping credited a qualifying locus that exists on
+      neither contig (the per-contig clusters the scan actually aligns each
+      hold 10). families_rescued then reported a rescue that fired nothing.
+ FIX: _can_pass_trigger clusters per contig (by_contig buckets), exactly the
+      way the cluster walk below does, and requires ONE contig's cluster to
+      pass on its own.
+ VERIFY: test_rescue_trigger_never_merges_two_contigs (two interleaved contig
+      bands, patched floor 12, masked rescue runs, families_rescued == 0,
+      hits == []); suite 127 tests ALL PASS; test_exports PASS; benchmark
+      18/18 expected genes, 0 missed, 0 extras.

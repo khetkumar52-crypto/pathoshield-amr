@@ -2891,6 +2891,40 @@ def test_pointfinder_ins_row_fires_when_aligner_slides_gap():
     for h2 in res2:
         assert h2["change"] == "150insGAT", h2
 
+
+
+def test_rescue_trigger_never_merges_two_contigs():
+    """flaw 486: the rescue trigger clustered seed positions with the contig
+    index thrown away. Short plasmid contigs all start near coordinate 0, so
+    seeds from two DIFFERENT contigs interleave in one coordinate band and
+    merged into a single cluster: 10 seeds on contig A plus 10 on contig B at
+    overlapping coordinates read as one cluster of 20, the trigger passed, and
+    the rescue bookkeeping credited a qualifying locus that exists on neither
+    contig (the per-contig clusters the scan actually aligns each hold 10).
+    families_rescued then reported a rescue that fired nothing. The trigger
+    now clusters per contig, exactly the way the cluster walk does."""
+    import random
+    import pathoshield_engine as eng
+    rng = random.Random(486)
+    allele_seq = "".join(rng.choice("ACGT") for _ in range(120))
+    frag = allele_seq[10:34]          # 24 bp -> 10 exact 15-mer seeds per copy
+    def junk(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+    # each contig alone holds 10 seeds, below the (patched) floor; the two
+    # bands interleave inside the cluster gap and the merged read is 13
+    gi = GenomeIndex([("cA", junk(100) + frag + junk(800)),
+                      ("cB", junk(103) + frag + junk(800))])
+    old = eng.MIN_FAMILY_SEEDS
+    eng.MIN_FAMILY_SEEDS = 12
+    try:
+        hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
+    finally:
+        eng.MIN_FAMILY_SEEDS = old
+    assert hits == [], [(h["gene"], h["call"]) for h in hits]
+    assert stats["masked_rescue_built"] is True, stats   # the pass really ran
+    assert stats["families_rescued"] == 0, stats
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

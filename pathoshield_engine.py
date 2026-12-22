@@ -1493,12 +1493,26 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # The point scan deliberately gets no rescue: a wild-type gene diverged
     # this far is the wrong species reference, not a missed mapping.
     def _can_pass_trigger(plist):
+        # flaw 486: the trigger clustered positions with the contig index
+        # thrown away, so seeds from DIFFERENT contigs merged into one
+        # cluster. Short plasmid contigs all start near coordinate 0, so
+        # their seed bands interleave naturally: 10 seeds on contig A and
+        # 10 on contig B at overlapping coordinates read as one cluster of
+        # 20, the trigger passed, and the rescue bookkeeping credited a
+        # qualifying locus that exists on neither contig (the per-contig
+        # clusters the scan actually aligns each hold 10). Cluster per
+        # contig, exactly the way the cluster walk below does, and require
+        # ONE contig's cluster to pass on its own.
         if not plist:
             return False
-        arr = np.array([p for p, _ in plist])
-        for _c0, _c1, cnt in _cluster_positions(arr, gap=SEED_CLUSTER_GAP_GENE):
-            if cnt >= MIN_FAMILY_SEEDS:
-                return True
+        by_contig_t = defaultdict(list)
+        for p, ci in plist:
+            by_contig_t[ci].append(p)
+        for positions_t in by_contig_t.values():
+            for _c0, _c1, cnt in _cluster_positions(np.array(positions_t),
+                                                    gap=SEED_CLUSTER_GAP_GENE):
+                if cnt >= MIN_FAMILY_SEEDS:
+                    return True
         return False
 
     exact_qualifies = [False] * len(families)
