@@ -129,6 +129,8 @@ def _dedupe_loci(hits):
 # V<->B, H<->D, N->N. The old table mapped only ACGT+N, so revcomp left
 # R/Y/B/D/H/K/M/S/V/W untouched, which is not the complement and could
 # misalign minus-strand matches on ambiguity-coded input.
+_ACGT_BYTES = np.frombuffer(b"ACGT", dtype=np.uint8)  # unambiguous bases only (flaw 470)
+
 REVCMP = str.maketrans("ACGTUacgtuMRWSYKVHDBmrwsykvhdb",
                        "TGCAAtgcaaKYWSRMBDHVkywsrmbdhv")
 
@@ -1049,7 +1051,22 @@ def _align_stats(allele, region, min_block_bp=1):
     for (qs, qe), (ts, te) in zip(*aln.aligned):
         if int(qe - qs) < min_block_bp:
             continue
-        matches += int(np.sum(a_arr[qs:qe] == r_arr[ts:te]))
+        # flaw 470: an ambiguous base is not evidence of identity. The shipped
+        # reference alleles carry IUPAC codes (24 of 6,424 records: N runs in
+        # otr(C), ere(B), mcr-1.23, aph(3')-Ia_4, blaTEM-131, blaZ_9, cphA4,
+        # tet(43), ...), and draft assemblies are soft-masked with the same N
+        # runs. Byte equality scored an allele N against a genome N as a
+        # MATCH, so the aligner preferred aligning the two ambiguity runs and
+        # the identity stat collected those pairs as evidence: a 40-bp N run
+        # added 3.3 identity points in a probe (88.1% reported vs 84.8%
+        # honest), enough to relabel an honest partial call "detected" at the
+        # 90% gate. Only an unambiguous reference base matching the genome
+        # base counts here; ambiguous-vs-anything positions still count in
+        # the aligned span (they consume allele length for coverage) but earn
+        # no match.
+        q_blk = a_arr[qs:qe]
+        r_blk = r_arr[ts:te]
+        matches += int(np.sum((q_blk == r_blk) & np.isin(q_blk, _ACGT_BYTES)))
         aligned += int(qe - qs)   # block coords are numpy ints: keep them out
         if t0 is None:
             t0 = int(ts)

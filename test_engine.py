@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_alleles,
                                 detect_point_mutations, dedupe_mutations, interpret,
                                 revcomp, is_critical, phenotype_names_carbapenem,
-                                interpret, PATHOSHIELD_VERSION)
+                                interpret, _align_stats, PATHOSHIELD_VERSION)
 
 def test_revcomp():
     assert revcomp("ACGTN") == "NACGT"
@@ -2258,6 +2258,25 @@ def test_pointfinder_required_mutation_column():
     assert any("Nalidixic acid" in c["phenotype"] for c in calls), calls
     assert stats["required_companion_missing_skipped"] == 0
 
+
+def test_align_stats_excludes_ambiguous_matches():
+    """flaw 470: byte equality scored an ambiguous base pair as a MATCH. An
+    allele carrying an N run (24 of the 6,424 shipped records carry IUPAC
+    codes) aligned over a soft-masked genome N run collected those pairs as
+    identity evidence, inflating identity_pct by ~3 points per 40 bp and
+    relabeling honest partial calls "detected" at the 90% gate. Only an
+    unambiguous reference base matching the genome base counts; ambiguous
+    pairs still consume the aligned span for coverage."""
+    allele = "ACGT" + "N" * 120 + "ACGT"
+    region = "ACGT" + "N" * 120 + "CCGT"   # 1 real mismatch, N run identical
+    identity, coverage, matches, aligned, t0, t1 = _align_stats(allele, region)
+    assert matches == 7, matches             # 4 + 3, the 120 N-N pairs excluded
+    assert aligned == 128, aligned           # the N run still consumes the span
+    assert abs(identity - 7 / 128) < 1e-9, identity
+    assert coverage == 1.0, coverage
+    # an unambiguous allele is untouched: no change to clean alignments
+    i2, c2, m2, a2, _, _ = _align_stats("ACGT" * 30, "ACGT" * 30)
+    assert m2 == a2 == 120 and i2 == 1.0
 
 def test_pointfinder_required_dotted_alternatives():
     """flaw 469: the Required column's dot-separated alternatives encode
