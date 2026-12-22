@@ -1652,8 +1652,19 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         return run_screen(text, species, source_name=_upload_name(f))
     file_in.upload(use_file, inputs=[file_in, species_in], outputs=outputs)
     gr.Markdown("### \u26a1 One-click examples: one click loads AND runs, no account needed")
-    expected_md = "\n".join("- **%s** \u2014 expected: %s" % (m["label"], m["expected"])
-                            for m in EXAMPLES.values())
+    # flaw 473: an example's species_note was defined but read by no code at
+    # all. The clinical example screens a 5.2 Mb E. hormaechei genome with the
+    # E. coli PointFinder table (the closest bundled species, chosen on
+    # purpose), and the disclosure of that mismatch never reached the reader:
+    # the dropdown shows the species but never why, and a "no point mutations"
+    # verdict on an organism with no matching table reads as evidence when it
+    # is only the wrong species table. The note now rides the example's own
+    # "what each example should show" line, where the choice is explained
+    # BEFORE anyone runs it.
+    expected_md = "\n".join(
+        "- **%s** \u2014 expected: %s%s" % (m["label"], m["expected"],
+                                        (" (%s)" % m["species_note"]) if m.get("species_note") else "")
+        for m in EXAMPLES.values())
     gr.Markdown("What each example should show:\n" + expected_md)
     example_keys = list(EXAMPLES.keys())
     for row_start in range(0, len(example_keys), 3):
