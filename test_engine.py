@@ -2204,6 +2204,46 @@ def test_parse_allele_name_refseq_wgs_accession():
             assert not re.search(r"_\d+$", str(a.get("gene", ""))), n
             assert str(a.get("accession", "")).startswith(parts[-2] + "_"), n
 
+def test_pointfinder_required_mutation_column():
+    """flaw 467: the PointFinder tables' Required mutation column makes a row's
+    phenotype claim conditional on a companion mutation (E. coli gyrA: "G81D
+    confers ciprofloxacin resistance ONLY; nalidixic acid too when D82G is
+    also present"). The scan ignored the column, so a genome with only G81D
+    was reported resistant to nalidixic acid as well - a claim the table
+    itself requires D82G for."""
+    import random
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
+    wt = db.species_tables["escherichia_coli"]["gyrA"]
+    random.seed(11)
+
+    def run(muts_at):
+        seq = list(wt)
+        for codon, new_codon in muts_at:
+            i = (codon - 1) * 3
+            seq[i:i + 3] = list(new_codon)
+        genome = "".join(random.choice("ACGT") for _ in range(20000)) \
+            + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
+        gi = GenomeIndex([("c1", genome)])
+        muts, _mapped, stats = detect_point_mutations(gi, db)
+        return muts, stats
+
+    # G81D ALONE: only the unconditional ciprofloxacin claim may fire
+    muts, stats = run([(81, "GAC")])
+    calls81 = [m for m in muts if m["gene"] == "gyrA" and m["codon"] == 81]
+    assert len(calls81) == 1, calls81
+    ph = calls81[0]["phenotype"]
+    assert "Nalidixic acid" not in ph, ph
+    assert "Ciprofloxacin" in ph, ph
+    assert stats["required_companion_missing_skipped"] >= 1
+
+    # G81D + D82G TOGETHER: each row's companion is present, the nalidixic
+    # claim (the conditional row) fires
+    muts, stats = run([(81, "GAC"), (82, "GGC")])
+    calls = [m for m in muts if m["gene"] == "gyrA" and m["codon"] in (81, 82)]
+    assert calls, muts
+    assert any("Nalidixic acid" in c["phenotype"] for c in calls), calls
+    assert stats["required_companion_missing_skipped"] == 0
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

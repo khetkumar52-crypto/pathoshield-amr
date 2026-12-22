@@ -648,6 +648,7 @@ class ReferenceDB:
                             "pmids": str(row.get("PMID", "")).strip(),
                             "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
                             "notes": str(row.get("Notes", "")).strip(),
+                            "required": str(row.get("Required mutation", "")).strip(),
                         })
                         continue
                     m_num = re.search(r"-?\d+", row["Codon_pos"])
@@ -666,6 +667,7 @@ class ReferenceDB:
                         "pmids": str(row.get("PMID", "")).strip(),
                         "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
                         "notes": str(row.get("Notes", "")).strip(),
+                        "required": str(row.get("Required mutation", "")).strip(),
                     })
             # allele-resolved wild types: a gene's WT file can carry one
             # record PER ALLELE (the shipped campylobacter gyrA.fsa holds
@@ -1484,6 +1486,7 @@ def detect_point_mutations(genome_index, refdb):
     genes_no_kmers = 0
     genes_no_codon_rows = 0
     point_alignments_failed = 0
+    required_companion_missing_skipped = 0
     aligner = _POINT_ALIGNER
     for sp, wts in refdb.species_tables.items():
         for gene, seq in wts.items():
@@ -1743,6 +1746,7 @@ def detect_point_mutations(genome_index, refdb):
                             "gene": root_gene,
                             "codon": codon,
                             "change": f'{m["ref_nuc"]}{codon}{obs_nuc}',
+                            "required": m.get("required", ""),
                             "gene_ref": m["acc"] or f"{root_gene}_wt",
                             "identity_pct": round(100 * mapped["identity"], 1),
                             "coverage_pct": round(100 * mapped["coverage"], 1),
@@ -1807,6 +1811,7 @@ def detect_point_mutations(genome_index, refdb):
                             "gene": root_gene,
                             "codon": codon,
                             "change": f'{m["ref_aa"]}{codon}{obs_aa}',
+                            "required": m.get("required", ""),
                             "gene_ref": m["acc"] or f"{root_gene}_wt",
                             "identity_pct": round(100 * mapped["identity"], 1),
                             "coverage_pct": round(100 * mapped["coverage"], 1),
@@ -1821,6 +1826,20 @@ def detect_point_mutations(genome_index, refdb):
                             "strand": mapped["strand"],
                             "call": "detected",
                         })
+    # flaw 467: a row whose Required mutation names companion mutation(s)
+    # keeps its resistance claim only when a companion actually fired. The
+    # fired set is computed from EVERY call (conditional ones included), so
+    # G81D+D82G satisfies each other's requirement while G81D alone does not.
+    fired_changes = {(r["gene"], r["change"]) for r in results}
+    _kept_results = []
+    for _r in results:
+        _req = _r.pop("required", "")
+        if _required_satisfied(_req, fired_changes):
+            _kept_results.append(_r)
+        else:
+            required_companion_missing_skipped += 1
+    results = _kept_results
+
     point_stats = {
         # dedupe_mutations later collapses repeated (gene, codon, change) rows
         # to one; say how many fired so a multi-copy mutation reads as one row
@@ -1847,6 +1866,7 @@ def detect_point_mutations(genome_index, refdb):
         "genes_no_kmers": genes_no_kmers,
         "genes_no_codon_rows": genes_no_codon_rows,
         "point_alignments_failed": point_alignments_failed,
+        "required_companion_missing_skipped": required_companion_missing_skipped,
         "wildtype_genes_loaded": int(sum(getattr(refdb, "pf_gene_counts", {}).values())),
         "codons_outside_alignment": codons_outside_alignment,
         "codons_with_ambiguity": codons_with_ambiguity,
@@ -1935,6 +1955,49 @@ def is_critical(gene):
                           "tet(x", "poxta", "blaoxa-48", "blaoxa-23"))
             or g in ("vana", "vanb", "optra")
             or g in CARBAPENEM_OXA_LOWER)
+
+def _required_satisfied(required, fired):
+    """flaw 467: the PointFinder tables' Required mutation column makes a row's
+    phenotype claim CONDITIONAL on companion mutation(s) (the shipped E. coli
+    gyrA rows: "G81D confers ciprofloxacin resistance ONLY; nalidixic acid too
+    when D82G is also present"). The scan used to ignore the column entirely,
+    so a genome with only G81D was reported resistant to nalidixic acid as well
+    - a claim the table itself requires D82G for.
+
+    required shape (from the shipped tables): ';'-separated ALTERNATIVE
+    companion sets (any one set suffices); each set is comma-separated
+    companion tokens 'gene..._CHANGE'; a change token may carry dot-separated
+    alternatives ('S83L.W.A.V' = S83L or S83W or S83A or S83V). A companion is
+    satisfied when the scan FIRED a call for that gene root with one of the
+    change alternatives (fired = set of (gene_root, change) across the whole
+    species scan, whatever copy carried it).
+
+    True when required is empty, or when at least one alternative set is fully
+    present in `fired`. A token whose gene root never matches simply never
+    satisfies - the same rule a strict reader would apply."""
+    if not required:
+        return True
+    for alt in required.split(";"):
+        alt = alt.strip()
+        if not alt:
+            continue
+        ok = True
+        for tok in alt.split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            if "_" in tok:
+                gene_part, spec = tok.rsplit("_", 1)
+                gene_root = gene_part.split("_", 1)[0]
+            else:
+                gene_root, spec = "", tok
+            specs = {a.strip() for a in spec.split(".") if a.strip()}
+            if not any((gene_root, a) in fired for a in specs):
+                ok = False
+                break
+        if ok:
+            return True
+    return False
 
 def dedupe_mutations(muts):
     """One call per (gene, codon, change): species tables overlap (E. coli and

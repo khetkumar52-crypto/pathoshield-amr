@@ -1390,7 +1390,9 @@ def render_results(r):
                       f" {pst.get('mutation_rows_without_wt', 0)} mutation row(s) with no wild-type gene,"
                       f" {pst.get('genes_no_kmers', 0)} gene(s) too short for a seed,"
                       f" {pst.get('genes_no_codon_rows', 0)} gene(s) with no codon rows,"
-                      f" {pst.get('point_alignments_failed', 0)} failed alignment(s)." + _ps_extra
+                      f" {pst.get('point_alignments_failed', 0)} failed alignment(s),"
+                      f" {pst.get('required_companion_missing_skipped', 0)} conditional resistance claim(s) dropped"
+                      " (their required companion mutation was absent)." + _ps_extra
                       + (f" {pst.get('codons_read_wildtype', 0)} codon read(s) matched the wild-type codon,"
                          f" {pst.get('codons_outside_alignment', 0)} outside the alignment,"
                          f" {pst.get('codons_with_ambiguity', 0)} ambiguous,"
