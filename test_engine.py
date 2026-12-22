@@ -642,6 +642,26 @@ def test_pointfinder_promoter_del_alts_only_file_loads():
     assert "testpromoter-size-30bp" in r.species_tables["testsp"]
     assert r.pf_rows_without_wt["testsp"] == 0
 
+
+def test_pointfinder_span_classifier_rejects_out_of_range_span():
+    """flaw 490 regression: a span that does not exist inside the reference
+    must never be classified. The loader's post-load verifier skips
+    out-of-range rows, but the scan still reaches the classifier with them
+    (a rebuilt table can carry a promoter row whose |codon| exceeds the
+    promoter length). For a negative start the sequence-equivalence gate
+    sliced Python-style, chopping bases off the END of the reference, and on
+    a homopolymer stretch "ref minus the gap" equalled that wrongly chopped
+    string: the probe fired 'deleted' on a nonsense span, which the readout
+    turns into a fabricated resistance call at the gap's coordinates."""
+    from pathoshield_engine import _wt_span_alignment_state
+    ref = "A" * 2000
+    blocks = [(0, 1000, 0, 1000), (1005, 2000, 1005, 2000)]
+    assert _wt_span_alignment_state(blocks, -93, 5, ref) == ("outside", None)
+    assert _wt_span_alignment_state(blocks, 1998, 5, ref) == ("outside", None)
+    # in-range spans are untouched, including one ending at the last base
+    assert _wt_span_alignment_state(blocks, 500, 5, ref) == ("deleted", (1000, 1005))
+    assert _wt_span_alignment_state(blocks, 1995, 5, ref) == ("deleted", (1000, 1005))
+
 def test_pointfinder_hash_prefixed_accessions_still_match_wt():
     """A '#' prefixed Gene_accession marks an EXTENDED-annotation row in the
     shipped tables (MTB rpoB 445 adds N,Q; inhA 78, kasA 269/312, embB 1082
@@ -3243,6 +3263,34 @@ def test_render_results_partial_critical_not_harmless():
     benign_only = dict(only_crit, partial=[dict(benign)], critical=[])
     html3 = appmod.render_results(benign_only)
     assert "One partial look-alike was found. It is usually a harmless relative" in html3, html3[:500]
+
+
+def test_copy_summary_critical_partial_keeps_qualifier():
+    """flaw 490 regression: the copy-paste text summary built its CRITICAL
+    line from bare gene names, so a critical PARTIAL hit read
+    "CRITICAL: mcr-1" in copied text while the red banner and the TXT
+    export both say "mcr-1 (partial)" - the qualifier that tells the reader
+    it is a truncated copy was dropped on copy."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
+                    "coverage_pct": 71.0, "phenotype": "Colistin",
+                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
+    r = {"detected": [], "partial": [dict(crit_partial)],
+         "critical": [dict(crit_partial)], "by_class": [], "mutations": [],
+         "low_confidence": [], "genome_bp": 60000, "contigs": 1,
+         "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
+         "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
+         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+         "mapped_genes": 1, "source": "probe"}
+    html = appmod.render_results(r)
+    assert "CRITICAL: mcr-1 (partial)" in html, html[html.find("CRITICAL:")-50:html.find("CRITICAL:")+80]
+    # a whole-gene critical with no display keeps its bare name
+    full = dict(crit_partial, display="")
+    r2 = dict(r, critical=[full])
+    html2 = appmod.render_results(r2)
+    assert "CRITICAL: mcr-1" in html2 and "CRITICAL: mcr-1 (" not in html2, html2[html2.find("CRITICAL:")-50:html2.find("CRITICAL:")+80]
 
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
