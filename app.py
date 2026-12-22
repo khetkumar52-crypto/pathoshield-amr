@@ -1149,7 +1149,19 @@ def render_results(r):
         _attempted = int(_ps.get("genes_attempted") or 0)
         _mapped = int(_ps.get("genes_mapped") or 0)
         _bp = int(r.get("genome_bp") or 0)
-        if _attempted and _bp >= 1_000_000 and _mapped < 0.10 * _attempted:
+        # flaw 463: zero mapped genes is a different claim from "few genes
+        # expected to map". On a plasmid-sized sample the point scan can
+        # legitimately miss the core genes, but when it maps NONE of the
+        # species' wild-type genes, "nothing flagged" carries no point-scan
+        # evidence at all: the verdict may not call that a susceptible
+        # profile, whatever the sample size.
+        if _attempted and _mapped == 0:
+            plain.append(
+                "- Nothing flagged, but the point-mutation scan could not read this sample at all "
+                f"(0 of {_attempted} wild-type gene(s) mapped on a {_bp:,} bp genome), so no "
+                "point-scan evidence was gathered: this is not evidence of a susceptible profile. "
+                "The acquired-gene scan above still ran in full.")
+        elif _attempted and _bp >= 1_000_000 and _mapped < 0.10 * _attempted:
             plain.append(
                 "- Nothing flagged, but this scan read almost none of this sample's genes "
                 f"({_mapped} of {_attempted} wild-type gene(s) mapped on a {_bp:,} bp genome), "

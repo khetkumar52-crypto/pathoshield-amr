@@ -247,6 +247,24 @@ def test_pmid_links_dedupes_and_cap_counts_unique():
     assert six.count("<a ") == 4 and "+2 more" in six, six
     assert "66666666" in six
 
+def test_render_results_zero_mapped_genes_not_susceptible():
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    # a plasmid-sized sample where the point scan maps ZERO wild-type genes:
+    # the verdict must not call that a susceptible profile
+    r = {"detected": [], "partial": [], "critical": [], "low_confidence": [],
+         "by_class": [], "mutations": [], "genome_bp": 60000, "contigs": 1,
+         "seconds_alleles": 1.2, "seconds_point": 0.8, "seconds_db": 0.1,
+         "seconds_index": 0.1, "scan": {},
+         "point_mode": "one", "point_mode_note": "",
+         "point_stats": {"genes_attempted": 103, "genes_mapped": 0,
+                         "wildtype_genes_loaded": 103, "tables_missing": []},
+         "mapped_genes": 0}
+    html = appmod.render_results(r)
+    assert "0 of 103 wild-type gene(s) mapped" in html, html[:400]
+    assert "not evidence of a susceptible profile" in html
+
 def test_dedupe_mutations_pmids_union_splits_commas():
     base = {"gene": "gyrA", "codon": 83, "change": "S83L", "type": "AA",
             "phenotype": "quinolone", "drug_class": "Quinolone", "mechanism": "",
