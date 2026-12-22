@@ -3292,6 +3292,39 @@ def test_copy_summary_critical_partial_keeps_qualifier():
     html2 = appmod.render_results(r2)
     assert "CRITICAL: mcr-1" in html2 and "CRITICAL: mcr-1 (" not in html2, html2[html2.find("CRITICAL:")-50:html2.find("CRITICAL:")+80]
 
+
+def test_partial_table_carries_critical_badge():
+    """flaw 491 regression: the partial table rendered with an empty
+    critical set, so a critical partial hit sat in a block titled "Partial
+    hits - NOT resistance calls" with no badge while the red banner flagged
+    the same locus."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
+                    "coverage_pct": 71.0, "phenotype": "Colistin",
+                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
+    r = {"detected": [], "partial": [dict(crit_partial)],
+         "critical": [dict(crit_partial)], "by_class": [], "mutations": [],
+         "low_confidence": [], "genome_bp": 60000, "contigs": 1,
+         "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
+         "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
+         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+         "mapped_genes": 1, "source": "probe"}
+    html = appmod.render_results(r)
+    i = html.find("Partial hits (1)")
+    assert i > 0, html[:300]
+    seg = html[i:i + 2500]
+    assert "ps-badge-crit" in seg, seg[:400]
+    # a benign partial carries no badge
+    benign = dict(crit_partial, gene="some_relative", allele="x", display="")
+    r2 = dict(r, partial=[benign], critical=[])
+    html2 = appmod.render_results(r2)
+    j = html2.find("Partial hits (1)")
+    assert j > 0
+    seg2 = html2[j:j + 2500]
+    assert "ps-badge-crit" not in seg2, seg2[:400]
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

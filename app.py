@@ -1319,7 +1319,12 @@ def render_results(r):
     # ---- collapsible extras
     extras = []
     if part:
-        rows = _gene_rows(part, set())
+        # flaw 491: the partial table always passed an EMPTY critical set, so
+        # a critical partial hit (mcr-1 on a fragmented assembly) rendered
+        # inside a block titled "Partial hits - NOT resistance calls" with no
+        # badge at all, on the same page whose red banner flags the locus.
+        # The table rows carry the CRITICAL badge like every other list.
+        rows = _gene_rows(part, crit_genes)
         extras.append(
             f'<details class="ps-d"><summary>Partial hits ({len(part)}) - NOT resistance calls</summary><div>'
             '<p class="ps-note">Partial = below the full call threshold: the hit covers '
