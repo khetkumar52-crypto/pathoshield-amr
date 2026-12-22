@@ -680,8 +680,12 @@ class ReferenceDB:
                                 continue
                             self.pf_rows_skipped += 1
                             continue
-                        if _ref_codon not in _AA_LETTERS:
-                            # nucleotide insertions in an AA-labelled row: not codon-level
+                        if _ref_codon != "*" and _ref_codon not in _AA_LETTERS:
+                            # flaw 483: a '*' reference is a real published
+                            # marker shape (klebsiella ramR *195K, the stop
+                            # codon lost to tigecycline resistance); it used
+                            # to be skipped with everything non-letter. It
+                            # reads through the normal substitution path.
                             self.pf_rows_skipped += 1
                             continue
                     else:
@@ -756,10 +760,20 @@ class ReferenceDB:
                             # shape (Ref_codon 'del', ONE token of clean
                             # bases) as a deletion row; insertions ('ins')
                             # and anything dirtier stay skipped and counted.
-                            del_seq = res_nucs[0] if len(res_nucs) == 1 else ""
+                            # flaw 483: some shipped del rows carry several
+                            # ALTERNATIVE deleted stretches (MTB rpoB 1297
+                            # 'TTCATGGAC,TTC', 1299 'CAT,CATGGACCAG', 1306
+                            # 'CAGAAC,CAG', pncA-promoter 1 'ATGCGGGCGTT,AT'):
+                            # the published event deletes one of the listed
+                            # stretches. They failed the single-token check
+                            # and stayed skipped. Load them as del_alts
+                            # (single-token rows keep the del_len fast path).
+                            del_alts = res_nucs if (res_nucs
+                                                    and all(t and all(b in _NUC_BASES for b in t)
+                                                            for t in res_nucs)) else []
+                            del_seq = del_alts[0] if del_alts else ""
                             if (str(row.get("Ref_codon", "")).strip().lower() == "del"
                                     and del_seq
-                                    and all(b in _NUC_BASES for b in del_seq)
                                     and digits.isdigit() and int(digits) != 0):
                                 acc = str(row.get("Gene_accession", "")).strip()
                                 gene = acc.lstrip("#").split("_")[0] if acc else ""
@@ -770,7 +784,8 @@ class ReferenceDB:
                                     "codon": int(pos_text),
                                     "ref_nuc": "-",
                                     "res_nucs": [del_seq],
-                                    "del_len": len(del_seq),
+                                    "del_len": len(del_seq) if len(del_alts) == 1 else None,
+                                    "del_alts": del_alts if len(del_alts) > 1 else None,
                                     "class": str(row.get("Class", "")).strip(),
                                     "phenotype": str(row["Phenotype"]).strip(),
                                     "pmids": str(row.get("PMID", "")).strip(),
@@ -1306,8 +1321,22 @@ _ALIGNER = PairwiseAligner(mode="local",
 # gene-level scoring is looser on purpose: short protein-coding wild types need
 # milder gap penalties than full alleles, and this pair separates true codon
 # spans from paralog noise in the benchmark
-_POINT_ALIGNER = PairwiseAligner(mode="local", match_score=2.0, mismatch_score=-1.0,
-                                 open_gap_score=-5.0, extend_gap_score=-0.5)
+# flaw 483: the point readout needs the WHOLE wild-type gene aligned, so the
+# mode is semiglobal (global with the TARGET's end gaps free): the query ends
+# are forced to align instead of being dropped, which is what a local mode
+# did with a trailing codon that mismatches the sample in all three bases
+# (the klebsiella ramR stop codon at 195: the published *195K marker sat in a
+# codon the local alignment simply discarded, so it could never fire). Free
+# target-end gaps also mean a sample insertion hanging past the gene end
+# stays unaligned rather than posing as a scored gap, so no phantom insertion
+# call appears at the boundary.
+# (Biopython names a gap in the TARGET an "insertion" gap, so the target's
+# end gaps are the end-insertion category; the query's own end gaps stay
+# costly so the full query is forced to align.)
+_POINT_ALIGNER = PairwiseAligner(mode="global", match_score=2.0, mismatch_score=-1.0,
+                                 open_gap_score=-5.0, extend_gap_score=-0.5,
+                                 open_end_insertion_score=0.0,
+                                 extend_end_insertion_score=0.0)
 
 def _align_stats(allele, region, min_block_bp=1):
     """Local alignment allele vs region -> (identity, coverage, aligned_len, t_start, t_end).
@@ -2034,9 +2063,28 @@ def detect_point_mutations(genome_index, refdb):
             for mapped in call_loci:
                 # extract aligned genome stretch in reference orientation
                 contig_seq = genome_index.contigs[mapped["ci"]][1]
-                seg = contig_seq[mapped["start"]:mapped["end"]]
+                # flaw 483: extract a few flank bases past the mapped region
+                # on each side. The mapped region can end a codon short of
+                # the gene's true end (the klebsiella ramR stop codon at 195
+                # sat 3 bases past the region and read as outside_alignment
+                # forever, so the published *195K marker could never fire),
+                # and the indel readouts want the bases right at the
+                # boundary. Coordinate formulas below swap the mapped span
+                # for the padded window bounds, so every index stays in
+                # extended-segment space and reports the same genome
+                # positions as before.
+                _g0 = max(0, mapped["start"] - 12)
+                _g1 = min(len(contig_seq), mapped["end"] + 12)
+                seg = contig_seq[_g0:_g1]
                 if mapped["strand"] == "-":
                     seg = revcomp(seg)
+                # both anchors are plain contig bounds: seg runs contig
+                # _g0.._g1 (revcomp'd on the minus strand, where seg index i
+                # sits at contig _g1 - 1 - i), so the minus formulas hang off
+                # _g1 and the plus formulas off _g0 -- the same two numbers
+                # for both strands
+                _reg_lo = _g0
+                _reg_hi = _g1
                 # walk the wild-type against seg, but only track the codon starts
                 # the species' mutation table actually asks about (not every base)
                 muts = refdb.mutation_tables[sp]
@@ -2100,11 +2148,11 @@ def detect_point_mutations(genome_index, refdb):
                             if _nstate == "deleted":
                                 _te_p, _ts_n = _ngap
                                 if mapped["strand"] == "-":
-                                    _bs = mapped["end"] - _ts_n
-                                    _be = mapped["end"] - _te_p
+                                    _bs = _reg_hi - _ts_n
+                                    _be = _reg_hi - _te_p
                                 else:
-                                    _bs = mapped["start"] + _te_p
-                                    _be = mapped["start"] + _ts_n
+                                    _bs = _reg_lo + _te_p
+                                    _be = _reg_lo + _ts_n
                                 results.append({
                                     "species_ref": sp.replace("_", " "),
                                     "gene": root_gene,
@@ -2127,6 +2175,60 @@ def detect_point_mutations(genome_index, refdb):
                                 })
                                 nucs_del_fired += 1
                             elif _nstate == "aligned":
+                                nucs_read_wildtype += 1
+                            else:
+                                nucs_outside_alignment += 1
+                            continue
+                        if m.get("del_alts"):
+                            # flaw 483: a multi-token del row claims the
+                            # published event deletes ONE of the listed
+                            # stretches, all starting at the annotated
+                            # position. Classify each alternative's span;
+                            # the first one lying entirely in a query gap
+                            # fires the row, a locus where every
+                            # alternative's span still aligns reads
+                            # wild-type, anything else stays outside.
+                            _fired = False
+                            _all_aligned = True
+                            for _tok in m["del_alts"]:
+                                _st, _gp = _wt_span_alignment_state(
+                                    blocks, wt_pos, len(_tok))
+                                if _st == "deleted":
+                                    _te_p, _ts_n = _gp
+                                    if mapped["strand"] == "-":
+                                        _bs = _reg_hi - _ts_n
+                                        _be = _reg_hi - _te_p
+                                    else:
+                                        _bs = _reg_lo + _te_p
+                                        _be = _reg_lo + _ts_n
+                                    results.append({
+                                        "species_ref": sp.replace("_", " "),
+                                        "gene": root_gene,
+                                        "codon": codon,
+                                        "change": f'{_tok}{codon}del',
+                                        "required": m.get("required", ""),
+                                        "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                        "identity_pct": round(100 * mapped["identity"], 1),
+                                        "coverage_pct": round(100 * mapped["coverage"], 1),
+                                        "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                        "codon_start": int(_bs), "codon_end": int(_be),
+                                        "drug_class": m["class"],
+                                        "phenotype": m["phenotype"],
+                                        "mechanism": m["mechanism"],
+                                        "pmids": m["pmids"],
+                                        "notes": m["notes"],
+                                        "contig": mapped["contig"],
+                                        "strand": mapped["strand"],
+                                        "call": "detected",
+                                    })
+                                    nucs_del_fired += 1
+                                    _fired = True
+                                    break
+                                if _st != "aligned":
+                                    _all_aligned = False
+                            if _fired:
+                                continue
+                            if _all_aligned:
                                 nucs_read_wildtype += 1
                             else:
                                 nucs_outside_alignment += 1
@@ -2164,11 +2266,11 @@ def detect_point_mutations(genome_index, refdb):
                                 if _anchor not in (codon - 1, codon):
                                     continue
                                 if mapped["strand"] == "-":
-                                    _bs = mapped["end"] - _ts_n
-                                    _be = mapped["end"] - _te_p
+                                    _bs = _reg_hi - _ts_n
+                                    _be = _reg_hi - _te_p
                                 else:
-                                    _bs = mapped["start"] + _te_p
-                                    _be = mapped["start"] + _ts_n
+                                    _bs = _reg_lo + _te_p
+                                    _be = _reg_lo + _ts_n
                                 results.append({
                                     "species_ref": sp.replace("_", " "),
                                     "gene": root_gene,
@@ -2205,11 +2307,11 @@ def detect_point_mutations(genome_index, refdb):
                             continue
                         obs_nuc = seg[seg_idx]
                         if mapped["strand"] == "-":
-                            base_start = mapped["end"] - (seg_idx + 1)
-                            base_end = mapped["end"] - seg_idx
+                            base_start = _reg_hi - (seg_idx + 1)
+                            base_end = _reg_hi - seg_idx
                         else:
-                            base_start = mapped["start"] + seg_idx
-                            base_end = mapped["start"] + seg_idx + 1
+                            base_start = _reg_lo + seg_idx
+                            base_end = _reg_lo + seg_idx + 1
                         if obs_nuc not in _NUC_BASES:
                             # N and every other IUPAC code are never guessed
                             nucs_with_ambiguity += 1
@@ -2269,11 +2371,11 @@ def detect_point_mutations(genome_index, refdb):
                                      for x in m["res_list"]}:
                             _te_p, _ts_n = _gap
                             if mapped["strand"] == "-":
-                                _cs = mapped["end"] - _ts_n
-                                _ce = mapped["end"] - _te_p
+                                _cs = _reg_hi - _ts_n
+                                _ce = _reg_hi - _te_p
                             else:
-                                _cs = mapped["start"] + _te_p
-                                _ce = mapped["start"] + _ts_n
+                                _cs = _reg_lo + _te_p
+                                _ce = _reg_lo + _ts_n
                             results.append({
                                 "species_ref": sp.replace("_", " "),
                                 "gene": root_gene,
@@ -2334,11 +2436,11 @@ def detect_point_mutations(genome_index, refdb):
                             if _last_aa not in (codon - 1, codon):
                                 continue
                             if mapped["strand"] == "-":
-                                _cs = mapped["end"] - _ts_n
-                                _ce = mapped["end"] - _te_p
+                                _cs = _reg_hi - _ts_n
+                                _ce = _reg_hi - _te_p
                             else:
-                                _cs = mapped["start"] + _te_p
-                                _ce = mapped["start"] + _ts_n
+                                _cs = _reg_lo + _te_p
+                                _ce = _reg_lo + _ts_n
                             results.append({
                                 "species_ref": sp.replace("_", " "),
                                 "gene": root_gene,
@@ -2385,11 +2487,11 @@ def detect_point_mutations(genome_index, refdb):
                     obs_codon = seg[seg_idx:seg_idx + 3]
                     # the codon's own contig coordinates, not just the gene span
                     if mapped["strand"] == "-":
-                        codon_start = mapped["end"] - (seg_idx + 3)
-                        codon_end = mapped["end"] - seg_idx
+                        codon_start = _reg_hi - (seg_idx + 3)
+                        codon_end = _reg_hi - seg_idx
                     else:
-                        codon_start = mapped["start"] + seg_idx
-                        codon_end = mapped["start"] + seg_idx + 3
+                        codon_start = _reg_lo + seg_idx
+                        codon_end = _reg_lo + seg_idx + 3
                     if any(c not in "ACGT" for c in obs_codon):
                         # N and every other IUPAC code: Biopython can silently
                         # resolve an ambiguous base into a lookalike amino acid,

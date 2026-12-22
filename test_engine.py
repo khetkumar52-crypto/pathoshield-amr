@@ -2707,6 +2707,65 @@ def test_pointfinder_ins_rows_load_and_fire():
     assert res4 == [] and stats4["codons_ins_fired"] == 0, (res4, stats4)
 
 
+def test_pointfinder_del_alts_and_stop_ref_rows_load():
+    """flaw 483 regression: two more shipped shapes stayed skipped. (1) Del
+    rows carrying several ALTERNATIVE deleted stretches (MTB rpoB 1297
+    'TTCATGGAC,TTC', 1299 'CAT,CATGGACCAGAA', 1306 'CAGAAC,CAG',
+    pncA-promoter 1 'ATGCGGGCGTT,ATGCGGGC') failed the single-token check, so
+    published rifampicin/pyrazinamide deletions could never fire; the loader
+    now keeps them as del_alts and the readout fires the first alternative
+    whose span lies entirely in a query gap. (2) The klebsiella ramR *195K
+    row (stop codon lost, tigecycline) uses a '*' reference the single-letter
+    check rejected; it now loads and reads through the normal substitution
+    path."""
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("mycobacterium_tuberculosis",))
+    alts = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
+            if m.get("del_alts")]
+    assert [(m["gene"], m["codon"]) for m in alts] == [
+        ("pncA-promoter-size-107bp", 1), ("rpoB", 1297),
+        ("rpoB", 1299), ("rpoB", 1306)], alts
+    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    import random
+    random.seed(483)
+    junk = "".join(random.choice("ACGT") for _ in range(900))
+    # the 9-base alternative deleted: the long token fires
+    res, _mapped, stats = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:1296] + wt[1305:] + junk)]), db)
+    hits = [m for m in res
+            if m["gene"] == "rpoB" and m["codon"] == 1297]
+    assert len(hits) == 1 and hits[0]["change"] == "TTCATGGAC1297del", res
+    assert "Rifampicin" in hits[0]["phenotype"], hits
+    # only the 3-base alternative deleted: the short token fires
+    res2, _m2, stats2 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:1296] + wt[1299:] + junk)]), db)
+    hits2 = [m for m in res2 if m["gene"] == "rpoB" and m["codon"] == 1297]
+    assert len(hits2) == 1 and hits2[0]["change"] == "TTC1297del", res2
+    # control: intact wild type reads wild-type at both alternatives
+    res3, _m3, stats3 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert res3 == [] and stats3["nucs_del_fired"] == 0, (res3, stats3)
+    # the stop-codon reference row: klebsiella ramR *195K (tigecycline)
+    dbk = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
+    star = [m for m in dbk.mutation_tables["klebsiella"]
+            if m.get("ref_aa") == "*"]
+    assert [(m["gene"], m["codon"], m["res_list"]) for m in star] == [
+        ("ramR", 195, ["K"])], star
+    kwt = dbk.species_tables["klebsiella"]["ramR"]
+    stop = kwt[3 * 194:3 * 195].upper()
+    assert stop in ("TAA", "TAG", "TGA"), stop
+    res4, _m4, stats4 = detect_point_mutations(
+        GenomeIndex([("c1", junk + kwt[:3 * 194] + "AAA" + kwt[3 * 195:] + junk)]), dbk)
+    hits4 = [m for m in res4
+             if m["gene"] == "ramR" and m["change"] == "*195K"]
+    assert len(hits4) == 1, res4
+    assert "Tigecycline" in hits4[0]["phenotype"], hits4
+    # control: an intact stop codon at 195 reads wild-type, never a call
+    res5, _m5, stats5 = detect_point_mutations(
+        GenomeIndex([("c1", junk + kwt + junk)]), dbk)
+    assert res5 == [] and stats5["codons_read_stop"] == 0, (res5, stats5)
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
