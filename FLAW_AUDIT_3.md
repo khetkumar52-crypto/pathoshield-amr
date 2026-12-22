@@ -411,3 +411,5 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
       bands, patched floor 12, masked rescue runs, families_rescued == 0,
       hits == []); suite 127 tests ALL PASS; test_exports PASS; benchmark
       18/18 expected genes, 0 missed, 0 extras.
+
+ 486 | The masked-rescue trigger clustered seed positions with the contig index thrown away: seeds from two DIFFERENT contigs merged into one cluster, so short plasmid contigs whose seed bands interleave near coordinate 0 passed a trigger neither contig earns, and families_rescued credited a rescue that never fired a call (each per-contig cluster the scan actually aligns holds too few seeds). The trigger now clusters per contig, exactly the way the cluster walk does, and requires ONE contig's cluster to pass on its own. Probe: 10 seeds on contig A + 10 on contig B at interleaved coordinates read as one cluster of 20 (pass) before, 10+10 (fail) now. Test test_rescue_trigger_never_merges_two_contigs added. Suite 127 pass, exports pass, benchmark 18/18, 0 missed, 0 extras.
