@@ -609,6 +609,39 @@ def test_pointfinder_negative_codon_pos_keeps_sign():
     assert r.pf_rows_without_wt["testsp"] == 3, r.pf_rows_without_wt
 
 
+
+def test_pointfinder_promoter_del_alts_only_file_loads():
+    """flaw 489 regression: the promoter-file indel-only fallback gate counted
+    only ins / ins_aas / del_len rows, so a promoter whose ONLY rows are the
+    multi-token deletion shape (del_alts; del_len stays None and del_alts
+    carries the list) failed the indel_rows test and its wild-type file never
+    loaded -- the row then sat dead in pf_rows_without_wt, exactly the
+    dead-promoter shape flaw 482 fixed for single-token rows, reached by flaw
+    483's alternative-stretch tables. A rebuilt PointFinder table with such a
+    promoter silently dropped every row it carried."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            # the ONLY row referencing the promoter is a multi-token del row
+            fh.write("NUC\t-\tdel\t-5\ttestpromoter-size-30bp_1_U1\tATGCG,AT\tMacro\tres\t2\tx\t\n")
+        with open(os.path.join(sp_dir, "testpromoter-size-30bp.fsa"), "w") as fh:
+            fh.write(">testpromoter-size-30bp_1_U1\n" + "AACGT" * 8 + "\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    assert [(m["gene"], m["codon"], m.get("del_alts"))
+            for m in r.mutation_tables["testsp"]] == [("testpromoter-size-30bp", -5, ["ATGCG", "AT"])]
+    assert "testpromoter-size-30bp" in r.species_tables["testsp"]
+    assert r.pf_rows_without_wt["testsp"] == 0
+
 def test_pointfinder_hash_prefixed_accessions_still_match_wt():
     """A '#' prefixed Gene_accession marks an EXTENDED-annotation row in the
     shipped tables (MTB rpoB 445 adds N,Q; inhA 78, kasA 269/312, embB 1082
@@ -3196,13 +3229,15 @@ def test_render_results_partial_critical_not_harmless():
                  "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
                  "mapped_genes": 1, "source": "probe"}
     html = appmod.render_results(only_crit)
-    assert "harmless relative" not in html, html[:500]
+    # the reassurance phrasing is gone; the honest line may name "harmless
+    # relative" only to NEGATE it ("not a harmless relative")
+    assert "usually a harmless relative" not in html, html[:500]
     assert "partial match to a critical-priority marker" in html, html[:500]
     assert "Critical resistance marker" in html, html[:500]
     mixed = dict(only_crit, partial=[dict(crit_partial), dict(benign)],
                  critical=[dict(crit_partial)])
     html2 = appmod.render_results(mixed)
-    assert "1 partial look-alike was found" in html2, html2[:500]
+    assert "One partial look-alike was found" in html2, html2[:500]
     assert "partial match to a critical-priority marker" in html2, html2[:500]
     # all-benign partials keep the original wording untouched
     benign_only = dict(only_crit, partial=[dict(benign)], critical=[])

@@ -987,7 +987,7 @@ class ReferenceDB:
                     # query-only stretch matching the row's own bases).
                     indel_rows = [m for m in muts if m["gene"] == stem
                                   and (m.get("ins") or m.get("ins_aas")
-                                       or m.get("del_len"))]
+                                       or m.get("del_len") or m.get("del_alts"))]
                     if indel_rows and not aa_rows and not nuc_rows:
 
                         def _indel_span_ok(mv, _seq=seq_p, _promo=promo_len):
@@ -995,6 +995,21 @@ class ReferenceDB:
                                             else mv["codon"])
                             if mv.get("del_len"):
                                 span = mv["del_len"]
+                            elif mv.get("del_alts"):
+                                # flaw 489: the fallback gate counted only
+                                # ins / ins_aas / del_len rows, so a promoter
+                                # whose ONLY rows are the multi-token deletion
+                                # shape (del_alts; the row's del_len stays None
+                                # and del_alts carries the list) failed the
+                                # `indel_rows` test and its wild-type file never
+                                # loaded -- the same dead-promoter shape flaw
+                                # 482 fixed for single-token rows, reached by
+                                # flaw 483's alternative-stretch tables (a
+                                # rebuilt PointFinder table whose promoter
+                                # carries only del-alternative rows). Its span
+                                # is the LONGEST alternative, not the first
+                                # token the del_len fast path kept.
+                                span = max(len(t) for t in mv["del_alts"])
                             elif mv.get("ins_aas"):
                                 span = max(len(t) for t in mv["ins_aas"]) * 3
                             else:
