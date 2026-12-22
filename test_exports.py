@@ -41,9 +41,12 @@ def test_csv_row_alignment():
         with open(p, encoding="utf-8-sig") as fh:
             rows = list(csv.reader(fh))
     header = rows[0]
-    assert len(header) == 18, header
+    assert len(header) == 19, header
     assert header[16] == "species_ref"                     # engine's species_ref is exported
     assert header[17] == "notes"                           # flaw 458: the DB's own Notes qualification is exported too
+    assert header[18] == "critical"                        # flaw 492: critical flag exported
+    for r in rows[1:]:
+        assert r[18] == "" , r                             # SAMPLE carries no critical markers
     for r in rows[1:]:
         assert len(r) == len(header), (header, r)
     mut_row = rows[2]
@@ -1533,3 +1536,34 @@ def test_multi_copy_mutation_merge_note():
     # reports older than the stat (or a skipped point scan) render quietly too
     html3 = app.render_results(dict(rep, point_stats={}))
     assert "point-mutation call(s) across copies" not in html3
+
+def test_csv_critical_flag():
+    """flaw 492 regression: the CSV carried no critical flag at all, so the
+    one machine-readable export lost the single most important
+    classification. Detected/partial rows and point mutations now carry
+    'Yes' when the engine's own predicate (critical gene or a carbapenem
+    phenotype) fires; low-confidence rows stay blank."""
+    crit_hit = {"gene": "mcr-1", "allele": "mcr-1.1", "accession": "X",
+                "identity_pct": 99.0, "coverage_pct": 100.0,
+                "drug_class": "Polymyxin", "phenotype": "Colistin",
+                "mechanism": "", "pmids": "", "contig": "c1", "start": 1,
+                "end": 900, "strand": "+"}
+    crit_partial = dict(crit_hit, identity_pct=99.0, coverage_pct=71.0)
+    low_hit = dict(crit_hit, identity_pct=40.0, coverage_pct=30.0)
+    crit_mut = {"gene": "porA", "codon": 56, "change": "G56D",
+                "phenotype": "Ertapenem, Meropenem", "notes": "", "pmids": "",
+                "drug_class": "Carbapenem"}
+    rep = {**SAMPLE,
+           "detected": [crit_hit], "partial": [crit_partial],
+           "low_confidence": [low_hit], "mutations": [crit_mut],
+           "critical": [crit_hit], "by_class": []}
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(rep, rep, p)
+        with open(p, encoding="utf-8-sig") as fh:
+            rows = list(csv.reader(fh))
+    flag = {r[0]: r[18] for r in rows[1:]}
+    assert flag["detected"] == "Yes", flag
+    assert flag["partial"] == "Yes", flag
+    assert flag["point_mutation"] == "Yes", flag
+    assert flag["low-confidence"] == "", flag

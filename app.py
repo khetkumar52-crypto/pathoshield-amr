@@ -24,7 +24,7 @@ from pathoshield_engine import (
     MIN_IDENTITY, MIN_COVERAGE, PARTIAL_COVERAGE, MIN_REPORT_IDENTITY,
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
-    split_drug_classes,
+    split_drug_classes, is_critical, phenotype_names_carbapenem,
 )
 
 # display-ready partial-call bounds derived from the engine's thresholds, so the
@@ -372,10 +372,25 @@ def _write_csv(report, meta, path):
     # utf-8-sig: the BOM makes Excel read the file as UTF-8 instead of mojibake
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
+        # flaw 492: the CSV carried no critical flag at all - the one
+        # machine-readable export lost the single most important
+        # classification (the TXT names the markers, the HTML shows the red
+        # banner, the CSV said nothing). The flag is re-derived with the
+        # engine's own predicate (is_critical gene, or the row's phenotype
+        # names a carbapenem), which is exactly how interpret() builds its
+        # critical list for detected and partial calls; low-confidence rows
+        # stay blank, matching the engine's exclusion, and point mutations
+        # use the same predicate.
         w.writerow(["call", "gene", "allele", "accession", "identity_pct",
                     "coverage_pct", "drug_class", "phenotype", "mechanism", "pmids",
                     "contig", "start", "end", "codon_start", "codon_end", "strand",
-                    "species_ref", "notes"])
+                    "species_ref", "notes", "critical"])
+
+        def _crit_flag(row):
+            return ("Yes" if (is_critical(row.get("gene", ""))
+                              or phenotype_names_carbapenem(row.get("phenotype", ""),
+                                                            row.get("notes")))
+                    else "")
         # the injection guard covers only free-text columns: strand is always
         # '+' or '-' from the engine's enum and the numeric columns are numbers,
         # so guarding them corrupted every minus-strand row into "'-"
@@ -408,7 +423,8 @@ def _write_csv(report, meta, path):
                        h["identity_pct"], h["coverage_pct"], h["drug_class"],
                        h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
                        h["contig"], h["start"], h["end"], "", "", h["strand"], "",
-                       h.get("notes", "")]
+                       h.get("notes", ""),
+                       _crit_flag(h) if call in ("detected", "partial") else ""]
                 w.writerow(guarded(row))
         for m in report.get("mutations", []):
             row = ["point_mutation", m["gene"], m.get("change", ""),
@@ -418,7 +434,7 @@ def _write_csv(report, meta, path):
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
                    m.get("codon_start", ""), m.get("codon_end", ""),
                    m.get("strand", ""), m.get("species_ref", ""),
-                   m.get("notes", "")]
+                   m.get("notes", ""), _crit_flag(m)]
             w.writerow(guarded(row))
 
 def _cleanup_note(cleanup):
