@@ -1139,11 +1139,22 @@ def render_results(r):
                         'means last-resort antibiotics (carbapenems, colistin, vancomycin, '
                         'methicillin, linezolid or tigecycline) may fail against this isolate.')
     if part and not det and not muts:
-        if len(part) == 1:
+        # flaw 489: engine interpret() marks critical partial hits with a
+        # "(partial)" display name and hoists them into the red banner. The
+        # old copy called EVERY partial "usually a harmless relative", so the
+        # same page reassured about a locus its own banner called critical.
+        _crit_part = sorted({h.get("display") or h["gene"] for h in part if h.get("display")})
+        _harm_n = len(part) - len(_crit_part)
+        if _crit_part:
+            _cn = ", ".join(_crit_part)
+            plain.append(f"- {_esc(_cn)} is a partial match to a critical-priority marker, "
+                         "not a harmless relative: a truncated copy can still be the real gene "
+                         "on a fragmented assembly, and it is listed in red above.")
+        if _harm_n == 1:
             plain.append("- One partial look-alike was found. It is usually a harmless relative "
                          "of a resistance gene, and the collapsed table below lists it.")
-        else:
-            plain.append("- A few partial look-alikes were found; these are usually harmless relatives "
+        elif _harm_n > 1:
+            plain.append(f"- {_harm_n} partial look-alikes were found; these are usually harmless relatives "
                          "of resistance genes, but the collapsed table below lists every one.")
     if not plain:
         # flaw 440: "susceptible profile" needs the scan to have actually read
