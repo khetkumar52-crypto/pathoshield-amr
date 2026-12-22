@@ -1416,11 +1416,14 @@ def render_results(r):
                          f" {pst.get('codons_with_ambiguity', 0)} ambiguous,"
                          f" {pst.get('codons_untranslatable', 0)} untranslatable; "
                          f"{pst.get('codons_read_stop', 0)} codon read(s) hit a premature stop codon, "
-                         f"{pst.get('codons_read_other', 0)} read(s) carried another amino-acid substitution the table does not list as resistance;"
+                         f"{pst.get('codons_read_other', 0)} read(s) carried another amino-acid substitution the table does not list as resistance,"
+                         f" {pst.get('codons_deleted_fired', 0)} in-frame codon deletion(s) fired their table's del row,"
+                         f" {pst.get('codons_deleted_no_row', 0)} deleted codon(s) had no matching del row;"
                          f" {pst.get('genes_attempted', 0)} wild-type gene(s) attempted."
                          if (pst.get('codons_read_wildtype') or pst.get('codons_outside_alignment')
                              or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable')
-                             or pst.get('codons_read_stop') or pst.get('codons_read_other')) else "")
+                             or pst.get('codons_read_stop') or pst.get('codons_read_other')
+                             or pst.get('codons_deleted_fired') or pst.get('codons_deleted_no_row')) else "")
                       + (f" {pst.get('nucs_read_wildtype', 0)} NUC resistance position(s) read the wild-type base,"
                          f" {pst.get('nucs_outside_alignment', 0)} outside the alignment,"
                          f" {pst.get('nucs_with_ambiguity', 0)} ambiguous,"

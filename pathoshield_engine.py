@@ -1616,6 +1616,33 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     return sorted(kept, key=lambda h: (-_CALL_TIER[h["call"]], -h["identity_pct"], h["gene"])), stats
 
 
+def _wt_span_alignment_state(blocks, start, length):
+    """flaw 480: classify a wild-type span against a locus alignment.
+
+    blocks: aligned blocks as (q0, q1, t0, t1) - the wild-type (query) range
+    paired with the sample stretch (target, already in reference orientation).
+
+    "aligned" - one block covers the whole span contiguously: the normal
+    substitution readout reads it.
+    "deleted" - the span lies ENTIRELY in a query gap between two consecutive
+    blocks: the sample carries no base for these wild-type positions, an
+    in-frame deletion. Returns the flanking target positions
+    (te_prev, ts_next), the join locus the deletion sits at.
+    "outside" - the span straddles a block boundary (an insertion inside it),
+    is only partially covered, or sits outside the aligned window: no
+    reliable read, the scan counts codons_outside_alignment as before."""
+    end = start + length
+    for qs, qe, ts, te in blocks:
+        if qs <= start and end <= qe:
+            return "aligned", None
+    for i in range(len(blocks) - 1):
+        qs_p, qe_p, ts_p, te_p = blocks[i]
+        qs_n, qe_n, ts_n, te_n = blocks[i + 1]
+        if qe_p <= start and end <= qs_n:
+            return "deleted", (te_p, ts_n)
+    return "outside", None
+
+
 def detect_point_mutations(genome_index, refdb):
     """Stage C. Map each species' wild-type gene to the genome, then read the
     annotated resistance codons off the alignment.
@@ -1644,6 +1671,7 @@ def detect_point_mutations(genome_index, refdb):
     genes_below_seed_floor = 0
     genes_no_mapping = 0
     codons_outside_alignment = 0
+    codons_deleted_fired = codons_deleted_no_row = 0
     nucs_read_wildtype = nucs_outside_alignment = nucs_with_ambiguity = nucs_read_other = 0
     codons_with_ambiguity = 0
     codons_untranslatable = 0
@@ -1860,6 +1888,9 @@ def detect_point_mutations(genome_index, refdb):
                 for (qs, qe), (ts, te) in zip(*aln.aligned):
                     for w in range(qs, qe):
                         wt_pos_to_seg[w] = ts + (w - qs)
+                # flaw 480: the raw aligned blocks, for the deletion
+                # classifier below
+                blocks = [(qs, qe, ts, te) for (qs, qe), (ts, te) in zip(*aln.aligned)]
                 for m in muts:
                     if m.get("wt_key", m["gene"]) != gene:
                         continue
@@ -1932,6 +1963,53 @@ def detect_point_mutations(genome_index, refdb):
                         })
                         continue
                     wt_codon_start = promo + (codon - 1) * 3
+                    # flaw 480: the shipped tables' 'del' rows (neisseria
+                    # rpsE VAL-27, spectinomycin) encode a codon DELETED in
+                    # the sample, and the readout only understood swapped
+                    # amino acids: a deleted codon maps to no sample base,
+                    # fell into codons_outside_alignment, and the row could
+                    # never fire. Classify the codon span first: a span lying
+                    # ENTIRELY in a query gap between two aligned blocks is
+                    # the sample having deleted those wild-type bases, so the
+                    # row's del claim fires with the join locus as its
+                    # coordinates; a deleted codon with no del row is
+                    # counted, never swallowed as a read.
+                    _state, _gap = _wt_span_alignment_state(
+                        blocks, wt_codon_start, 3)
+                    if _state == "deleted":
+                        if "del" in {str(x).strip().lower()
+                                     for x in m["res_list"]}:
+                            _te_p, _ts_n = _gap
+                            if mapped["strand"] == "-":
+                                _cs = mapped["end"] - _ts_n
+                                _ce = mapped["end"] - _te_p
+                            else:
+                                _cs = mapped["start"] + _te_p
+                                _ce = mapped["start"] + _ts_n
+                            results.append({
+                                "species_ref": sp.replace("_", " "),
+                                "gene": root_gene,
+                                "codon": codon,
+                                "change": f'{m["ref_aa"]}{codon}del',
+                                "required": m.get("required", ""),
+                                "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                "identity_pct": round(100 * mapped["identity"], 1),
+                                "coverage_pct": round(100 * mapped["coverage"], 1),
+                                "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                "codon_start": int(_cs), "codon_end": int(_ce),
+                                "drug_class": m["class"],
+                                "phenotype": m["phenotype"],
+                                "mechanism": m["mechanism"],
+                                "pmids": m["pmids"],
+                                "notes": m["notes"],
+                                "contig": mapped["contig"],
+                                "strand": mapped["strand"],
+                                "call": "detected",
+                            })
+                            codons_deleted_fired += 1
+                        else:
+                            codons_deleted_no_row += 1
+                        continue
                     seg_idx = wt_pos_to_seg.get(wt_codon_start)
                     if seg_idx is None or seg_idx + 3 > len(seg):
                         codons_outside_alignment += 1
@@ -2045,6 +2123,8 @@ def detect_point_mutations(genome_index, refdb):
         "required_companion_missing_skipped": required_companion_missing_skipped,
         "wildtype_genes_loaded": int(sum(getattr(refdb, "pf_gene_counts", {}).values())),
         "codons_outside_alignment": codons_outside_alignment,
+        "codons_deleted_fired": codons_deleted_fired,
+        "codons_deleted_no_row": codons_deleted_no_row,
         "codons_with_ambiguity": codons_with_ambiguity,
         "codons_untranslatable": codons_untranslatable,
         "codons_read_wildtype": codons_read_wildtype,

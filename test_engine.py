@@ -2542,6 +2542,51 @@ def test_required_gene_gate_rejects_lowconfidence_companion():
         assert {"NarA", "NarB"} <= {h["gene"] for h in hits3}, hits3
 
 
+def test_pointfinder_aa_del_row_fires_on_codon_deletion():
+    """flaw 480 regression: the shipped neisseria rpsE VAL-27 row's resistance
+    value is a DELETION ('del'), and the AA readout only understood swapped
+    amino acids: a codon deleted in the sample mapped to no sample base and
+    fell into codons_outside_alignment, so a genome carrying the published
+    spectinomycin-resistance V27 deletion reported zero rpsE calls. The
+    reader now classifies the codon span first: a span lying ENTIRELY in a
+    query gap between two aligned blocks fires the row's del claim with the
+    join locus as its coordinates; a deleted codon whose row names no 'del'
+    is counted (codons_deleted_no_row), never swallowed as a read."""
+    import random
+    db = ReferenceDB("refdb", "pfdb",
+                     pointfinder_species=("neisseria_gonorrhoeae",))
+    wt = db.species_tables["neisseria_gonorrhoeae"]["rpsE"]
+    random.seed(480)
+    junk = "".join(random.choice("ACGT") for _ in range(700))
+    # the published event: wild-type codon 27 (GTT) removed, in frame
+    res, _mapped, stats = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:78] + wt[81:] + junk)]), db)
+    dels = [m for m in res if m["gene"] == "rpsE" and m["codon"] == 27]
+    assert len(dels) == 1, res
+    assert dels[0]["change"] == "V27del", dels
+    assert "Spectinomycin" in dels[0]["phenotype"], dels
+    assert stats["codons_deleted_fired"] == 1, stats
+    assert stats["codons_outside_alignment"] == 0, stats
+    # control: the substitution path still fires (K28E)
+    res2, _m2, stats2 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:81] + "GAA" + wt[84:] + junk)]), db)
+    assert any(m["gene"] == "rpsE" and m["change"] == "K28E" for m in res2), res2
+    # a deleted codon whose row names a substitution (K28E's row) is counted,
+    # never swallowed as an outside-alignment mystery
+    res3, _m3, stats3 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt[:81] + wt[84:] + junk)]), db)
+    assert res3 == [], res3
+    assert stats3["codons_deleted_no_row"] == 1, stats3
+    assert stats3["codons_outside_alignment"] == 0, stats3
+    # the intact wild type still reads wild-type everywhere
+    res4, _m4, stats4 = detect_point_mutations(
+        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert res4 == [], res4
+    assert stats4["codons_deleted_fired"] == 0, stats4
+    assert stats4["codons_deleted_no_row"] == 0, stats4
+
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
