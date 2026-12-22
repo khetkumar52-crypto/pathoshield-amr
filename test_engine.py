@@ -3010,30 +3010,6 @@ def test_run_button_prefers_fresh_paste_and_names_skipped_file():
         appmod.run_screen = orig
 
 
-if __name__ == "__main__":
-    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    """Run EVERY test_* function defined in this module, in definition order.
-    The old runner named tests in a hand-maintained tuple: any test added
-    later silently never ran - 25 of 67 were skipped, including a regression
-    test that FAILS (its fixture lacked a field the readout reads) and the
-    multi-copy readout tests. Discovery here is structural: a test defined in
-    this file runs in this file, and a failing test fails the exit code."""
-    import types
-    ran, failed = [], []
-    for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
-                failed.append((name, repr(e)))
-                print(f"  FAIL {name}: {e!r}")
-    print(f"RAN {len(ran)} tests")
-    if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
-        raise SystemExit(1)
-    print("ALL PASS")
 
 
 def test_carbapenem_point_mutation_joins_critical_banner():
@@ -3099,3 +3075,85 @@ def test_critical_mutation_drives_the_red_banner_and_txt_line():
                                critical=rep["critical"]), {"species": "probe"}, p)
         body = open(p, encoding="utf-8").read()
     assert "CRITICAL PRIORITY MARKERS: porA G56D" in body, body[:400]
+
+
+
+def test_pointfinder_single_base_del_survives_adjacent_slid_gap():
+    """flaw 488 regression: the span classifier answered "aligned" BEFORE its
+    slid-gap check and slid candidates had to strictly OVERLAP the span. For a
+    single-base deletion the gap the aligner slid one base past the published
+    position is ADJACENT, not overlapping, and the published base itself sits
+    inside the neighbouring block (it pairs the base the deleted base
+    equalled), so a sample that deleted exactly the published single base of a
+    homopolymer read as wild-type. The classifier now answers containment
+    first, then tests EVERY query gap against the sequence-equivalence gate
+    (deleting that gap equals deleting the published span), and only then
+    answers aligned: a slid tie describes the same sample sequence as the
+    published deletion, so the row fires either way."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+    # left tie: the aligner's gap slid one base before the published position
+    rng = random.Random(0)
+    wt = "".join(rng.choice("ACGT") for _ in range(300))
+    wt = wt[:149] + wt[150] + wt[150:]        # wt[149] == wt[150]
+    sample = wt[:150] + wt[151:]              # delete wt[150]
+    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 151, "del_len": 1,
+           "res_nucs": [wt[150]], "type": "NUC", "class": "quinolone",
+           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
+           "required": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt}},
+        mutation_tables={"test_species": [row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus = "AACGT" * 30 + sample + "TTGCA" * 30
+    res, mapped, stats = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus)]), refdb)
+    assert len(res) == 1, (res, stats)
+    h = res[0]
+    assert h["change"].endswith("151del"), h
+    assert stats["nucs_del_fired"] == 1, stats
+
+    # right tie: the gap slid one base past the published position
+    rng = random.Random(1)
+    wt = "".join(rng.choice("ACGT") for _ in range(300))
+    wt = wt[:150] + wt[151] + wt[151:]        # wt[150] == wt[151]
+    sample = wt[:150] + wt[151:]
+    row2 = dict(row, res_nucs=[wt[150]])
+    refdb2 = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt}},
+        mutation_tables={"test_species": [row2]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus2 = "AACGT" * 30 + sample + "TTGCA" * 30
+    res2, mapped2, stats2 = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus2)]), refdb2)
+    assert len(res2) == 1, (res2, stats2)
+    assert res2[0]["change"].endswith("151del"), res2[0]
+
+if __name__ == "__main__":
+    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
+    """Run EVERY test_* function defined in this module, in definition order.
+    The old runner named tests in a hand-maintained tuple: any test added
+    later silently never ran - 25 of 67 were skipped, including a regression
+    test that FAILS (its fixture lacked a field the readout reads) and the
+    multi-copy readout tests. Discovery here is structural: a test defined in
+    this file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, repr(e)))
+                print(f"  FAIL {name}: {e!r}")
+    print(f"RAN {len(ran)} tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("ALL PASS")

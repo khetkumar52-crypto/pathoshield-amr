@@ -1854,24 +1854,40 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     reference passed in, a same-length query gap that overlaps the span and
     whose own deletion is sequence-equivalent to deleting the published span
     (ref[:gap_start] + ref[gap_end:] == ref[:start] + ref[end:]) also
-    classifies as deleted, reporting the gap the aligner actually chose."""
+    classifies as deleted, reporting the gap the aligner actually chose.
+
+    flaw 488: the slid check ran only AFTER the "aligned" answer and only for
+    gaps that strictly OVERLAP the span. For a single-base span the gap the
+    aligner slid one base past the span is ADJACENT, not overlapping, and the
+    span's own base sits inside the neighbouring block (it pairs the base the
+    deleted base equalled), so a sample that deleted exactly the published
+    single base of a homopolymer read "aligned" and the readout called the
+    site wild-type. Probed: 60 of 60 left-tie seeds and 6 of 60 right-tie
+    seeds missed a del_len-1 row. The classifier now answers containment
+    first, then tests EVERY query gap that touches or overlaps the span
+    (touching included; the equivalence test itself forces equal lengths) and
+    returns the first sequence-equivalent one as deleted, and only then the
+    aligned answer: a slid tie describes the same sample sequence as the
+    published deletion, so the row fires either way."""
     end = start + length
-    for qs, qe, ts, te in blocks:
-        if qs <= start and end <= qe:
-            return "aligned", None
-    _slid = None
     for i in range(len(blocks) - 1):
         qs_p, qe_p, ts_p, te_p = blocks[i]
         qs_n, qe_n, ts_n, te_n = blocks[i + 1]
         if qe_p <= start and end <= qs_n:
             return "deleted", (te_p, ts_n)
-        if (ref_seq is not None and _slid is None
-                and qs_n - qe_p == length and qe_p < end and start < qs_n):
-            _slid = (i, qe_p, qs_n)
-    if _slid is not None:
-        _i, _gs, _ge = _slid
-        if ref_seq[:_gs] + ref_seq[_ge:] == ref_seq[:start] + ref_seq[end:]:
-            return "deleted", (blocks[_i][3], blocks[_i + 1][2])
+        # flaw 488: slid candidates are EVERY query gap, not only the first
+        # gap that strictly overlapped the span. A tie chain two or more bases
+        # long puts the aligner's gap further from the span than one base, and
+        # the old touch-only candidate set read those seeds as wild-type again.
+        # No distance or length precondition is needed: sequence equivalence
+        # forces the gap and the span to the same length, and forces every
+        # base between them to be identical, so it is its own strict gate.
+        if ref_seq is not None:
+            if ref_seq[:qe_p] + ref_seq[qs_n:] == ref_seq[:start] + ref_seq[end:]:
+                return "deleted", (te_p, ts_n)
+    for qs, qe, ts, te in blocks:
+        if qs <= start and end <= qe:
+            return "aligned", None
     return "outside", None
 
 

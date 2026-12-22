@@ -461,7 +461,7 @@ def _write_txt(report, meta, path):
         # named once per marker, sorted: two copies of one gene fired two
         # rows, and the line used to read "blaOXA-48, blaOXA-48"
         L.append("CRITICAL PRIORITY MARKERS: "
-                 + ", ".join(sorted({h["gene"] for h in crit})))
+                 + ", ".join(sorted({h.get("display") or h["gene"] for h in crit})))
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
         # flaw 448: max() over identity_pct picks the FIRST row whenever a NaN
@@ -1063,7 +1063,7 @@ def render_results(r):
         # a multi-copy gene fires one row per locus, so the raw rows read
         # "blaOXA-48, blaOXA-48" and called one marker "markers": name each
         # MARKER once, sorted, and count the distinct names for the plural
-        crit_names = sorted({h["gene"] for h in crit})
+        crit_names = sorted({h.get("display") or h["gene"] for h in crit})
         names = ", ".join(crit_names)
         verdict = (f'<div class="ps-card ps-verdict-crit"><h2>&#9888; Critical resistance marker'
                    f'{"s" if len(crit_names) > 1 else ""} detected</h2>'
