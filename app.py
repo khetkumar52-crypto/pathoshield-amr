@@ -1189,6 +1189,21 @@ def render_results(r):
                 "so this is not evidence of a susceptible profile. Check whether the sample "
                 "really belongs to the species tables used: the point-scan stats below say "
                 "exactly how many genes were read.")
+        elif low:
+            # flaw 477: the susceptible-profile line fired whenever detected/
+            # partial/critical and point mutations were all empty, even when the
+            # report's own low-confidence section listed look-alikes below it -
+            # the same self-contradiction flaw 313 fixed for partial-only runs.
+            # A low-confidence call is not a resistance call, but "Nothing
+            # flagged" overstates a scan that DID see gene-shaped noise.
+            if len(low) == 1:
+                plain.append("- One low-confidence look-alike was found and is listed below. "
+                             "It did not reach the call thresholds, so it is not a resistance call - "
+                             "but 'nothing flagged' would overstate this scan.")
+            else:
+                plain.append(f"- {len(low)} low-confidence look-alikes were found and are listed below. "
+                             "None reached the call thresholds, so none is a resistance call - "
+                             "but 'nothing flagged' would overstate this scan.")
         else:
             plain.append("- Nothing flagged. This looks like a susceptible profile at the genotype level, "
                          "but only a lab culture test (AST) can confirm that.")

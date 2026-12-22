@@ -2430,6 +2430,38 @@ def test_family_undotted_hyphen_digit_gene_joins_dotted_siblings():
     assert tem and tem[0]["family"] == "blaTEM", tem
 
 
+def test_render_results_low_confidence_only_not_susceptible():
+    """flaw 477 regression: the plain-language verdict said "Nothing flagged.
+    This looks like a susceptible profile" even when the report's own
+    low-confidence section listed look-alikes below it - the same
+    self-contradiction flaw 313 fixed for partial-only runs. A low-confidence
+    call is not a resistance call, but the verdict must not claim a clean
+    susceptible profile while listing gene-shaped noise beneath it."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    base = {"detected": [], "partial": [], "critical": [], "by_class": [],
+            "mutations": [], "genome_bp": 60000, "contigs": 1,
+            "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
+            "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
+            "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+            "mapped_genes": 1, "source": "probe"}
+    one = dict(base, low_confidence=[
+        {"gene": "noise_gene", "allele": "x", "identity_pct": 40.0, "coverage_pct": 30.0}])
+    many = dict(base, low_confidence=[
+        {"gene": f"noise{i}", "allele": "x", "identity_pct": 40.0, "coverage_pct": 30.0}
+        for i in range(3)])
+    for r, expect in ((one, "One low-confidence look-alike"),
+                      (many, "3 low-confidence look-alikes")):
+        html = appmod.render_results(r)
+        assert expect in html, html[:400]
+        assert "susceptible profile at the genotype level" not in html
+        assert "overstate this scan" in html
+    # a truly empty scan still earns the susceptible line
+    html = appmod.render_results(dict(base, low_confidence=[]))
+    assert "susceptible profile at the genotype level" in html
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
