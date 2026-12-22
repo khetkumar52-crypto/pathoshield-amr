@@ -2404,6 +2404,32 @@ def test_parse_allele_name_ena_prefix():
 
 
 
+def test_family_undotted_hyphen_digit_gene_joins_dotted_siblings():
+    """flaw 476 regression: the variant strip fired on a gene whose OWN name
+    ends in hyphen-digits, so the undotted mcr-8_1 and mcr-10_1 alleles filed
+    under family "mcr" while their dotted siblings (mcr-8.2..5, mcr-10.2..5)
+    filed under "mcr-8" / "mcr-10": one gene split across two family buckets,
+    and the "mcr" bucket mixed two different genes for the same-family locus
+    merge. Evidence the hyphen-number is part of the gene name is the shipped
+    database itself carrying dotted variants of the full hyphenated name.
+    Genes WITHOUT dotted variants (ARR, cepA, aac(6'), tet(O/W)) keep their
+    shipped collapse, and so does every bla* bucket."""
+    refdb = ReferenceDB("refdb", "pfdb")
+    fam_of = {a["name"]: a["family"] for a in refdb.alleles}
+    assert fam_of["mcr-8_1_MG736312"] == "mcr-8", fam_of["mcr-8_1_MG736312"]
+    assert fam_of["mcr-10_1_MN179494"] == "mcr-10", fam_of["mcr-10_1_MN179494"]
+    assert "mcr" not in refdb.family_index
+    assert len(refdb.family_index["mcr-8"]) == 5   # _1 plus the four dotted
+    assert len(refdb.family_index["mcr-10"]) == 5
+    # shipped collapse kept where no dotted variant exists
+    arr = [a for a in refdb.alleles if a["gene"] == "ARR-2"]
+    assert arr and arr[0]["family"] == "ARR", arr
+    pom = [a for a in refdb.alleles if a["gene"] == "POM-1"]
+    assert pom and pom[0]["family"] == "POM", pom
+    tem = [a for a in refdb.alleles if a["gene"] == "blaTEM-2"]
+    assert tem and tem[0]["family"] == "blaTEM", tem
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

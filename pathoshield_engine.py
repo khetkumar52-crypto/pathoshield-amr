@@ -345,6 +345,32 @@ class ReferenceDB:
         self.mutation_tables = {}  # species -> list of mutation dicts
         if pointfinder_species:
             self._load_pointfinder(pfdb_dir, pointfinder_species)
+        # flaw 476: parse_allele_name's variant strip (blaOXA-368 -> blaOXA,
+        # mcr-1.1 -> mcr-1) also fires on a gene whose OWN NAME ends in
+        # hyphen-digits, and the shipped database names two such genes with
+        # BOTH styles: the undotted mcr-8_1 and mcr-10_1 alleles fell into
+        # family "mcr" while their dotted siblings (mcr-8.2..5, mcr-10.2..5)
+        # filed under "mcr-8" / "mcr-10". One gene's alleles were split across
+        # two family buckets, so the family seed-density shortlist and the
+        # same-family locus merge treated one gene as two families - and the
+        # "mcr" bucket mixed two DIFFERENT genes (mcr-8, mcr-10 are ~80%
+        # homologues) under the same-family any-overlap merge rule instead of
+        # the cross-family 50% overlap rule. Evidence that the hyphen-number
+        # is part of the gene name: the database itself ships dotted variants
+        # of the full hyphenated name. Everything else keeps its bucket:
+        # ARR/cepA/aac(6')/tet(O/W) have no dotted variants of their hyphenated
+        # names, so they stay collapsed the way they shipped.
+        dotted_roots = set()
+        for a in self.alleles:
+            g = a["gene"]
+            if "." in g:
+                dotted_roots.add(re.sub(r"\.\d+$", "", g))
+        remapped = 0
+        for a in self.alleles:
+            g = a["gene"]
+            if "." not in g and g in dotted_roots and a["family"] != g:
+                a["family"] = g
+                remapped += 1
         # family -> list of allele indices
         self.family_index = defaultdict(list)
         for i, a in enumerate(self.alleles):
