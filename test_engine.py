@@ -2834,6 +2834,63 @@ def test_pointfinder_del_row_fires_when_aligner_slides_gap():
     for h in res2:
         assert h["change"] == f"{wt2[99:102]}100del", h
 
+
+def test_pointfinder_ins_row_fires_when_aligner_slides_gap():
+    """flaw 485 regression: the insertion readout had the mirror-image blind
+    spot flaw 484 fixed for deletions. The aligner may slide a target gap
+    inside a repeat: when the bases that swap into and out of the pairing are
+    equal, the slid alignment ties the straight one and the aligner has no
+    reason to prefer it. The strict single-gap check then read a sample
+    carrying exactly the published insertion as wild-type. A tied slid gap
+    whose window carries the published bases must fire; a window that is not
+    a tie never counts."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+    random.seed(0)
+    wt = "".join(random.choice("ACGT") for _ in range(300))
+    # left-slide tie: the base before the insertion point (0-based wt[149])
+    # equals the last inserted base 'T'; with that collision the slid alignment
+    # ties the straight one and the aligner picked the slid gap (verified)
+    wt = wt[:149] + "T" + wt[150:]
+    sample = wt[:150] + "GAT" + wt[150:]
+    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 150, "ins": True,
+           "res_nucs": ["GAT"], "type": "NUC", "class": "quinolone",
+           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
+           "required": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt}},
+        mutation_tables={"test_species": [row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus = "AACGT" * 30 + sample + "TTGCA" * 30
+    res, mapped, stats = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus)]), refdb)
+    assert len(res) == 1, (res, stats)
+    h = res[0]
+    assert h["change"] == "150insGAT", h
+    # the junction coordinates sit at the published position, not the slid one
+    assert plus[h["codon_start"]:h["codon_end"]] == "GAT", h
+    assert stats["nucs_ins_fired"] == 1, stats
+
+    # control: with no tie the slid window is not an equivalent alignment and
+    # the row only fires where the sample truly carries the token
+    random.seed(3)
+    wt2 = "".join(random.choice("ACGT") for _ in range(300))
+    sample2 = wt2[:150] + "GAT" + wt2[150:]
+    row2 = dict(row, res_nucs=["GAT"])
+    refdb2 = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt2}},
+        mutation_tables={"test_species": [row2]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus2 = "AACGT" * 30 + sample2 + "TTGCA" * 30
+    res2, mapped2, stats2 = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus2)]), refdb2)
+    for h2 in res2:
+        assert h2["change"] == "150insGAT", h2
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

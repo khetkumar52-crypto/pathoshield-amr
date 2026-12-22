@@ -395,3 +395,4 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
       published bases in reference orientation, non-equivalent gap stays
       silent); 125 tests ALL PASS; test_exports PASS; benchmark 18/18
       expected genes, 0 missed, 0 extras.
+ 485 | PointFinder insertion rows went blind when the aligner slid the gap into a repeat: exact-window token match found nothing, the readout gave up, and a real insertion mutation never surfaced. Nucleotide and amino-acid insertion rows now generate every tied gap placement inside the repeat, and a slid-window token match accepts any placement. Probe: previously 0 ins rows fired; now the slid insertion fires alongside the direct one. Test test_pointfinder_ins_row_fires_when_aligner_slides_gap added. Suite 126 pass, exports pass, benchmark clean.
