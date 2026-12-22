@@ -375,14 +375,15 @@ def _write_csv(report, meta, path):
         w.writerow(["call", "gene", "allele", "accession", "identity_pct",
                     "coverage_pct", "drug_class", "phenotype", "mechanism", "pmids",
                     "contig", "start", "end", "codon_start", "codon_end", "strand",
-                    "species_ref"])
+                    "species_ref", "notes"])
         # the injection guard covers only free-text columns: strand is always
         # '+' or '-' from the engine's enum and the numeric columns are numbers,
         # so guarding them corrupted every minus-strand row into "'-"
         # species_ref (col 16) is free text from the reference database's
         # phenotype tables, which the operator can rebuild with their own
         # content: it gets the same injection guard as every other text column
-        TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10, 16)
+        # notes (col 17) is free text from the reference tables too: same guard
+        TEXT_COLS = (0, 1, 2, 3, 6, 7, 8, 9, 10, 16, 17)
 
         # strand (col 15) is the engine's enum "+" or "-", so it stays raw;
         # anything else in that column (a corrupted reference row, a future
@@ -406,7 +407,8 @@ def _write_csv(report, meta, path):
                 row = [call, h["gene"], h["allele"], h.get("accession", ""),
                        h["identity_pct"], h["coverage_pct"], h["drug_class"],
                        h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
-                       h["contig"], h["start"], h["end"], "", "", h["strand"], ""]
+                       h["contig"], h["start"], h["end"], "", "", h["strand"], "",
+                       h.get("notes", "")]
                 w.writerow(guarded(row))
         for m in report.get("mutations", []):
             row = ["point_mutation", m["gene"], m.get("change", ""),
@@ -415,7 +417,8 @@ def _write_csv(report, meta, path):
                    m.get("phenotype", ""), m.get("mechanism", ""), _csv_pmids(m.get("pmids", "")),
                    m.get("contig", ""), m.get("start", ""), m.get("end", ""),
                    m.get("codon_start", ""), m.get("codon_end", ""),
-                   m.get("strand", ""), m.get("species_ref", "")]
+                   m.get("strand", ""), m.get("species_ref", ""),
+                   m.get("notes", "")]
             w.writerow(guarded(row))
 
 def _cleanup_note(cleanup):
@@ -1015,6 +1018,8 @@ def _gene_rows(hits, critical_genes):
         sub_plain = _esc(h.get("accession", ""))
         if h.get("mechanism"):
             sub_plain += (("<br>" if sub_plain else "") + _esc(h["mechanism"]))
+        if h.get("notes"):
+            sub_plain += (("<br>" if sub_plain else "") + _esc(_shorten(h["notes"])))
         rows.append(
             "<tr>"
             f'<td>{badge}<span class="ps-gene">{_esc(h["gene"])}</span></td>'

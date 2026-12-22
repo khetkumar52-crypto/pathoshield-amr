@@ -41,8 +41,9 @@ def test_csv_row_alignment():
         with open(p, encoding="utf-8-sig") as fh:
             rows = list(csv.reader(fh))
     header = rows[0]
-    assert len(header) == 17, header
-    assert header[-1] == "species_ref"                     # engine's species_ref is exported
+    assert len(header) == 18, header
+    assert header[16] == "species_ref"                     # engine's species_ref is exported
+    assert header[17] == "notes"                           # flaw 458: the DB's own Notes qualification is exported too
     for r in rows[1:]:
         assert len(r) == len(header), (header, r)
     mut_row = rows[2]
@@ -52,6 +53,8 @@ def test_csv_row_alignment():
     gene_row = rows[1]
     assert gene_row[13] == "" and gene_row[14] == ""       # gene rows blank the codon cols
     assert gene_row[16] == ""                              # species_ref is mutation-only
+    assert mut_row[17] == "specificity"                    # flaw 458: point rows carry notes too
+    assert gene_row[17] == ""                              # allele rows carry notes when the DB ships one
 
 def test_fmt_loc_and_shorten():
     """fmt_loc survives missing optional fields; _shorten truncates with a tooltip."""
@@ -365,6 +368,36 @@ def test_csv_species_ref_injection_guarded():
     rows = list(csv.reader(open(p, encoding="utf-8-sig")))
     mut = [r for r in rows if r and r[0] == "point_mutation"][0]
     assert mut[16].startswith("'@"), mut[16]
+
+def test_csv_notes_column_exported_and_injection_guarded():
+    """flaw 458: the reference tables' Notes column (the DB's own qualification
+    of a phenotype claim, e.g. blaOXA-395's 'weak activity ... but not
+    resistance') was dropped by every output surface: the CSV wrote no notes
+    field for allele rows and the HTML hit row rendered only accession +
+    mechanism, so after flaw 457 correctly withheld the CRITICAL badge the
+    operator still saw 'Meropenem' chips with no visible reason why."""
+    report = {**SAMPLE,
+              "detected": [dict(SAMPLE["detected"][0],
+                          notes="weak activity and confers decreased susceptibility "
+                                "but not resistance to the antimicrobials listed")],
+              "mutations": [dict(SAMPLE["mutations"][0],
+                           notes="=HYPERLINK(1) co-mutation")]}
+    p = os.path.join(tempfile.mkdtemp(), "r.csv")
+    app._write_csv(report, {}, p)
+    rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    gene = [r for r in rows if r and r[0] == "detected"][0]
+    mut = [r for r in rows if r and r[0] == "point_mutation"][0]
+    assert "but not resistance" in gene[17], gene[17]
+    assert mut[17].startswith("'="), mut[17]               # notes is free text: guarded
+
+def test_hit_rows_surface_the_notes_qualification():
+    """flaw 458: the HTML hit row shows the DB's own qualification next to the
+    phenotype chips it qualifies, not just accession + mechanism."""
+    hits = list(SAMPLE["detected"]) + [dict(SAMPLE["detected"][0],
+        notes="weak activity ... but not resistance")]
+    rows = app._gene_rows(hits, critical_genes=set())
+    assert 'but not resistance' in rows[-1]
+    assert 'but not resistance' not in rows[0]             # empty notes renders nothing
 
 
 
