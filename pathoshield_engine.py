@@ -334,7 +334,18 @@ class ReferenceDB:
         families (breaking the family's seed-density ranking and the same-family
         locus merge) and printed a wrong gene name in every report."""
         parts = header.split("_")
-        if (len(parts) >= 4 and parts[-1].isdigit()
+        # flaw 466: the underscored-accession rule demanded an ALL-DIGIT body,
+        # so it caught the legacy NG_050608 style but missed every RefSeq WGS
+        # accession whose body is letters-then-digits (NZ_LWGP01000001): those
+        # fell into the plain 3-part rule, which glued the allele number into
+        # the gene ("blaZ_38"), shredded 36 shipped records into bogus
+        # one-allele families that no longer joined their real family (breaking
+        # the family seed-ranking and the same-family locus merge), and DROPPED
+        # the "NZ" database prefix from the printed accession, so the
+        # identifier shown was not the record's real accession.
+        _acc_body = (re.fullmatch(r"[A-Za-z0-9.: -]*\d[A-Za-z0-9.: -]*", parts[-1])
+                     if parts else None)   # accession bodies carry a digit, never an underscore
+        if (len(parts) >= 4 and _acc_body
                 and re.fullmatch(r"[A-Z]{2}", parts[-2])):
             # the last TWO parts are one underscored accession (NG_050608)
             gene = "_".join(parts[:-3])

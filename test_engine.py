@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimal regression tests for the PathoShield engine (run: python3 test_engine.py).
 Needs refdb/ + pfdb/ extracted next to this file."""
-import os, sys
+import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_alleles,
                                 detect_point_mutations, dedupe_mutations, interpret,
@@ -2173,6 +2173,36 @@ def test_parse_allele_name_ng_accession():
     assert ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127") == ("mcr-1", "mcr-1.1", "KP347127")
     assert ReferenceDB.parse_allele_name("blaCTX-M-15_1_AY044436") == ("blaCTX-M", "blaCTX-M-15", "AY044436")
     assert ReferenceDB.parse_allele_name("aadD_2") == ("aadD", "aadD", "")
+
+def test_parse_allele_name_refseq_wgs_accession():
+    """flaw 466: RefSeq WGS accessions carry an underscored two-letter database
+    prefix (NZ_) on a letters-then-digits body (LWGP01000001). The old
+    underscored-accession rule demanded an ALL-DIGIT body, so these fell into
+    the plain 3-part rule: the allele number was glued into the gene ("blaZ_38"
+    became its own gene AND family, shredding 36 shipped records into bogus
+    one-allele families that never joined their real family) and the "NZ"
+    database prefix was silently dropped from the printed accession."""
+    cases = {
+        "blaOXA-102_1_NZ_LWGP01000001": ("blaOXA", "blaOXA-102", "NZ_LWGP01000001"),
+        "blaZ_38_NZ_JEMM01000040": ("blaZ", "blaZ", "NZ_JEMM01000040"),
+        "blaKPC-40_1_NG_064726:101-988": ("blaKPC", "blaKPC-40", "NG_064726:101-988"),
+        # the legacy all-digit underscored accession keeps its correct parse
+        "blaOXA-252_1_NG_050608": ("blaOXA", "blaOXA-252", "NG_050608"),
+        # a header whose last part is not accession-shaped still goes the old way
+        "foo_1_AB_x": ("foo_1", "foo_1", "x"),
+    }
+    for header, want in cases.items():
+        got = ReferenceDB.parse_allele_name(header)
+        assert got == want, (header, got, want)
+    # the shipped bundle parses with no glued allele number beside a prefixed
+    # accession and no accession that lost its database prefix
+    db = ReferenceDB("refdb", include_classes=None)
+    for a in db.alleles:
+        n = str(a["name"])
+        parts = n.split("_")
+        if len(parts) >= 4 and re.fullmatch(r"[A-Z]{2}", parts[-2]):
+            assert not re.search(r"_\d+$", str(a.get("gene", ""))), n
+            assert str(a.get("accession", "")).startswith(parts[-2] + "_"), n
 
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
