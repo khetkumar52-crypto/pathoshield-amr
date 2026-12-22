@@ -145,6 +145,31 @@ def run_record(meta, refdb):
             "point_tables_missing": len(pstats.get("tables_missing", [])),
             "point_seconds": round(pdt, 2)}, dt
 
+def regression_worse(old, entry):
+    """Behavior changes between this run and the previous one, as message lines.
+
+    Covers matched/missed/extra set changes, point-mutation set changes, and
+    two count fields the old net ignored entirely: partials and
+    point_tables_missing. A partials drift (same calls, different borderline
+    rows) or a point table silently appearing/disappearing is a behavior
+    change too; the old checks printed both counts every run but flagged
+    neither, so a threshold-side regression could hide between two green
+    matched/missed lines.
+    """
+    worse = []
+    if isinstance(old.get("mutations"), list) and mutation_set_changed(
+            old["mutations"], entry.get("mutations", [])):
+        worse.append("point mutations changed %s -> %s"
+                     % (len(old["mutations"]), len(entry.get("mutations", []))))
+    for field in ("matched", "missed", "extra"):
+        if name_set_changed(old, entry, field):
+            worse.append("%s set changed %s -> %s"
+                         % (field, old.get(field, []), entry.get(field, [])))
+    for field in ("partials", "point_tables_missing"):
+        if field in old and field in entry and old[field] != entry[field]:
+            worse.append("%s count changed %s -> %s" % (field, old[field], entry[field]))
+    return worse
+
 def final_exit(regressed, errored):
     """0 only when nothing regressed and no record errored: a record that dies
     (engine exception) used to leave exit code 0, so the harness looked green
@@ -189,20 +214,8 @@ def main():
                 f"matched={entry['matched']} missed={entry['missed']} extra={entry['extra']} "
                 f"partials={entry['partials']} muts={entry['mutations']}")
         old = prev.get(key)
-        if (old and "matched" in old and isinstance(old.get("mutations"), list)
-                and mutation_set_changed(old["mutations"], entry["mutations"])):
-            # a count jump or a swapped (gene, change) pair is as much a behavior
-            # change as a loss: phantom mutations are exactly what this guards
-            line += (f"  REGRESSION vs previous run (point mutations changed: "
-                     f"{len(old['mutations'])} -> {len(entry['mutations'])})")
-            regressed.append(key)
         if old and "matched" in old:
-            worse = []
-            # membership first: a count-only check misses a same-count swap
-            for field in ("matched", "missed", "extra"):
-                if name_set_changed(old, entry, field):
-                    worse.append(f"{field} set changed "
-                                 f"{old.get(field, [])} -> {entry.get(field, [])}")
+            worse = regression_worse(old, entry)
             if worse:
                 line += "  REGRESSION vs previous run (" + "; ".join(worse) + ")"
                 regressed.append(key)
