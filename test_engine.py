@@ -2317,30 +2317,7 @@ def test_pointfinder_required_dotted_alternatives():
     assert c84 and "Ciprofloxacin" in c84[0]["phenotype"], muts
     assert stats["required_companion_missing_skipped"] == 0
 
-if __name__ == "__main__":
-    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    """Run EVERY test_* function defined in this module, in definition order.
-    The old runner named tests in a hand-maintained tuple: any test added
-    later silently never ran - 25 of 67 were skipped, including a regression
-    test that FAILS (its fixture lacked a field the readout reads) and the
-    multi-copy readout tests. Discovery here is structural: a test defined in
-    this file runs in this file, and a failing test fails the exit code."""
-    import types
-    ran, failed = [], []
-    for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
-                failed.append((name, repr(e)))
-                print(f"  FAIL {name}: {e!r}")
-    print(f"RAN {len(ran)} tests")
-    if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
-        raise SystemExit(1)
-    print("ALL PASS")
+
 
 
 def test_phenotype_required_gene_gate():
@@ -2400,9 +2377,54 @@ def test_genome_index_soft_masked_lowercase():
     import random
     random.seed(472)
     seq = "".join(random.choice("ACGT") for _ in range(1600))
+    from pathoshield_engine import allele_kmers
     gi_up = GenomeIndex([("c", seq)])
     gi_low = GenomeIndex([("c", seq.lower())])
     assert len(gi_low.keys) > 0, "lowercase contig produced an empty index"
     assert len(gi_low.keys) == len(gi_up.keys), (len(gi_low.keys), len(gi_up.keys))
     assert allele_kmers(seq.lower()).size == allele_kmers(seq).size, (
         allele_kmers(seq.lower()).size, allele_kmers(seq).size)
+
+
+def test_parse_allele_name_ena_prefix():
+    """flaw 474 regression: the underscored-accession rule accepted only
+    two-uppercase-letter database prefixes (NG/NZ), so the shipped ENA-keyed
+    records (kmr_1_ENA_ACB88605, tva(A)_1_ENA_SOX29786) fell into the plain
+    3-part rule and lost their "ENA" prefix: the printed accession was not
+    the record's real accession."""
+    r = ReferenceDB.__new__(ReferenceDB)
+    fam, gene, acc = r.parse_allele_name("kmr_1_ENA_ACB88605")
+    assert (fam, gene, acc) == ("kmr", "kmr", "ENA_ACB88605"), (fam, gene, acc)
+    fam, gene, acc = r.parse_allele_name("tva(A)_1_ENA_SOX29786")
+    assert (fam, gene, acc) == ("tva(A)", "tva(A)", "ENA_SOX29786"), (fam, gene, acc)
+    # the two-letter prefixes and the plain shapes must not move
+    assert r.parse_allele_name("blaOXA-252_1_NG_050608") == ("blaOXA", "blaOXA-252", "NG_050608")
+    assert r.parse_allele_name("VanHAX_PT_1_DQ018710") == ("VanHAX_PT", "VanHAX_PT", "DQ018710")
+    assert r.parse_allele_name("mcr-1.1_1_KP347127") == ("mcr-1", "mcr-1.1", "KP347127")
+
+
+
+if __name__ == "__main__":
+    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
+    """Run EVERY test_* function defined in this module, in definition order.
+    The old runner named tests in a hand-maintained tuple: any test added
+    later silently never ran - 25 of 67 were skipped, including a regression
+    test that FAILS (its fixture lacked a field the readout reads) and the
+    multi-copy readout tests. Discovery here is structural: a test defined in
+    this file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, repr(e)))
+                print(f"  FAIL {name}: {e!r}")
+    print(f"RAN {len(ran)} tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("ALL PASS")

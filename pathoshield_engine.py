@@ -372,8 +372,14 @@ class ReferenceDB:
         # identifier shown was not the record's real accession.
         _acc_body = (re.fullmatch(r"[A-Za-z0-9.: -]*\d[A-Za-z0-9.: -]*", parts[-1])
                      if parts else None)   # accession bodies carry a digit, never an underscore
+        # flaw 474: the prefix set missed the three-letter ENA prefix, so the
+        # two shipped ENA-keyed records (kmr_1_ENA_ACB88605,
+        # tva(A)_1_ENA_SOX29786) fell into the plain 3-part rule, which
+        # dropped the "ENA" database prefix from the printed accession - the
+        # identifier shown was not the record's real accession (the same
+        # defect flaw 466 fixed for the two-letter NG/NZ prefixes)
         if (len(parts) >= 4 and _acc_body
-                and re.fullmatch(r"[A-Z]{2}", parts[-2])):
+                and (re.fullmatch(r"[A-Z]{2}", parts[-2]) or parts[-2] == "ENA")):
             # the last TWO parts are one underscored accession (NG_050608)
             gene = "_".join(parts[:-3])
             accession = parts[-2] + "_" + parts[-1]
