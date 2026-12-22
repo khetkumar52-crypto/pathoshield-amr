@@ -2389,3 +2389,20 @@ def test_phenotype_required_gene_gate():
         hits3, stats3 = detect_alleles(gi3, r)
         assert "blaSHV-110" in {h["gene"] for h in hits3}, hits3
         assert stats3["required_gene_missing_skipped"] == 0, stats3
+
+
+def test_genome_index_soft_masked_lowercase():
+    """flaw 472 regression: GenomeIndex and allele_kmers hashed lowercase
+    (soft-masked) bases as the non-ACGT "bad" code, so a soft-masked contig
+    built an EMPTY index and any gene inside a soft-masked region seeded
+    nothing and was silently missed. The app path was safe (read_fasta
+    uppercases), but the engine API silently returned no calls."""
+    import random
+    random.seed(472)
+    seq = "".join(random.choice("ACGT") for _ in range(1600))
+    gi_up = GenomeIndex([("c", seq)])
+    gi_low = GenomeIndex([("c", seq.lower())])
+    assert len(gi_low.keys) > 0, "lowercase contig produced an empty index"
+    assert len(gi_low.keys) == len(gi_up.keys), (len(gi_low.keys), len(gi_up.keys))
+    assert allele_kmers(seq.lower()).size == allele_kmers(seq).size, (
+        allele_kmers(seq.lower()).size, allele_kmers(seq).size)

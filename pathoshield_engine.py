@@ -922,6 +922,16 @@ class GenomeIndex:
     rescue pass for families that gathered zero exact seeds."""
 
     def __init__(self, contigs, mask=None):
+        # flaw 472: soft-masked (lowercase) FASTA is a standard convention
+        # (repeat regions written in lowercase), but _LUT maps only uppercase
+        # ACGT, so every lowercase window carried the "bad" code and the
+        # canonical k-mer index came back EMPTY - a gene sitting inside a
+        # soft-masked region seeded nothing and was silently missed by any
+        # direct API consumer. The app path never saw it (read_fasta
+        # uppercases), but the engine is the reusable surface: normalize
+        # here once, so the index AND the alignment stage that slices these
+        # same strings agree on the bases.
+        contigs = [(name, seq.upper()) for name, seq in contigs]
         self.contigs = contigs
         self.skipped_short_contigs = 0   # contigs shorter than K can hold no seeds
         keys_all, pos_all, cidx_all = [], [], []
@@ -1006,6 +1016,9 @@ class GenomeIndex:
         return key_idx, self.pos[seq_idx], self.cidx[seq_idx]
 
 def allele_kmers(seq, stride=1, ignore=None):
+    # flaw 472: lowercase (soft-masked) input carried the "bad" code for
+    # every base, so the query produced zero keys and matched nothing
+    seq = seq.upper()
     codes = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
     packed, bad = (_pack_kmers_masked(codes, ignore) if ignore is not None
                    else _pack_kmers(codes))
