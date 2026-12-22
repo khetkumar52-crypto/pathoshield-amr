@@ -1202,6 +1202,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     wide_clusters_split = 0
     tandem_arrays_accepted = 0
     copies_capped = 0
+    families_alleles_capped = 0
     shortlisted_ids = set()
     loci_deduped = 0
     for fi in sorted(set(fam_positions) | set(fam_positions_masked)):
@@ -1259,7 +1260,12 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         # rank by seed count, then by allele name so ties are reproducible no
         # matter the order the database happened to load in
         scored.sort(key=lambda t: (-t[0], refdb.alleles[t[1]]["name"]))
-        scored = scored[:max_alleles_per_family]
+        if len(scored) > max_alleles_per_family:
+            # the cap is real and must be visible: alleles ranked past it are
+            # silently dropped from the shortlist, so a true allele sitting at
+            # rank 61+ is never aligned and nothing said so (flaw 459)
+            families_alleles_capped += 1
+            scored = scored[:max_alleles_per_family]
         shortlist = scored[:MAX_ALLELE_SHORTLIST]
         shortlisted_ids.update(ai for _, ai in shortlist)
         def process_cluster(ci, c0, c1, cnt):
@@ -1410,6 +1416,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "masked_rescue_built": masked_index is not None,
              "masked_rescue_skipped_genome": genome_index.total_bp > MASKED_INDEX_MAX_BP,
              "alleles_shortlisted": len(shortlisted_ids),
+             "families_alleles_capped": families_alleles_capped,
              "wide_clusters_split": wide_clusters_split,
              "tandem_arrays_accepted": tandem_arrays_accepted,
              "copies_capped": copies_capped,

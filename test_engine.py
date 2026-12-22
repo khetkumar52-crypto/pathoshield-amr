@@ -118,6 +118,34 @@ def test_revcomp_iupac():
     assert revcomp("acgtU") == "Aacgt"  # case preserved; U folds to A (the complement of T)
     assert revcomp("ACGTUN") == "NAACGT"
 
+def test_family_alleles_cap_is_counted():
+    """flaw 459: a family with more than the 60-allele shortlist cap silently
+    dropped the ranked tail (a true allele at rank 61+ was never aligned and
+    nothing said so). The truncation must be counted in the scan stats."""
+    import tempfile as tf, shutil as sh
+    base = tf.mkdtemp()
+    try:
+        with open(os.path.join(base, "phenotypes.txt"), "w", encoding="utf-8") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+            for i in range(1, 62):
+                fh.write(f"blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n")
+        base_seq = "ACGT" * 60
+        with open(os.path.join(base, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
+            for i in range(1, 62):
+                seq = list(base_seq)
+                seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
+                fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
+        refdb = ReferenceDB(base, "pfdb")
+        assert refdb.n_alleles == 61
+        genome = "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50   # allele rank-5's sequence
+        gi = GenomeIndex([("chr", genome)])
+        hits, stats = detect_alleles(gi, refdb)
+        assert stats["families_alleles_capped"] == 1, stats
+        # alleles_shortlisted counts the 5-per-cluster align list, not the 60-rank cap
+        assert stats["alleles_shortlisted"] == 5, stats
+    finally:
+        sh.rmtree(base, ignore_errors=True)
+
 def test_read_fasta_iupac_and_gaps():
     recs = read_fasta(">x\nAC-GT.12 8nZZ\n", is_path=False)
     assert recs == [("x", "ACGTNNN")]

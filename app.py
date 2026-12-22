@@ -1298,6 +1298,9 @@ def render_results(r):
                  f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "
                  f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
                  f"(multi-copy genes report their best locus)"
+                 + (f"; {scan.get('families_alleles_capped', 0)} gene family allele list(s) "
+                    "capped at the 60-allele shortlist cap"
+                    if scan.get("families_alleles_capped") else "")
                  + (f"; {(r.get('point_stats') or {}).get('mutation_calls_fired', 0)} point-mutation call(s) across copies"
                     f" merged into {(r.get('point_stats') or {}).get('mutation_calls_distinct', 0)} unique (gene, change) row(s)"
                     if (r.get("point_stats") or {}).get("mutation_calls_fired", 0)
