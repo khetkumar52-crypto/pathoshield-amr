@@ -288,6 +288,29 @@ def test_render_results_zero_mapped_genes_not_susceptible():
     assert "0 of 103 wild-type gene(s) mapped" in html, html[:400]
     assert "not evidence of a susceptible profile" in html
 
+def test_render_results_skipped_point_scan_not_susceptible():
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    # flaw 465: a SKIPPED point scan leaves genes_attempted at 0, so the
+    # flaw-463 zero-mapped branch cannot fire and the verdict fell through to
+    # the plain "susceptible profile" line even though the scan never read
+    # anything at all. The verdict must carry the skip and its reason.
+    r = {"detected": [], "partial": [], "critical": [], "low_confidence": [],
+         "by_class": [], "mutations": [], "genome_bp": 60000, "contigs": 1,
+         "seconds_alleles": 1.2, "seconds_point": 0.0, "seconds_db": 0.1,
+         "seconds_index": 0.1, "scan": {},
+         "point_mode": "skipped",
+         "point_mode_note": ("the organism choice 'martian_planet_x' matched no supported "
+                             "PointFinder species, so the point-mutation scan was skipped"),
+         "point_stats": {"genes_attempted": 0, "genes_mapped": 0,
+                         "wildtype_genes_loaded": 0, "tables_missing": []},
+         "mapped_genes": 0}
+    html = appmod.render_results(r)
+    assert "looks like a susceptible profile" not in html, html[:400]
+    assert "did NOT run" in html
+    assert "matched no supported PointFinder species" in html
+
 def test_dedupe_mutations_pmids_union_splits_commas():
     base = {"gene": "gyrA", "codon": 83, "change": "S83L", "type": "AA",
             "phenotype": "quinolone", "drug_class": "Quinolone", "mechanism": "",

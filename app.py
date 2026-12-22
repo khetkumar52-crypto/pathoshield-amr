@@ -1168,6 +1168,20 @@ def render_results(r):
                 f"(0 of {_attempted} wild-type gene(s) mapped on a {_bp:,} bp genome), so no "
                 "point-scan evidence was gathered: this is not evidence of a susceptible profile. "
                 "The acquired-gene scan above still ran in full.")
+        elif r.get("point_mode") == "skipped":
+            # flaw 465: a SKIPPED point scan (an organism choice that matched no
+            # table, or a PointFinder archive that would not load) leaves
+            # genes_attempted at 0, so the flaw-463 branch cannot fire and the
+            # verdict fell through to the plain "susceptible profile" line even
+            # though the scan never read anything at all. The skip reason does
+            # show in the machinery note, but the headline verdict is what a
+            # reader quotes: it must carry the skip, and the reason why.
+            _why = (r.get("point_mode_note") or "").strip()
+            plain.append(
+                "- Nothing flagged by the acquired-gene scan, but the point-mutation scan did NOT "
+                "run" + (f" ({_why})" if _why else "") +
+                ": no point-mutation evidence was gathered, so this is not evidence of a "
+                "susceptible profile.")
         elif _attempted and _bp >= 1_000_000 and _mapped < 0.10 * _attempted:
             plain.append(
                 "- Nothing flagged, but this scan read almost none of this sample's genes "
