@@ -2341,3 +2341,51 @@ if __name__ == "__main__":
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
         raise SystemExit(1)
     print("ALL PASS")
+
+
+def test_phenotype_required_gene_gate():
+    """flaw 471 regression: the phenotypes table's Required_gene column was
+    ignored entirely, so a genome carrying ONE NarAB subunit fired the full
+    'Narasin, Salinomycin, Maduramicin' call the shipped table itself
+    conditions on the partner gene (the NarA/NarB rows say so in their own
+    Notes; the mef(C)/mph(G) rows require each other). Same flaw shape the
+    mutation tables' Required column had (flaw 467)."""
+    import tempfile, random
+    random.seed(471)
+    nara = "".join(random.choice("ACGT") for _ in range(660))
+    narb = "".join(random.choice("ACGT") for _ in range(660))
+    shv = "".join(random.choice("ACGT") for _ in range(660))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
+            fh.write("NarA_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\t"
+                     "ATPase subunit, only causes resistance if both subunits are present\tNarB_1_MN590304\n")
+            fh.write("NarB_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\t"
+                     "permease subunit, only causes resistance if both subunits are present\tNarA_1_MN590304\n")
+            fh.write("blaSHV-110_1_HQ877615\tBeta-lactam\tUnknown Beta-lactam\tEnzymatic inactivation\t99999\t"
+                     "Class A\tChromosomal\n")
+        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
+            fh.write(">NarA_1_MN590304\n" + nara + "\n")
+            fh.write(">NarB_1_MN590304\n" + narb + "\n")
+        with open(os.path.join(rd, "beta-lactam.fsa"), "w") as fh:
+            fh.write(">blaSHV-110_1_HQ877615\n" + shv + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+        # only ONE subunit in the genome: the conditional call must not fire
+        gi1 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + nara + "ACGTACGTACGTACGTACGT")])
+        hits1, stats1 = detect_alleles(gi1, r)
+        assert "NarA" not in {h["gene"] for h in hits1}, hits1
+        assert stats1["required_gene_missing_skipped"] == 1, stats1
+        # both subunits present: both conditional calls fire
+        gi2 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + nara + "ACGTACGT" + narb
+                            + "ACGTACGTACGTACGTACGT")])
+        hits2, stats2 = detect_alleles(gi2, r)
+        assert {"NarA", "NarB"} <= {h["gene"] for h in hits2}, hits2
+        assert stats2["required_gene_missing_skipped"] == 0, stats2
+        # 'Chromosomal' names no gene in the database: the requirement is not
+        # checkable, so the blaSHV-110 call survives
+        gi3 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + shv + "ACGTACGTACGTACGTACGT")])
+        hits3, stats3 = detect_alleles(gi3, r)
+        assert "blaSHV-110" in {h["gene"] for h in hits3}, hits3
+        assert stats3["required_gene_missing_skipped"] == 0, stats3

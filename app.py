@@ -1350,7 +1350,10 @@ def render_results(r):
                  + (f"; {scan.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy"
                     if scan.get("tandem_arrays_accepted") else "")
                  + (f"; copy reading stopped at the per-cluster cap for {scan.get('copies_capped', 0)} cluster(s)"
-                    if scan.get("copies_capped") else "") + "; "
+                    if scan.get("copies_capped") else "")
+                 + (f"; {scan.get('required_gene_missing_skipped', 0)} conditional gene call(s) dropped "
+                    "(their phenotype row requires a companion gene that did not fire)"
+                    if scan.get("required_gene_missing_skipped") else "") + "; "
                  + f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
                  + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
                     if r.get("contigs_too_short_to_index") else "")

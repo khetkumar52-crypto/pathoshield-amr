@@ -87,6 +87,31 @@ def _hit_rank(h):
     coverage. Callers compare with > so a strictly better call replaces an
     earlier one and equal calls keep their first position."""
     return (_CALL_TIER[h["call"]], h["identity_pct"], h["coverage_pct"])
+def _required_gene_satisfied(required, fired_names, known_fams, refdb):
+    """flaw 471: the phenotypes table's Required_gene column makes a row's
+    resistance claim CONDITIONAL on a companion gene: the shipped mef(C)/
+    mph(G) rows require each other, and the NarA/NarB rows say it in their
+    own Notes ('only causes resistance if both ... subunits are present').
+    The scan ignored the column entirely, so a genome carrying ONE NarAB
+    subunit fired the full 'Narasin, Salinomycin, Maduramicin' call the
+    shipped table itself conditions on the partner gene - the same flaw
+    shape the mutation tables' Required column had (flaw 467).
+    A token is met when a FIRED call's gene or full allele name matches it
+    (spaces ignored: the shipped table writes 'mef(C )'). A token whose
+    family part names no gene in the database ('Chromosomal' is a location
+    note, not a gene) is not checkable and counts as met."""
+    tok = re.sub(r"\s+", "", required or "")
+    if not tok:
+        return True
+    try:
+        fam = refdb.parse_allele_name(tok)[0]
+    except Exception:
+        fam = tok
+    if fam and fam.lower() in known_fams:
+        return tok in fired_names
+    return True
+
+
 def _dedupe_loci(hits):
     """Keep the best call per genomic locus. Same gene family merges on any
     overlap; different families must overlap >=50% of the shorter span
@@ -413,6 +438,13 @@ class ReferenceDB:
                 # Notes is not in expected_cols on purpose: a rebuilt table may
                 # omit it, and the negation check below degrades to "no notes"
                 "notes": (row.get("Notes", "") or "").strip(),
+                # Required_gene (flaw 471): a phenotype row can condition its
+                # resistance claim on a companion gene (the shipped mef(C)/
+                # mph(G) rows require each other; the NarA/NarB rows say it in
+                # their own Notes). Not in expected_cols on purpose, same as
+                # Notes: a rebuilt table may omit the column, and the gate in
+                # detect_alleles then degrades to "no requirement".
+                "required": (row.get("Required_gene", "") or "").strip(),
             }
         fsa_files = sorted(f for f in os.listdir(refdb_dir) if f.endswith(".fsa")
                            and f != "all.fsa")
@@ -1381,6 +1413,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     "mechanism": a["pheno"].get("mechanism", ""),
                     "pmids": a["pheno"].get("pmids", ""),
                     "notes": a["pheno"].get("notes", ""),
+                    # flaw 471: the row's Required_gene companion, if any
+                    "required_gene": a["pheno"].get("required", ""),
                     "identity_pct": round(100 * best["identity"], 1),
                     "coverage_pct": round(100 * best["coverage"], 1),
                     "contig": genome_index.contigs[ci][0],
@@ -1435,6 +1469,26 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                 continue
             process_cluster(int(ci), int(c0), int(c1), int(cnt))
 
+    # flaw 471: a phenotype row's Required_gene column conditions its claim
+    # on a companion gene (mef(C) <-> mph(G), NarA <-> NarB). The fired set
+    # is computed from EVERY call (conditional ones included), then rows
+    # whose requirement is unmet are dropped BEFORE the locus dedupe - the
+    # same shape flaw 467 used for the mutation tables' Required column.
+    fired_names = set()
+    for _h in hits:
+        fired_names.add(re.sub(r"\s+", "", _h["gene"]))
+        fired_names.add(re.sub(r"\s+", "", _h["allele"]))
+    # families is refdb.family_index.items(): (family name, record) tuples
+    known_fams = {str(f[0]).lower() for f in families}
+    kept_req, required_gene_missing_skipped = [], 0
+    for _h in hits:
+        if _h["required_gene"] and not _required_gene_satisfied(
+                _h["required_gene"], fired_names, known_fams, refdb):
+            required_gene_missing_skipped += 1
+            continue
+        kept_req.append(_h)
+    hits = kept_req
+
     # dedupe: keep the best call per genomic locus (see _dedupe_loci)
     hits.sort(key=lambda h: (h["contig"], h["start"]))
     kept, loci_deduped = _dedupe_loci(hits)
@@ -1453,6 +1507,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
              "clusters_skipped": clusters_skipped_seeds + clusters_skipped_span,
              "clusters_skipped_too_few_seeds": clusters_skipped_seeds,
              "clusters_skipped_too_wide": clusters_skipped_span,
+             "required_gene_missing_skipped": required_gene_missing_skipped,
              "alignments_done": alignments_done,
              # each candidate pair is aligned forward AND reverse, so the true
              # Smith-Waterman count is double the pair count
