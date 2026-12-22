@@ -2258,6 +2258,46 @@ def test_pointfinder_required_mutation_column():
     assert any("Nalidixic acid" in c["phenotype"] for c in calls), calls
     assert stats["required_companion_missing_skipped"] == 0
 
+
+def test_pointfinder_required_dotted_alternatives():
+    """flaw 469: the Required column's dot-separated alternatives encode
+    SUFFIX variants of the first token ('S83L.W.A.V' = S83L or S83W or S83A
+    or S83V, same gene root + codon + reference letter). The companion
+    matcher treated every dot part as a whole change token, so a genome
+    carrying S83W (which FIRES: the shipped E. coli codon-83 row lists W
+    among the resistance codons) failed to satisfy a row requiring
+    gyrA_1_CP073768.1_S83L.W.A.V, and the A84P row's nalidixic/cipro claim
+    was dropped even though the table's own alternatives accept it."""
+    import random
+    from pathoshield_engine import _required_satisfied
+    req = "gyrA_1_CP073768.1_S83L.W.A.V"
+    for aa in "LWAV":
+        assert _required_satisfied(req, {("gyrA", f"S83{aa}")}), aa
+    assert not _required_satisfied(req, {("gyrA", "S83I")})
+    assert not _required_satisfied(req, {("parC", "S83W")})  # wrong gene root
+    # D87N.G.Y.K: D87G is a listed companion and must satisfy
+    assert _required_satisfied("gyrA_D87N.G.Y.K", {("gyrA", "D87G")})
+    assert _required_satisfied("gyrA_S83Y.F.A", {("gyrA", "S83F")})
+    # multi-set requirement: the second set satisfied via a suffix variant
+    assert _required_satisfied("gyrA_S83I;gyrA_D87N.G.Y.K", {("gyrA", "D87G")})
+    # a part that carries its own codon digits is a whole change token
+    assert _required_satisfied("gyrA_S83L.W83R", {("gyrA", "W83R")})
+
+    # end to end: S83W + A84P must keep the codon-84 claim
+    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
+    wt = db.species_tables["escherichia_coli"]["gyrA"]
+    random.seed(3)
+    seq = list(wt)
+    seq[(83 - 1) * 3:(83 - 1) * 3 + 3] = list("TGG")   # S83W
+    seq[(84 - 1) * 3:(84 - 1) * 3 + 3] = list("CCG")   # A84P
+    genome = "".join(random.choice("ACGT") for _ in range(20000)) \
+        + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
+    gi = GenomeIndex([("c1", genome)])
+    muts, _mapped, stats = detect_point_mutations(gi, db)
+    c84 = [m for m in muts if m["gene"] == "gyrA" and m["codon"] == 84]
+    assert c84 and "Ciprofloxacin" in c84[0]["phenotype"], muts
+    assert stats["required_companion_missing_skipped"] == 0
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

@@ -1991,7 +1991,24 @@ def _required_satisfied(required, fired):
                 gene_root = gene_part.split("_", 1)[0]
             else:
                 gene_root, spec = "", tok
-            specs = {a.strip() for a in spec.split(".") if a.strip()}
+            # flaw 469: the dot-separated alternatives are SUFFIX variants of
+            # the first token ("S83L.W.A.V" = S83L or S83W or S83A or S83V):
+            # a part without a digit replaces the first token's final
+            # resistance letter, keeping the gene root, codon number and
+            # reference amino acid. Treating every part as a whole change
+            # token made a real companion fail: a genome carrying S83W (which
+            # fires - the shipped E. coli codon-83 row lists W among the
+            # resistance codons) did not satisfy a row requiring
+            # gyrA_1_CP073768.1_S83L.W.A.V, so the codon-84 row's
+            # nalidixic/cipro claim was dropped (probed).
+            _parts = [a.strip() for a in spec.split(".") if a.strip()]
+            specs = set(_parts)
+            _first = None
+            for _p in _parts:
+                if _first is None:
+                    _first = _p
+                elif not any(ch.isdigit() for ch in _p):
+                    specs.add(_first[:-1] + _p)
             if not any((gene_root, a) in fired for a in specs):
                 ok = False
                 break
