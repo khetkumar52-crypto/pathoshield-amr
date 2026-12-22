@@ -3133,6 +3133,82 @@ def test_pointfinder_single_base_del_survives_adjacent_slid_gap():
     assert len(res2) == 1, (res2, stats2)
     assert res2[0]["change"].endswith("151del"), res2[0]
 
+
+def test_partial_critical_joins_critical_banner():
+    """flaw 489 regression: interpret()'s critical list read DETECTED calls
+    only, so a fragmented assembly carrying a truncated mcr-1 hit sat in the
+    amber partial bucket with no critical flag at all. The same evidence
+    arriving as a whole gene went red; the partial went nowhere - and the
+    plain-language block calls partials 'usually harmless relatives', so the
+    page actively reassured about a critical-priority marker."""
+    hits = [{"call": "partial", "gene": "mcr-1", "allele": "mcr-1.1",
+             "identity_pct": 99.2, "coverage_pct": 71.0,
+             "phenotype": "Colistin", "drug_class": "Polymyxin",
+             "notes": "", "contig": "c1", "start": 10, "end": 900,
+             "phenotype_rows": []},
+            {"call": "partial", "gene": "some_relative", "allele": "x",
+             "identity_pct": 95.0, "coverage_pct": 65.0,
+             "phenotype": "Tetracycline", "drug_class": "Tetracycline",
+             "notes": "", "contig": "c2", "start": 5, "end": 400,
+             "phenotype_rows": []}]
+    rep = interpret(hits, [])
+    crit_genes = [h["gene"] for h in rep["critical"]]
+    assert "mcr-1" in crit_genes, rep["critical"]
+    mc = next(h for h in rep["critical"] if h["gene"] == "mcr-1")
+    assert mc.get("display") == "mcr-1 (partial)", mc
+    # it stays in the partial bucket too: the report must not hide the count
+    assert any(h["gene"] == "mcr-1" for h in rep["partial"]), rep["partial"]
+    # a partial carbapenem-phenotype row outside the curated list joins too
+    hits2 = [{"call": "partial", "gene": "blaX-like", "allele": "blaX.1",
+              "identity_pct": 97.0, "coverage_pct": 62.0,
+              "phenotype": "Ertapenem, Meropenem", "drug_class": "Carbapenem",
+              "notes": "", "contig": "c1", "start": 1, "end": 500,
+              "phenotype_rows": []}]
+    rep2 = interpret(hits2, [])
+    assert any(h["gene"] == "blaX-like" for h in rep2["critical"]), rep2["critical"]
+    # a benign partial earns no critical badge and no display rewrite
+    rep3 = interpret([hits[1]], [])
+    assert rep3["critical"] == [], rep3["critical"]
+    assert "display" not in rep3["partial"][0], rep3["partial"]
+
+
+def test_render_results_partial_critical_not_harmless():
+    """flaw 489 regression: with a critical partial in the report, the
+    plain-language block said partials are 'usually a harmless relative' on
+    the same page whose red banner flags the locus. The harmless copy must
+    count only the benign partials, and the critical partial gets its own
+    honest line."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
+                    "coverage_pct": 71.0, "phenotype": "Colistin",
+                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
+    benign = {"gene": "some_relative", "allele": "x", "identity_pct": 95.0,
+              "coverage_pct": 65.0, "phenotype": "Tetracycline",
+              "drug_class": "Tetracycline"}
+    only_crit = {"detected": [], "partial": [dict(crit_partial)],
+                 "critical": [dict(crit_partial)], "by_class": [],
+                 "mutations": [], "low_confidence": [], "genome_bp": 60000,
+                 "contigs": 1, "seconds_alleles": 1.0, "seconds_point": 0.0,
+                 "seconds_db": 0.1, "seconds_index": 0.1, "scan": {},
+                 "point_mode": "ok",
+                 "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+                 "mapped_genes": 1, "source": "probe"}
+    html = appmod.render_results(only_crit)
+    assert "harmless relative" not in html, html[:500]
+    assert "partial match to a critical-priority marker" in html, html[:500]
+    assert "Critical resistance marker" in html, html[:500]
+    mixed = dict(only_crit, partial=[dict(crit_partial), dict(benign)],
+                 critical=[dict(crit_partial)])
+    html2 = appmod.render_results(mixed)
+    assert "1 partial look-alike was found" in html2, html2[:500]
+    assert "partial match to a critical-priority marker" in html2, html2[:500]
+    # all-benign partials keep the original wording untouched
+    benign_only = dict(only_crit, partial=[dict(benign)], critical=[])
+    html3 = appmod.render_results(benign_only)
+    assert "One partial look-alike was found. It is usually a harmless relative" in html3, html3[:500]
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

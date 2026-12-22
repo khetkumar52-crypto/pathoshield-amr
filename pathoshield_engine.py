@@ -3022,6 +3022,23 @@ def interpret(hits, mutations):
     # it earns the badge even when the gene family is outside the curated list
     crit = [h for h in detected if is_critical(h["gene"])
             or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
+    # flaw 489: the partial bucket had no critical gate at all, so a
+    # fragmented assembly carrying a truncated mcr-1 / blaKPC hit sat in the
+    # amber 'partial look-alikes' list while the UI called partials "usually
+    # harmless relatives" - the page actively reassured the reader about a
+    # critical-priority marker. Flaw 479 already ruled a partial hit PRESENCE
+    # evidence for Required_gene gating; the same evidence must not read as a
+    # harmless homolog in the plain-language block. A partial whose gene is a
+    # WHO critical-priority marker (or whose own phenotype row names a
+    # carbapenem drug) joins the critical list with a '(partial)' display
+    # name, so the red banner and TXT summary name it honestly instead of
+    # letting the harmless-relatives copy swallow it.
+    crit_partials = [h for h in partial
+                     if is_critical(h["gene"])
+                     or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
+    for h in crit_partials:
+        h["display"] = f'{h["gene"]} (partial)'
+    crit = crit + crit_partials
     lines = []
     by_class = defaultdict(list)
     class_display = {}
