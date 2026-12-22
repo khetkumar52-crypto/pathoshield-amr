@@ -1885,6 +1885,20 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     aligned answer: a slid tie describes the same sample sequence as the
     published deletion, so the row fires either way."""
     end = start + length
+    # flaw 490: a span that does not exist inside the reference must never be
+    # classified at all. The loader's post-load verifier skips out-of-range
+    # rows, but the SCAN still reaches the classifier with them: a rebuilt
+    # PointFinder table can carry a promoter row whose |codon| exceeds the
+    # promoter length (the promoter gates check frame fit and indel spans,
+    # not every row's position). For a negative start the equivalence gate
+    # below slices Python-style, chopping bases off the END of the reference,
+    # and on a homopolymer stretch "ref minus the gap" equals that wrongly
+    # chopped string - the probe fired 'deleted' on a nonsense span, which the
+    # readout turns into a fabricated resistance call at the gap's coordinates.
+    # In-range spans are untouched: a real deletion can end at the reference's
+    # last base, so the bound is start >= 0 and start + length <= len.
+    if ref_seq is not None and (start < 0 or start + length > len(ref_seq)):
+        return "outside", None
     for i in range(len(blocks) - 1):
         qs_p, qe_p, ts_p, te_p = blocks[i]
         qs_n, qe_n, ts_n, te_n = blocks[i + 1]
