@@ -2501,6 +2501,47 @@ def test_wt_only_klebsiella_reads_wildtype_not_other():
     assert stats["codons_read_wildtype"] == 54, stats
 
 
+
+def test_required_gene_gate_rejects_lowconfidence_companion():
+    """flaw 479 regression: the Required_gene gate's fired set took EVERY hit,
+    so a low-confidence look-alike (below both reporting floors - the grade
+    the page presents as 'not a call') satisfied the gate and unlocked a full
+    conditional resistance call. A genome with intact NarA plus a 100 bp
+    perfect-identity NarB fragment must NOT fire the conditional NarA call;
+    a partial companion (real presence on a fragmented assembly) still does."""
+    import tempfile, random
+    random.seed(479)
+    nara = "".join(random.choice("ACGT") for _ in range(660))
+    narb = "".join(random.choice("ACGT") for _ in range(660))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
+            fh.write("NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
+            fh.write("NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n")
+        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
+            fh.write(">NarA_1_MN590304\n" + nara + "\n")
+            fh.write(">NarB_1_MN590304\n" + narb + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+        junk = "".join(random.choice("ACGT") for _ in range(600))
+        # low-confidence companion: 100 bp perfect fragment of NarB (~15% coverage)
+        gi = GenomeIndex([("c1", junk + nara + junk + narb[:100] + junk)])
+        hits, stats = detect_alleles(gi, r)
+        assert "NarA" not in {h["gene"] for h in hits}, hits
+        assert stats["required_gene_missing_skipped"] == 1, stats
+        # a PARTIAL companion is real presence: ~70% coverage at full identity
+        gi2 = GenomeIndex([("c1", junk + nara + junk + narb[:462] + junk)])
+        hits2, stats2 = detect_alleles(gi2, r)
+        assert {h["gene"]: h["call"] for h in hits2}.get("NarA") == "detected", hits2
+        assert {h["gene"]: h["call"] for h in hits2}.get("NarB") == "partial", hits2
+        assert stats2["required_gene_missing_skipped"] == 0, stats2
+        # and the intact-pair control still fires both
+        gi3 = GenomeIndex([("c1", junk + nara + junk + narb + junk)])
+        hits3, stats3 = detect_alleles(gi3, r)
+        assert {"NarA", "NarB"} <= {h["gene"] for h in hits3}, hits3
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

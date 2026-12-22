@@ -1562,6 +1562,17 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # same shape flaw 467 used for the mutation tables' Required column.
     fired_names = set()
     for _h in hits:
+        # flaw 479: the companion must be a call the report itself asserts.
+        # The old set took EVERY hit, so a low-confidence look-alike (below
+        # both reporting floors, which the page presents as 'not a call')
+        # satisfied the Required_gene gate and unlocked a full resistance
+        # claim on evidence the report refuses to call: a genome carrying
+        # intact NarA plus a 100 bp perfect-identity NarB fragment fired the
+        # conditional NarA call. A partial companion still satisfies: the
+        # table conditions on the gene being PRESENT, and a truncated but
+        # >=MIN_IDENTITY hit is presence on a fragmented assembly.
+        if _h["call"] not in ("detected", "partial"):
+            continue
         fired_names.add(re.sub(r"\s+", "", _h["gene"]))
         fired_names.add(re.sub(r"\s+", "", _h["allele"]))
     # families is refdb.family_index.items(): (family name, record) tuples
