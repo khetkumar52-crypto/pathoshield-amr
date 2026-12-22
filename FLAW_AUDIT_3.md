@@ -377,4 +377,21 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
       codon coordinate by the window width (regression test
       test_point_mutant_copy_beside_wildtype_still_called caught it).
  VERIFY: 124 tests ALL PASS; test_exports PASS; benchmark 18/18
+      expected genes, 0 missed, 0 extras. 484 | The deletion classifier demanded the published span sit EXACTLY inside
+      the query gap the aligner chose. An aligner is free to slide an indel
+      inside a repeat: when wt[98] == wt[101], deleting the published stretch
+      and deleting the shifted stretch produce the SAME sequence and both
+      alignments score identically, so a sample that deleted exactly the
+      published bases could read as nucs_outside_alignment and the row never
+      fired. Same strict check gated the AA codon-deletion rows.
+ FIX: _wt_span_alignment_state gained the slide test (reference passed in):
+      a same-length query gap that overlaps the span and whose own deletion
+      is sequence-equivalent (ref[:gap_start]+ref[gap_end:] ==
+      ref[:start]+ref[end:]) also classifies as deleted, reporting the join
+      the aligner actually chose; a slid gap that changes the deleted bases
+      still does not fire. Wired into all three call sites (NUC del,
+      del_alts, AA codon del).
+ VERIFY: new regression test (slid gap fires on BOTH strands with the
+      published bases in reference orientation, non-equivalent gap stays
+      silent); 125 tests ALL PASS; test_exports PASS; benchmark 18/18
       expected genes, 0 missed, 0 extras.

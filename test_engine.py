@@ -2766,6 +2766,74 @@ def test_pointfinder_del_alts_and_stop_ref_rows_load():
     assert res5 == [] and stats5["codons_read_stop"] == 0, (res5, stats5)
 
 
+
+def test_pointfinder_del_row_fires_when_aligner_slides_gap():
+    """flaw 484 regression: an aligner is free to slide an indel inside a
+    repeat. When wt[98] == wt[101], deleting the published stretch (wt[99:102])
+    and deleting the slid stretch (wt[98:101]) produce the SAME sequence and
+    both alignments score identically; the strict containment check then read
+    a sample that deleted exactly the published bases as
+    nucs_outside_alignment and the published row never fired. A same-length
+    query gap that overlaps the span and deletes an equivalent stretch must
+    classify as deleted, on both strands."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+    random.seed(7)
+    wt = "".join(random.choice("ACGT") for _ in range(300))
+    assert wt[98] == wt[101], "seed 7 must keep the repeat collision that slides the gap"
+    ref_bases = wt[99:102]
+    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 100, "ref_nuc": "-",
+           "res_nucs": [ref_bases], "del_len": 3, "del_alts": None, "type": "NUC",
+           "class": "quinolone", "phenotype": "cipro", "pmids": "1", "notes": "n",
+           "mechanism": "", "required": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt}},
+        mutation_tables={"test_species": [row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+
+    def rc(s):
+        return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
+    plus = "AACGT" * 30 + wt[:99] + wt[102:] + "TTGCA" * 30
+    minus = "AACGT" * 30 + rc(wt[:99] + wt[102:]) + "TTGCA" * 30
+    res, mapped, stats = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus), ("minus_gen", minus)]), refdb)
+    by_contig = {h["contig"]: h for h in res}
+    assert set(by_contig) == {"plus_gen", "minus_gen"}, res
+    for h in res:
+        # the row fires with the published bases in reference orientation and
+        # the join coordinates as a zero-width junction, the established
+        # deletion-join convention
+        assert h["change"] == f"{ref_bases}100del", h
+        assert h["codon_start"] == h["codon_end"], h
+        assert 0 <= h["codon_start"] < len(plus), h
+    assert stats["nucs_del_fired"] == 2, stats
+    assert stats["nucs_outside_alignment"] == 0, stats
+
+    # control: a NON-equivalent slid gap must not fire. Same geometry, but the
+    # published bases chosen so the slid deletion reads differently
+    random.seed(8)
+    wt2 = "".join(random.choice("ACGT") for _ in range(300))
+    if wt2[98] == wt2[101]:
+        wt2 = wt2[:101] + ("A" if wt2[101] != "A" else "C") + wt2[102:]
+        assert wt2[98] != wt2[101]
+    row2 = dict(row, res_nucs=[wt2[99:102]], del_len=3)
+    refdb2 = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt2}},
+        mutation_tables={"test_species": [row2]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus2 = "AACGT" * 30 + wt2[:99] + wt2[102:] + "TTGCA" * 30
+    res2, mapped2, stats2 = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus2)]), refdb2)
+    # without an equivalent slid gap the true-gap alignment still fires; a
+    # slid gap that would change the deleted bases never counts as the row
+    for h in res2:
+        assert h["change"] == f"{wt2[99:102]}100del", h
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

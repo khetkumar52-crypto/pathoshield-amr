@@ -1815,7 +1815,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     return sorted(kept, key=lambda h: (-_CALL_TIER[h["call"]], -h["identity_pct"], h["gene"])), stats
 
 
-def _wt_span_alignment_state(blocks, start, length):
+def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     """flaw 480: classify a wild-type span against a locus alignment.
 
     blocks: aligned blocks as (q0, q1, t0, t1) - the wild-type (query) range
@@ -1829,16 +1829,35 @@ def _wt_span_alignment_state(blocks, start, length):
     (te_prev, ts_next), the join locus the deletion sits at.
     "outside" - the span straddles a block boundary (an insertion inside it),
     is only partially covered, or sits outside the aligned window: no
-    reliable read, the scan counts codons_outside_alignment as before."""
+    reliable read, the scan counts codons_outside_alignment as before.
+
+    flaw 484: an aligner may SLIDE a gap inside a repeat. When the bases
+    around the published span repeat (wt[98] == wt[101] and so on), deleting
+    the published stretch and deleting the shifted stretch produce the SAME
+    sequence, both alignments score identically, and the engine has no say in
+    which one the aligner picks. The strict containment check then read a
+    sample that deleted exactly the published bases as "outside". With the
+    reference passed in, a same-length query gap that overlaps the span and
+    whose own deletion is sequence-equivalent to deleting the published span
+    (ref[:gap_start] + ref[gap_end:] == ref[:start] + ref[end:]) also
+    classifies as deleted, reporting the gap the aligner actually chose."""
     end = start + length
     for qs, qe, ts, te in blocks:
         if qs <= start and end <= qe:
             return "aligned", None
+    _slid = None
     for i in range(len(blocks) - 1):
         qs_p, qe_p, ts_p, te_p = blocks[i]
         qs_n, qe_n, ts_n, te_n = blocks[i + 1]
         if qe_p <= start and end <= qs_n:
             return "deleted", (te_p, ts_n)
+        if (ref_seq is not None and _slid is None
+                and qs_n - qe_p == length and qe_p < end and start < qs_n):
+            _slid = (i, qe_p, qs_n)
+    if _slid is not None:
+        _i, _gs, _ge = _slid
+        if ref_seq[:_gs] + ref_seq[_ge:] == ref_seq[:start] + ref_seq[end:]:
+            return "deleted", (blocks[_i][3], blocks[_i + 1][2])
     return "outside", None
 
 
@@ -2144,7 +2163,7 @@ def detect_point_mutations(genome_index, refdb):
                         del_len = m.get("del_len")
                         if del_len:
                             _nstate, _ngap = _wt_span_alignment_state(
-                                blocks, wt_pos, del_len)
+                                blocks, wt_pos, del_len, seq)
                             if _nstate == "deleted":
                                 _te_p, _ts_n = _ngap
                                 if mapped["strand"] == "-":
@@ -2192,7 +2211,7 @@ def detect_point_mutations(genome_index, refdb):
                             _all_aligned = True
                             for _tok in m["del_alts"]:
                                 _st, _gp = _wt_span_alignment_state(
-                                    blocks, wt_pos, len(_tok))
+                                    blocks, wt_pos, len(_tok), seq)
                                 if _st == "deleted":
                                     _te_p, _ts_n = _gp
                                     if mapped["strand"] == "-":
@@ -2365,7 +2384,7 @@ def detect_point_mutations(genome_index, refdb):
                     # coordinates; a deleted codon with no del row is
                     # counted, never swallowed as a read.
                     _state, _gap = _wt_span_alignment_state(
-                        blocks, wt_codon_start, 3)
+                        blocks, wt_codon_start, 3, seq)
                     if _state == "deleted":
                         if "del" in {str(x).strip().lower()
                                      for x in m["res_list"]}:
