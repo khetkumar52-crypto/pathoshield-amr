@@ -999,7 +999,13 @@ def _pmid_links(pmids, cap=4):
     exports. Accepts the same shapes the CSV writer accepts."""
     if isinstance(pmids, (list, tuple)):      # same input shapes the CSV writer accepts
         pmids = "; ".join(str(x) for x in pmids)
-    ids = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids or "")   # boundaries: never a fake PMID from a longer digit run
+    raw = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids or "")   # boundaries: never a fake PMID from a longer digit run
+    # shipped tables repeat a PMID inside one cell (the MTB rpoB rows carry
+    # "19209951,19209951;24731071", ~100 rows): the links then showed the same
+    # paper twice AND the 4-link cap was eaten by repeats, so a genuinely new
+    # citation hid behind "+N more" while a duplicate took its slot. Dedupe
+    # keeping first-seen order; the exports keep the raw provenance.
+    ids = list(dict.fromkeys(raw))
     out = [f'<a href="https://pubmed.ncbi.nlm.nih.gov/{p}/" target="_blank" '
            f'rel="noopener noreferrer">PMID {p}</a>' for p in ids[:cap]]
     if len(ids) > cap:

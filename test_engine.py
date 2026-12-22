@@ -234,6 +234,19 @@ def test_fmt_loc_string_coords():
     import app as appmod
     assert appmod.fmt_loc({"contig": "c1", "start": "10", "end": "90"}) == "c1:? (?)"
 
+def test_pmid_links_dedupes_and_cap_counts_unique():
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    html = appmod._pmid_links("19209951,19209951;24731071")
+    assert html.count('href="https://pubmed.ncbi.nlm.nih.gov/19209951/"') == 1, html   # the duplicate never renders
+    assert "24731071" in html
+    # the cap counts unique ids: 6 unique PMIDs -> 4 links + "+2 more", and a
+    # duplicated id must not steal a unique one's slot
+    six = appmod._pmid_links("11111111,11111111,22222222,33333333,44444444,55555555,66666666")
+    assert six.count("<a ") == 4 and "+2 more" in six, six
+    assert "66666666" in six
+
 def test_db_complete_at_bare_pfdb(tmpdir="/tmp/r3_pftest"):
     import shutil, tempfile
     import app as appmod
