@@ -383,6 +383,52 @@ def test_dedupe_drug_class_merge():
     classes = [c.strip() for c in out[0]["drug_class"].split(",")]
     assert "fluoroquinolone" in classes and classes.count("quinolone") == 1
 
+def test_allele_notes_negating_phenotype_never_earn_critical():
+    """flaw 457 regression: the CRITICAL carbapenemase badge read an allele's
+    Phenotype column as a resistance assertion, but the SHIPPED blaOXA-395/396
+    rows list Meropenem in that column while their own Notes say "weak activity
+    and confers decreased susceptibility but not resistance to the antimicrobials
+    listed" (natural P. aeruginosa enzyme). A genome carrying blaOXA-395 earned
+    the CRITICAL verdict banner the row itself negates. The badge must bow to
+    the row's own withdrawal, while narrower commentary ("phenotype not observed
+    in E. coli laboratory clones") does NOT cancel the badge, because it does
+    not contradict the assertion for other hosts."""
+    import tempfile, random
+    random.seed(457)
+    neg = "".join(random.choice("ACGT") for _ in range(660))
+    plain = "".join(random.choice("ACGT") for _ in range(660))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\n")
+            fh.write("blaOXA-395_1_AY306133\tBeta-lactam\tAmoxicillin, Ampicillin, Meropenem\t"
+                     "Enzymatic inactivation\t15155197\tThe enzyme has weak activity and confers "
+                     "decreased susceptibility but not resistance to the antimicrobials listed.\n")
+            fh.write("blaOXA-164_1_GU831575\tBeta-lactam\tImipenem, Meropenem\t"
+                     "Enzymatic inactivation\t20921306\t"
+                     "Carbapenemase phenotype not observed in Escherichia coli laboratory clones\n")
+        with open(os.path.join(rd, "beta-lactam.fsa"), "w") as fh:
+            fh.write(">blaOXA-395_1_AY306133\n" + neg + "\n")
+            fh.write(">blaOXA-164_1_GU831575\n" + plain + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+    # the negated row: Meropenem named, but its own Notes withdraw it
+    assert not phenotype_names_carbapenem("Amoxicillin, Ampicillin, Meropenem",
+                                          r.phenotypes["blaOXA-395_1_AY306133"]["notes"])
+    # narrower commentary does not cancel the badge
+    assert phenotype_names_carbapenem("Imipenem, Meropenem",
+                                      r.phenotypes["blaOXA-164_1_GU831575"]["notes"])
+    gi = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + neg + "ACGTACGTACGTACGTACGT"),
+                      ("c2", "ACGTACGTACGTACGTACGT" + plain + "ACGTACGTACGTACGTACGT")])
+    hits, _ = detect_alleles(gi, r)
+    rep = interpret(hits, [])
+    crit = {h["gene"] for h in rep["critical"]}
+    assert "blaOXA-395" not in crit, crit
+    assert "blaOXA-164" in crit, crit
+    # a no-notes row (rebuilt table) keeps the old badge behavior
+    assert phenotype_names_carbapenem("Meropenem", "")
+
+
 def test_pointfinder_negative_codon_pos_keeps_sign():
     """PointFinder promoter rows carry gene-RELATIVE codon positions such as
     -120 (the shipped gonorrhoeae table has mtrC-promoter -120 and

@@ -397,6 +397,9 @@ class ReferenceDB:
                 "phenotype": row["Phenotype"].strip(),
                 "mechanism": row["Mechanism of resistance"].strip(),
                 "pmids": row["PMID"].strip(),
+                # Notes is not in expected_cols on purpose: a rebuilt table may
+                # omit it, and the negation check below degrades to "no notes"
+                "notes": (row.get("Notes", "") or "").strip(),
             }
         fsa_files = sorted(f for f in os.listdir(refdb_dir) if f.endswith(".fsa")
                            and f != "all.fsa")
@@ -429,7 +432,8 @@ class ReferenceDB:
                     n_alleles_without_phenotype += 1
                 self.alleles.append({"name": name, "family": family, "gene": gene,
                                      "accession": accession, "seq": seq,
-                                     "cls": cls, "pheno": pheno})
+                                     "cls": cls, "pheno": pheno,
+                                     "notes": pheno.get("notes", "")})
         if not self.alleles and include_classes is None:
             raise ValueError(
                 f"{refdb_dir} contains no allele .fsa files: the ResFinder database "
@@ -1340,6 +1344,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     "phenotype": a["pheno"].get("phenotype", ""),
                     "mechanism": a["pheno"].get("mechanism", ""),
                     "pmids": a["pheno"].get("pmids", ""),
+                    "notes": a["pheno"].get("notes", ""),
                     "identity_pct": round(100 * best["identity"], 1),
                     "coverage_pct": round(100 * best["coverage"], 1),
                     "contig": genome_index.contigs[ci][0],
@@ -1858,11 +1863,25 @@ CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 CARBAPENEM_PHENO_DRUGS = ("imipenem", "meropenem", "ertapenem", "doripenem")
 
 
-def phenotype_names_carbapenem(phenotype):
+def phenotype_names_carbapenem(phenotype, notes=None):
     """True when an allele's phenotype row names a carbapenem drug: the bundled
     database's Phenotype column asserts the drugs the allele confers resistance
     to, so such a row IS carbapenemase evidence even when the gene name sits
-    outside the curated CARBAPENEM_OXA / prefix list."""
+    outside the curated CARBAPENEM_OXA / prefix list.
+
+    flaw 457: NOT when the SAME row's own Notes column withdraws the claim.
+    The shipped blaOXA-395/396 rows list Meropenem in their Phenotype column
+    while their Notes say "weak activity and confers decreased susceptibility
+    but not resistance to the antimicrobials listed" (a natural P. aeruginosa
+    enzyme, expressed only there): the old substring match read the drug list
+    as a resistance assertion and a genome carrying blaOXA-395 earned the
+    CRITICAL carbapenemase verdict banner the row itself negates. The check
+    fires only on the row's explicit withdrawal of its own drug list
+    ("not resistance", "does not confer resistance"), never on narrower
+    commentary such as "phenotype not observed in E. coli laboratory clones",
+    which does not contradict the assertion for other hosts."""
+    if notes and re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", str(notes), re.I):
+        return False
     p = (phenotype or "").lower()
     return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
 
@@ -2031,7 +2050,7 @@ def interpret(hits, mutations):
     # database's assertion that the allele confers carbapenem resistance, so
     # it earns the badge even when the gene family is outside the curated list
     crit = [h for h in detected if is_critical(h["gene"])
-            or phenotype_names_carbapenem(h.get("phenotype"))]
+            or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
     lines = []
     by_class = defaultdict(list)
     class_display = {}
