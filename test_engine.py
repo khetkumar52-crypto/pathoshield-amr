@@ -247,6 +247,18 @@ def test_pmid_links_dedupes_and_cap_counts_unique():
     assert six.count("<a ") == 4 and "+2 more" in six, six
     assert "66666666" in six
 
+def test_dedupe_mutations_pmids_union_splits_commas():
+    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "type": "AA",
+            "phenotype": "quinolone", "drug_class": "Quinolone", "mechanism": "",
+            "pmids": "19209951,19209951", "notes": "first", "species_ref": "escherichia coli"}
+    twin = dict(base, phenotype="fluoroquinolone", pmids="19209951 24731071", notes="second")
+    out = dedupe_mutations([base, twin])
+    assert len(out) == 1
+    # the comma-separated cell must split like the space/semicolon one: the
+    # same PMID counted twice in one cell must not survive the union
+    assert out[0]["pmids"].count("19209951") == 1, out[0]["pmids"]
+    assert "24731071" in out[0]["pmids"]
+
 def test_db_complete_at_bare_pfdb(tmpdir="/tmp/r3_pftest"):
     import shutil, tempfile
     import app as appmod

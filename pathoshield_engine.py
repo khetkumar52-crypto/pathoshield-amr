@@ -1975,11 +1975,25 @@ def dedupe_mutations(muts):
             out[key]["phenotype"] = union("phenotype", ", ", mu["phenotype"])
             out[key]["drug_class"] = union("drug_class", ", ", mu.get("drug_class", ""))
             out[key]["mechanism"] = union("mechanism", ", ", mu.get("mechanism", ""))
-            pm_have = {q.strip() for q in re.split(r"[;\s]+", out[key].get("pmids", "")) if q.strip()}
-            for q in re.split(r"[;\s]+", mu.get("pmids", "")):
+            # the split must include commas: the shipped MTB rows separate
+            # PMIDs with commas ("19209951,19209951;24731071"), and a
+            # comma-glued cell merged as ONE opaque token, so the union let
+            # the same PMID through twice ("19209951,19209951" + "19209951"
+            # -> three copies in the merged export cell)
+            # rebuild the cell from the split tokens instead of gluing new ones
+            # onto the stored string: the stored cell itself can carry the same
+            # PMID twice ("19209951,19209951"), and appending kept that glue in
+            # every merged row
+            pm_have = {}
+            for q in re.split(r"[;,\s]+", out[key].get("pmids", "")):
+                q = q.strip()
+                if q:
+                    pm_have.setdefault(q, q)
+            for q in re.split(r"[;,\s]+", mu.get("pmids", "")):
+                q = q.strip()
                 if q and q not in pm_have:
-                    out[key]["pmids"] = (out[key].get("pmids", "") + " " + q).strip()
-                    pm_have.add(q)
+                    pm_have[q] = q
+            out[key]["pmids"] = " ".join(pm_have.values())
             nt = mu.get("notes", "")
             have_nt = {t.strip().lower(): t.strip() for t in out[key].get("notes", "").split(" | ")}
             if nt and nt.strip().lower() not in have_nt:
