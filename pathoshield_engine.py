@@ -2306,57 +2306,80 @@ def detect_point_mutations(genome_index, refdb):
                                 # wild-type. A non-equivalent slid window is
                                 # not a tie and never counts.
                                 _L = _ts_n - _te_p
-                                for _d in [0] + [_s for _s in (1, -1, 2, -2, 3, -3)
-                                                if abs(_s) <= _L]:
-                                    if _d > 0:
-                                        if _ts_n + _d > blocks[_i + 1][3]:
+                                # flaw 487: the slid windows are tried in two
+                                # INDEPENDENT sweeps, right then left. The old
+                                # single loop ordered the offsets 0,+1,-1,+2,...
+                                # and each direction's aborts (the gap cannot
+                                # slide that far, or the swapped bases are not
+                                # equal) ran `break`, which killed the OPPOSITE
+                                # direction's remaining offsets too. From the
+                                # left-slid gap the aligner actually picked, a
+                                # two-step tie chain died at the +1 window: the
+                                # -1 equivalence check then aborted the loop and
+                                # the +2 window carrying the published token was
+                                # never tried, so a sample carrying exactly the
+                                # published insertion read as wild-type (probed:
+                                # 3 of 3 seeds missed before, 0 after). Within
+                                # one direction the breaks stay correct: a slide
+                                # of k shares its earlier offsets' swapped-base
+                                # conditions, so a shorter slide failing dooms
+                                # every longer one.
+                                for _dir in (1, -1):
+                                    for _k in (0, 1, 2, 3):
+                                        _d = _dir * _k
+                                        if abs(_d) > _L:
                                             break
-                                        if not all(seg[_te_p + _j] == seg[_ts_n + _j]
-                                                   for _j in range(_d)):
-                                            break
-                                    elif _d < 0:
-                                        if _te_p + _d < blocks[_i][2]:
-                                            break
-                                        if not all(seg[_ts_n + _d + _j] == seg[_te_p + _d + _j]
-                                                   for _j in range(-_d)):
-                                            break
-                                    _gte, _gts = _te_p + _d, _ts_n + _d
-                                    _gq = _qe_p + _d
-                                    _ins_seq = seg[_gte:_gts].upper().replace("U", "T")
-                                    if _ins_seq not in m["res_nucs"]:
-                                        continue
-                                    _anchor = _gq - promo if codon > 0 else _gq - 1 - promo
-                                    if _anchor not in (codon - 1, codon):
-                                        continue
-                                    if mapped["strand"] == "-":
-                                        _bs = _reg_hi - _gts
-                                        _be = _reg_hi - _gte
-                                    else:
-                                        _bs = _reg_lo + _gte
-                                        _be = _reg_lo + _gts
-                                    results.append({
-                                        "species_ref": sp.replace("_", " "),
-                                        "gene": root_gene,
-                                        "codon": codon,
-                                        "change": f'{codon}ins{_ins_seq}',
-                                        "required": m.get("required", ""),
-                                        "gene_ref": m["acc"] or f"{root_gene}_wt",
-                                        "identity_pct": round(100 * mapped["identity"], 1),
-                                        "coverage_pct": round(100 * mapped["coverage"], 1),
-                                        "start": int(mapped["start"]), "end": int(mapped["end"]),
-                                        "codon_start": int(_bs), "codon_end": int(_be),
-                                        "drug_class": m["class"],
-                                        "phenotype": m["phenotype"],
-                                        "mechanism": m["mechanism"],
-                                        "pmids": m["pmids"],
-                                        "notes": m["notes"],
-                                        "contig": mapped["contig"],
-                                        "strand": mapped["strand"],
-                                        "call": "detected",
-                                    })
-                                    nucs_ins_fired += 1
-                                    _ins_fired = True
-                                    break
+                                        if _d > 0:
+                                            if _ts_n + _d > blocks[_i + 1][3]:
+                                                break
+                                            if not all(seg[_te_p + _j] == seg[_ts_n + _j]
+                                                       for _j in range(_d)):
+                                                break
+                                        elif _d < 0:
+                                            if _te_p + _d < blocks[_i][2]:
+                                                break
+                                            if not all(seg[_ts_n + _d + _j] == seg[_te_p + _d + _j]
+                                                       for _j in range(-_d)):
+                                                break
+                                        _gte, _gts = _te_p + _d, _ts_n + _d
+                                        _gq = _qe_p + _d
+                                        _ins_seq = seg[_gte:_gts].upper().replace("U", "T")
+                                        if _ins_seq not in m["res_nucs"]:
+                                            continue
+                                        _anchor = _gq - promo if codon > 0 else _gq - 1 - promo
+                                        if _anchor not in (codon - 1, codon):
+                                            continue
+                                        if mapped["strand"] == "-":
+                                            _bs = _reg_hi - _gts
+                                            _be = _reg_hi - _gte
+                                        else:
+                                            _bs = _reg_lo + _gte
+                                            _be = _reg_lo + _gts
+                                        results.append({
+                                            "species_ref": sp.replace("_", " "),
+                                            "gene": root_gene,
+                                            "codon": codon,
+                                            "change": f'{codon}ins{_ins_seq}',
+                                            "required": m.get("required", ""),
+                                            "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                            "identity_pct": round(100 * mapped["identity"], 1),
+                                            "coverage_pct": round(100 * mapped["coverage"], 1),
+                                            "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                            "codon_start": int(_bs), "codon_end": int(_be),
+                                            "drug_class": m["class"],
+                                            "phenotype": m["phenotype"],
+                                            "mechanism": m["mechanism"],
+                                            "pmids": m["pmids"],
+                                            "notes": m["notes"],
+                                            "contig": mapped["contig"],
+                                            "strand": mapped["strand"],
+                                            "call": "detected",
+                                        })
+                                        nucs_ins_fired += 1
+                                        _ins_fired = True
+                                        break
+                                    if _ins_fired:
+                                        break
                                 if _ins_fired:
                                     break
                             if _ins_fired:
@@ -3008,5 +3031,19 @@ def interpret(hits, mutations):
     mutations = sorted((_report_coords(m) for m in mutations),
                        key=lambda m: (m.get("gene", ""), m.get("codon", 0),
                                       m.get("change", "")))
+    # flaw 488: the critical list above reads DETECTED calls only, so a point
+    # mutation tied to a carbapenem phenotype (the shipped campylobacter
+    # porA/cmeA rows: Class Carbapenem, Phenotype 'Ertapenem, Meropenem')
+    # reached the amber mutation banner while the SAME carbapenem evidence
+    # arriving as an acquired gene earned the red critical banner and the
+    # plain summary's 'Stop and pay attention' line. Critical mutations join
+    # the list with a display name ('porA G56D') - a bare gene name would read
+    # as an acquired marker - and the renderers prefer the display when set.
+    crit_muts = [m for m in mutations
+                 if is_critical(m.get("gene", ""))
+                 or phenotype_names_carbapenem(m.get("phenotype"), m.get("notes"))]
+    for m in crit_muts:
+        m["display"] = f'{m["gene"]} {m.get("change", "")}'
+    crit = crit + crit_muts
     return {"detected": detected, "partial": partial, "critical": crit,
             "low_confidence": low, "by_class": lines, "mutations": mutations}

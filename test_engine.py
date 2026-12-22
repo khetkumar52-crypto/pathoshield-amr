@@ -3034,3 +3034,68 @@ if __name__ == "__main__":
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
         raise SystemExit(1)
     print("ALL PASS")
+
+
+def test_carbapenem_point_mutation_joins_critical_banner():
+    """flaw 488: interpret()'s critical list read DETECTED calls only, so a
+    point mutation tied to a carbapenem phenotype (the shipped campylobacter
+    porA/cmeA rows: Class Carbapenem, Phenotype 'Ertapenem, Meropenem') got
+    the amber mutation banner while the same carbapenem evidence arriving as
+    an acquired gene earned the red critical banner. Critical mutations join
+    the list with a display name ('porA G56D')."""
+    mut = {"gene": "porA", "change": "G56D", "codon": 56,
+           "phenotype": "Ertapenem, Meropenem", "notes": "",
+           "drug_class": "Carbapenem"}
+    plain_mut = {"gene": "gyrA", "change": "S83L", "codon": 83,
+                 "phenotype": "Ciprofloxacin", "notes": "",
+                 "drug_class": "Fluoroquinolone"}
+    rep = interpret([], [dict(mut), dict(plain_mut)])
+    crit = rep["critical"]
+    assert len(crit) == 1, crit
+    assert crit[0]["gene"] == "porA" and crit[0]["display"] == "porA G56D", crit
+    # the display annotation rides only the critical mutation (the sorted
+    # table carries the same row dict), never the plain mutation beside it
+    assert "display" not in rep["mutations"][0], rep["mutations"]
+    assert rep["mutations"][1].get("display") == "porA G56D", rep["mutations"]
+    # an acquired-gene critical call still works exactly as before
+    hit = {"call": "detected", "gene": "blaNDM-1", "allele": "blaNDM-1_1_ABC",
+           "identity_pct": 99.0, "coverage_pct": 99.0, "phenotype": "Meropenem",
+           "drug_class": "Carbapenem", "start": 0, "end": 100,
+           "contig": "c1", "strand": "+"}
+    rep2 = interpret([dict(hit)], [])
+    assert len(rep2["critical"]) == 1 and "display" not in rep2["critical"][0]
+
+
+def test_critical_mutation_drives_the_red_banner_and_txt_line():
+    """flaw 488, render side: a mutation-only report whose mutation is a
+    carbapenem marker must show the red critical verdict (and the TXT's
+    CRITICAL PRIORITY MARKERS line) naming the change, not the amber
+    mutation banner."""
+    import sys, tempfile
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    base = {"detected": [], "partial": [], "by_class": [],
+            "mutations": [], "genome_bp": 60000, "contigs": 1,
+            "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
+            "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
+            "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+            "mapped_genes": 1, "source": "probe"}
+    mut = {"gene": "porA", "change": "G56D", "codon": 56,
+           "phenotype": "Ertapenem, Meropenem", "notes": "",
+           "drug_class": "Carbapenem", "contig": "c1", "strand": "-",
+           "start": 100, "end": 102, "codon_start": 100, "codon_end": 102}
+    rep = interpret([], [dict(mut)])
+    html = appmod.render_results(dict(base, mutations=rep["mutations"],
+                                      critical=rep["critical"]))
+    assert "ps-verdict-crit" in html, html[:300]
+    assert "porA G56D" in html, html[:300]
+    # the amber mutation banner stays out: match the banner's own body text
+    # (the section heading and stylesheet always carry near-miss strings)
+    assert "in house genes" not in html, html[:300]
+    # the TXT export names the change, not a bare gene
+    with tempfile.TemporaryDirectory() as tmp:
+        p = os.path.join(tmp, "r.txt")
+        appmod._write_txt(dict(base, mutations=rep["mutations"],
+                               critical=rep["critical"]), {"species": "probe"}, p)
+        body = open(p, encoding="utf-8").read()
+    assert "CRITICAL PRIORITY MARKERS: porA G56D" in body, body[:400]
