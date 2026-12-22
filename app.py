@@ -1578,6 +1578,46 @@ def _upload_name(f):
     return os.path.basename(name)
 
 
+def _ignored_upload_note(name):
+    """flaw 487: visible note shown when the Run button screened the paste box
+    while an uploaded file was still attached. Nothing else on the page says
+    the file was skipped, so the note says it out loud and gives the one-click
+    way back (clear the paste, press Run). The file name is escaped."""
+    return ('<div class="ps-wrap"><div class="ps-card ps-error" role="status">'
+            '<div class="ps-err-title">&#9888;&#xFE0F; This run screened your pasted '
+            'FASTA, not the attached file</div>'
+            f'<p>An uploaded file ({_esc(name)}) was still attached, but this run '
+            'screened the text in the paste box. Clear the paste box and press '
+            'Run to screen the file.</p></div></div>')
+
+
+def _screen_source(f, fasta_text, species):
+    """Source precedence shared by the Run button (and available to any caller
+    that has both an upload handle and paste text). Extracted from run_either
+    so tests can reach it.
+
+    A non-empty paste box is the user's newest visible input: it wins over a
+    still-attached upload, and the report carries a visible note naming the
+    file that was skipped (flaw 487 - the old order screened the stale file
+    silently, so a user who pasted new input and pressed Run got the previous
+    file's report). An empty paste box screens the upload: the flaw 162 case,
+    where uploading a file and pressing Run had screened the empty paste box
+    instead. The upload event already screens the file on arrival, so a
+    re-screen after a species change still happens through an empty paste
+    box."""
+    if fasta_text and fasta_text.strip():
+        html, paths, secs = run_screen(fasta_text, species)
+        if f is not None:
+            html = _ignored_upload_note(_upload_name(f)) + html
+        return html, paths, secs
+    if f is not None:
+        text, err = read_upload(f)
+        if err:
+            return _error_card(err)
+        return run_screen(text, species, source_name=_upload_name(f))
+    return run_screen(fasta_text, species)
+
+
 def run_example(key):
     """One click = load the bundled example AND run the screen immediately.
     Also returns the example's species so the dropdown shows the same choice
@@ -1651,19 +1691,9 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         timer = gr.Textbox(label="Runtime", interactive=False, scale=1)
         downloads = Downloads(label="Download report (JSON + CSV + summary TXT)", interactive=False)
     outputs = [out_html, downloads, timer]
-    def run_either(f, fasta_text, species):
-        """The Run button screens the uploaded file when one is present and the
-        paste box otherwise; before this, uploading a file and then pressing Run
-        screened the empty paste box instead of the upload. Note the upload
-        event already ran a screen, so Run re-screens the same file on purpose:
-        the user may have changed the species dropdown since the upload."""
-        if f is not None:
-            text, err = read_upload(f)
-            if err:
-                return _error_card(err)
-            return run_screen(text, species, source_name=_upload_name(f))
-        return run_screen(fasta_text, species)
-    btn.click(run_either, inputs=[file_in, text_in, species_in], outputs=outputs)
+    # flaw 487: the precedence lives in the module-level _screen_source, so
+    # tests can reach it; see there for the paste-over-upload order
+    btn.click(_screen_source, inputs=[file_in, text_in, species_in], outputs=outputs)
     try:
         demo.queue(max_size=QUEUE_MAX)
     except Exception as qe:

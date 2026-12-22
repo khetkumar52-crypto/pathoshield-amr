@@ -2925,6 +2925,91 @@ def test_rescue_trigger_never_merges_two_contigs():
     assert stats["families_rescued"] == 0, stats
 
 
+
+
+def test_pointfinder_ins_row_survives_two_step_tie_chain():
+    """flaw 487 regression: the slid-window retry ordered its offsets
+    0,+1,-1,+2,-2,+3,-3 in ONE loop and each direction's aborts ran `break`,
+    which killed the OPPOSITE direction's remaining offsets too. From the
+    left-slid gap the aligner actually picks when the insertion sits in a
+    two-step tie chain, the +1 window fails the token match, the -1 window
+    is not a tie so its equivalence check aborts the loop, and the +2 window
+    that carries the published token is never tried: a sample carrying
+    exactly the published insertion read as wild-type. The retry now sweeps
+    the right offsets fully, then the left ones, each direction aborting on
+    its own conditions."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+    rng = random.Random(0)
+    wt = "".join(rng.choice("ACGT") for _ in range(300))
+    # two-step left tie chain into the straight gap: wt[149]='T' (the last
+    # inserted base) and wt[148]='A' (the second-to-last); wt[147] must NOT
+    # be 'G' or the chain reaches the straight gap and d=0 fires directly
+    wt = wt[:147] + ("C" if wt[147] == "G" else wt[147]) + "AT" + wt[150:]
+    assert wt[147] != "G" and wt[148] == "A" and wt[149] == "T"
+    sample = wt[:150] + "GAT" + wt[150:]
+    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 150, "ins": True,
+           "res_nucs": ["GAT"], "type": "NUC", "class": "quinolone",
+           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
+           "required": ""}
+    refdb = types.SimpleNamespace(
+        species_tables={"test_species": {"acrA": wt}},
+        mutation_tables={"test_species": [row]},
+        pf_species_requested=["test_species"], pf_tables_missing=[],
+        pf_rows_skipped=0, pf_multi_record_genes=0,
+        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    plus = "AACGT" * 30 + sample + "TTGCA" * 30
+    res, mapped, stats = detect_point_mutations(
+        GenomeIndex([("plus_gen", plus)]), refdb)
+    assert len(res) == 1, (res, stats)
+    h = res[0]
+    assert h["change"] == "150insGAT", h
+    # the fired window is the published one, not a slid rotation
+    assert plus[h["codon_start"]:h["codon_end"]] == "GAT", h
+    assert stats["nucs_ins_fired"] == 1, stats
+
+
+def test_run_button_prefers_fresh_paste_and_names_skipped_file():
+    """flaw 487: with a file attached AND a non-empty paste box, the old order
+    screened the uploaded file and said nothing - a user who pasted new input
+    and pressed Run got the previous file's report with no hint their paste
+    was ignored. The paste is the newest visible input: it is screened, and a
+    visible note names the file that was skipped."""
+    import os, sys, types, tempfile
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    calls = []
+
+    def fake_screen(text, species, source_name=None, progress=None):
+        calls.append((text, species, source_name))
+        return "<REPORT>", None, ""
+
+    orig = appmod.run_screen
+    appmod.run_screen = fake_screen
+    try:
+        tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".fasta", delete=False,
+                                          encoding="utf-8")
+        tmp.write(">uploaded\nACGTACGTAC")
+        tmp.close()
+        # file + paste: the paste screens, the note names the skipped file
+        html, paths, secs = appmod._screen_source(tmp.name, ">pasted\nACGTACGT", "")
+        assert calls == [(">pasted\nACGTACGT", "", None)], calls
+        assert "not the attached file" in html, html
+        assert os.path.basename(tmp.name) in html, html
+        # empty paste box: the upload wins (flaw 162's case), no note
+        calls.clear()
+        html2, _, _ = appmod._screen_source(tmp.name, "", "")
+        assert calls == [(">uploaded\nACGTACGTAC", "", os.path.basename(tmp.name))], calls
+        assert "not the attached file" not in html2
+        # no file at all: the paste screens as before, no note
+        calls.clear()
+        appmod._screen_source(None, ">pasted\nACGTACGT", "")
+        assert calls == [(">pasted\nACGTACGT", "", None)], calls
+        os.unlink(tmp.name)
+    finally:
+        appmod.run_screen = orig
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
