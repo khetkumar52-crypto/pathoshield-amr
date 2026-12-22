@@ -247,6 +247,29 @@ def test_pmid_links_dedupes_and_cap_counts_unique():
     assert six.count("<a ") == 4 and "+2 more" in six, six
     assert "66666666" in six
 
+def test_run_screen_logs_unexpected_read_errors():
+    import sys, io, contextlib
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    # flaw 464: an unexpected exception inside read_fasta must reach the
+    # console log, not vanish behind the generic parse card
+    orig = appmod.read_fasta
+    def boom(*a, **k):
+        raise RuntimeError("kaboom at /tmp/secret/x.py:42")
+    appmod.read_fasta = boom
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            html, paths, secs = appmod.run_screen(">c1\n" + "ATCG" * 200, "")
+    finally:
+        appmod.read_fasta = orig
+    log = buf.getvalue()
+    assert "sequence parse error" in log, log
+    assert "RuntimeError: kaboom" in log, log
+    assert "<path>" in log            # the workspace path never leaks into the log verbatim
+    assert "/tmp/secret/x.py" not in log, log
+    assert "could not be parsed" in html
+
 def test_render_results_zero_mapped_genes_not_susceptible():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

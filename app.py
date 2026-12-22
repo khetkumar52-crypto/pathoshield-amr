@@ -628,7 +628,14 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
                            "Try a smaller plasmid or contig subset first.")
     except ValueError as e:
         return _error_card(str(e))
-    except Exception:
+    except Exception as e:
+        # flaw 464: the generic parse card used to swallow the real exception
+        # with no log line, so a genuine bug inside read_fasta presented as
+        # "is it plain FASTA text?" and left the Space log empty while the
+        # database guard right below prints its own failures
+        brief = re.sub(r"(?<!\w)/(?:[\w.\-]+/)+[\w.\-]+", "<path>",
+                       f"{type(e).__name__}: {e}")
+        print(f"[PathoShield] sequence parse error: {brief}")
         return _error_card("The sequence text could not be parsed. Is it plain FASTA text?")
     if not contigs:
         return _error_card(
