@@ -1410,7 +1410,20 @@ def render_results(r):
                     if scan.get("copies_capped") else "")
                  + (f"; {scan.get('required_gene_missing_skipped', 0)} conditional gene call(s) dropped "
                     "(their phenotype row requires a companion gene that did not fire)"
-                    if scan.get("required_gene_missing_skipped") else "") + "; "
+                    if scan.get("required_gene_missing_skipped") else "")
+                 # flaw 498: the machinery note never mentioned the spaced-seed
+                 # rescue pass at all, so a report could neither show that
+                 # families were rescued (their exact seeds alone never reach
+                 # the trigger) nor warn that on a genome past the rescue
+                 # budget the pass was skipped entirely and divergent alleles
+                 # below the exact-seed trigger were not rescued
+                 + (f"; {scan.get('families_rescued', 0)} gene family(ies) needed the "
+                    "spaced-seed rescue pass (their exact seeds alone never reach the trigger)"
+                    if scan.get("families_rescued") else "")
+                 + ("; genome is past the rescue budget, so the spaced-seed rescue pass "
+                    "was SKIPPED and divergent alleles whose exact seeds never reach the "
+                    "trigger were not rescued"
+                    if scan.get("masked_rescue_skipped_genome") else "") + "; "
                  + f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
                  + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
                     if r.get("contigs_too_short_to_index") else "")
