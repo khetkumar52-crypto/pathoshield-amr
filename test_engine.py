@@ -2620,7 +2620,10 @@ def test_required_gene_gate_rejects_lowconfidence_companion():
     the page presents as 'not a call') satisfied the gate and unlocked a full
     conditional resistance call. A genome with intact NarA plus a 100 bp
     perfect-identity NarB fragment must NOT fire the conditional NarA call;
-    a partial companion (real presence on a fragmented assembly) still does."""
+    a partial companion (real presence on a fragmented assembly) still does.
+    flaw 498-B fixpoint note: the low-confidence NarB row is exempt from the
+    gate in every pass, so the cascade ends with ONE skip (the NarA claim),
+    while the NarB look-alike row stays in the output as shown-but-not-a-call."""
     import tempfile, random
     random.seed(479)
     nara = "".join(random.choice("ACGT") for _ in range(660))
@@ -2641,6 +2644,14 @@ def test_required_gene_gate_rejects_lowconfidence_companion():
         gi = GenomeIndex([("c1", junk + nara + junk + narb[:100] + junk)])
         hits, stats = detect_alleles(gi, r)
         assert "NarA" not in {h["gene"] for h in hits}, hits
+        # flaw 498-B fixpoint: the NarA row drops in the first pass (NarB
+        # never fired), and the rebuild removes NarA from the fired set. The
+        # NarB look-alike row survives anyway: low-confidence rows are exempt
+        # from the gate in every pass (the page presents them as 'not a call',
+        # and the table promises to SHOW them, so the shrinking fired set must
+        # not retroactively strip them - probed: re-gating them re-dropped the
+        # NarB row and double-counted the skip), so the cascade settles with
+        # exactly one skipped row: the NarA claim itself.
         assert stats["required_gene_missing_skipped"] == 1, stats
         # a PARTIAL companion is real presence: ~70% coverage at full identity
         gi2 = GenomeIndex([("c1", junk + nara + junk + narb[:462] + junk)])
@@ -3665,6 +3676,105 @@ def test_required_gene_gate_runs_after_loci_dedupe():
         hits2, stats2 = detect_alleles(gi2, r)
         assert "zgene" in {h["gene"] for h in hits2}, hits2
         assert stats2["required_gene_missing_skipped"] == 0, stats2
+
+
+def test_required_gate_drops_dependents_of_dropped_companions():
+    """flaw 498-B regression: the Required_gene gate ran ONE pass over the
+    dedupe survivors, so a companion the gate ITSELF dropped still vouched
+    for other rows. With A requiring B, B requiring C and C absent from the
+    genome, B died for its own unmet requirement yet stayed in the fired
+    set, so A's conditional call (conditioned on exactly that B) survived on
+    a call the report refuses to ship - the same "not a call the report
+    asserts" violation flaw 479 fixed for low-confidence companions, one
+    gate level deeper. The gate now filters to a fixpoint: after any drop,
+    the fired set is rebuilt from the survivors and the pass runs again. A
+    mutual pair (GeneD/GeneE below, like the shipped mef(C)<->mph(G) and
+    NarA<->NarB rows) never drops in the first pass, so co-required rows
+    keep satisfying each other exactly as before."""
+    import tempfile, random
+    random.seed(498)
+    seqs = ["".join(random.choice("ACGT") for _ in range(660)) for _ in range(5)]
+    ga, gb, gc, gd, ge = seqs
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
+            fh.write("GeneA_1_ACC\tIonophores\tTestdrugA\tEfflux\t1\tnote\tGeneB_1_ACC\n")
+            fh.write("GeneB_1_ACC\tIonophores\tTestdrugB\tEfflux\t1\tnote\tGeneC_1_ACC\n")
+            fh.write("GeneC_1_ACC\tIonophores\tTestdrugC\tEfflux\t1\tnote\t\n")
+            fh.write("GeneD_1_ACC\tIonophores\tTestdrugD\tEfflux\t1\tnote\tGeneE_1_ACC\n")
+            fh.write("GeneE_1_ACC\tIonophores\tTestdrugE\tEfflux\t1\tnote\tGeneD_1_ACC\n")
+        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
+            for name, s in (("GeneA_1_ACC", ga), ("GeneB_1_ACC", gb), ("GeneC_1_ACC", gc),
+                            ("GeneD_1_ACC", gd), ("GeneE_1_ACC", ge)):
+                fh.write(">" + name + "\n" + s + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+        flank = "ACGT" * 40
+        # chain genome: A and B present, C (B's own requirement) absent, plus
+        # the mutual D/E pair. B must die for its own unmet requirement, and
+        # A - whose requirement is exactly that B - must die with it. The
+        # mutual pair keeps firing.
+        gi1 = GenomeIndex([("c1", flank + ga + flank + gb + flank + gd + flank + ge + flank)])
+        hits1, stats1 = detect_alleles(gi1, r)
+        got1 = {h["gene"] for h in hits1}
+        assert got1 == {"GeneD", "GeneE"}, got1
+        assert stats1["required_gene_missing_skipped"] == 2, stats1
+        # chain complete: every requirement is met, every call fires
+        gi2 = GenomeIndex([("c1", flank + ga + flank + gb + flank + gc
+                            + flank + gd + flank + ge + flank)])
+        hits2, stats2 = detect_alleles(gi2, r)
+        assert {"GeneA", "GeneB", "GeneC", "GeneD", "GeneE"} <= {h["gene"] for h in hits2}, hits2
+        assert stats2["required_gene_missing_skipped"] == 0, stats2
+
+
+def test_required_gate_point_side_drops_dependents():
+    """flaw 498-B, PointFinder side: the Required-mutation filter built its
+    fired set from EVERY call before dropping the rows whose own requirement
+    was unmet, so a companion dying for its own unmet requirement still
+    vouched for another row's claim. Chain S10A -> requires S20G -> requires
+    S30N (absent): S20G dies, yet S10A fired on it. Same fixpoint as the
+    acquired-gene side."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        sp = os.path.join(td, "test_species")
+        os.makedirs(sp)
+        filler = "GCT" * 100          # alanine codons, frame clean
+        wt = list(filler)
+        for codon in (10, 20, 30):
+            wt[(codon - 1) * 3:(codon - 1) * 3 + 3] = list("TCT")   # serine
+        wt = "".join(wt)
+        open(os.path.join(sp, "testgene.fsa"), "w").write(">testgene\n" + wt + "\n")
+        pheno = ("Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\t"
+                 "Res_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired mutation\n"
+                 "testgene_1_AC1\tAA\tS10A\t10\tA\tS\tA\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S20G\n"
+                 "testgene_1_AC1\tAA\tS20G\t20\tA\tS\tG\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S30N\n"
+                 "testgene_1_AC1\tAA\tS30N\t30\tA\tS\tN\tAminoglycoside\tAmikacin\t1\ttest\t\n")
+        open(os.path.join(sp, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
+        db = ReferenceDB("refdb", td, pointfinder_species=("test_species",))
+        import random
+        random.seed(498)
+
+        def run(muts_at):
+            seq = list(wt)
+            for codon, new_codon in muts_at:
+                seq[(codon - 1) * 3:(codon - 1) * 3 + 3] = list(new_codon)
+            genome = "".join(random.choice("ACGT") for _ in range(20000)) \
+                + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
+            gi = GenomeIndex([("c1", genome)])
+            muts, _mapped, stats = detect_point_mutations(gi, db)
+            return muts, stats
+
+        # S10A + S20G present, S30N absent: S20G dies for its own unmet
+        # requirement and S10A must die with it
+        muts, stats = run([(10, "GCT"), (20, "GGT")])
+        assert muts == [], muts
+        assert stats["required_companion_missing_skipped"] == 2, stats
+        # chain complete: all three fire, nothing skipped
+        muts2, stats2 = run([(10, "GCT"), (20, "GGT"), (30, "AAT")])
+        got = {(m["gene"], m["change"]) for m in muts2}
+        assert got == {("testgene", "S10A"), ("testgene", "S20G"), ("testgene", "S30N")}, muts2
+        assert stats2["required_companion_missing_skipped"] == 0, stats2
 
 
 if __name__ == "__main__":

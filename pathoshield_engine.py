@@ -1911,31 +1911,67 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # from the calls that survive it, then apply the gate.
     hits.sort(key=lambda h: (h["contig"], h["start"]))
     kept, loci_deduped = _dedupe_loci(hits)
-    fired_names = set()
-    for _h in kept:
-        # flaw 479: the companion must be a call the report itself asserts.
-        # The old set took EVERY hit, so a low-confidence look-alike (below
-        # both reporting floors, which the page presents as 'not a call')
-        # satisfied the Required_gene gate and unlocked a full resistance
-        # claim on evidence the report refuses to call: a genome carrying
-        # intact NarA plus a 100 bp perfect-identity NarB fragment fired the
-        # conditional NarA call. A partial companion still satisfies: the
-        # table conditions on the gene being PRESENT, and a truncated but
-        # >=MIN_IDENTITY hit is presence on a fragmented assembly.
-        if _h["call"] not in ("detected", "partial"):
-            continue
-        fired_names.add(re.sub(r"\s+", "", _h["gene"]))
-        fired_names.add(re.sub(r"\s+", "", _h["allele"]))
+
+    def _fired_names_from(rows):
+        names = set()
+        for _h in rows:
+            # flaw 479: the companion must be a call the report itself asserts.
+            # The old set took EVERY hit, so a low-confidence look-alike (below
+            # both reporting floors, which the page presents as 'not a call')
+            # satisfied the Required_gene gate and unlocked a full resistance
+            # claim on evidence the report refuses to call: a genome carrying
+            # intact NarA plus a 100 bp perfect-identity NarB fragment fired the
+            # conditional NarA call. A partial companion still satisfies: the
+            # table conditions on the gene being PRESENT, and a truncated but
+            # >=MIN_IDENTITY hit is presence on a fragmented assembly.
+            if _h["call"] not in ("detected", "partial"):
+                continue
+            names.add(re.sub(r"\s+", "", _h["gene"]))
+            names.add(re.sub(r"\s+", "", _h["allele"]))
+        return names
+
     # families is refdb.family_index.items(): (family name, record) tuples
     known_fams = {str(f[0]).lower() for f in families}
-    kept_req, required_gene_missing_skipped = [], 0
-    for _h in kept:
-        if _h["required_gene"] and not _required_gene_satisfied(
-                _h["required_gene"], fired_names, known_fams, refdb):
-            required_gene_missing_skipped += 1
-            continue
-        kept_req.append(_h)
-    kept = kept_req
+    fired_names = _fired_names_from(kept)
+    required_gene_missing_skipped = 0
+    # flaw 498-B: one filter pass over the dedupe survivors still let a
+    # companion the gate ITSELF was dropping vouch for other rows: with A
+    # requiring B, B requiring C and C absent, B died for its own unmet
+    # requirement yet stayed in the fired set, so A's claim (conditioned on
+    # exactly that B) survived on a call the report refuses to ship - the
+    # same "not a call the report asserts" violation flaw 479 fixed for
+    # low-confidence companions, one gate level deeper. Filter to a FIXPOINT:
+    # after any drop, rebuild the fired set from the survivors and filter
+    # again. The rebuild only shrinks the set, so the loop is monotone and
+    # terminates; a mutual pair (mef(C)<->mph(G), NarA<->NarB) never drops in
+    # the first pass because each member is in the prebuilt set, so the
+    # shipped co-required rows keep satisfying each other exactly as before.
+    while True:
+        kept_req = []
+        _dropped = 0
+        for _h in kept:
+            # the gate polices CLAIMS, and a low-confidence row asserts
+            # nothing (the page presents it as 'not a call', the table's own
+            # promise is "shown only so nothing is hidden"), so it is exempt
+            # from gating and from re-gating in later passes: otherwise the
+            # shrinking fired set retroactively stripped look-alikes the
+            # report promised to show, and the low-confidence-companion
+            # regression's NarB row re-dropped in the second pass and
+            # double-counted the skip (probed: required_gene_missing_skipped
+            # read 2 instead of 1).
+            if _h["call"] not in ("detected", "partial"):
+                kept_req.append(_h)
+                continue
+            if _h["required_gene"] and not _required_gene_satisfied(
+                    _h["required_gene"], fired_names, known_fams, refdb):
+                required_gene_missing_skipped += 1
+                _dropped += 1
+                continue
+            kept_req.append(_h)
+        if not _dropped:
+            break
+        kept = kept_req
+        fired_names = _fired_names_from(kept)
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
              "genome_bp_indexed": int(genome_index.total_bp),
@@ -2845,15 +2881,29 @@ def detect_point_mutations(genome_index, refdb):
     # keeps its resistance claim only when a companion actually fired. The
     # fired set is computed from EVERY call (conditional ones included), so
     # G81D+D82G satisfies each other's requirement while G81D alone does not.
-    fired_changes = {(r["gene"], r["change"]) for r in results}
-    _kept_results = []
-    for _r in results:
-        _req = _r.pop("required", "")
-        if _required_satisfied(_req, fired_changes):
-            _kept_results.append(_r)
-        else:
-            required_companion_missing_skipped += 1
-    results = _kept_results
+    # flaw 498-B: the old single pass also let a companion this very filter
+    # was dropping vouch for OTHER rows (A requires B, B requires C, C absent:
+    # B dies for its own unmet requirement yet still satisfies A's gate). The
+    # filter now runs to a FIXPOINT: after any drop, rebuild the fired set
+    # from the surviving rows and filter again; the set only shrinks, so the
+    # loop terminates, and the mutual G81D+D82G case never drops in the first
+    # pass, so it keeps satisfying itself exactly as before.
+    _rows = [(_r, _r.pop("required", "")) for _r in results]
+    fired_changes = {(r["gene"], r["change"]) for r, _ in _rows}
+    while True:
+        _next_rows = []
+        _dropped = 0
+        for _r, _req in _rows:
+            if _required_satisfied(_req, fired_changes):
+                _next_rows.append((_r, _req))
+            else:
+                required_companion_missing_skipped += 1
+                _dropped += 1
+        if not _dropped:
+            break
+        _rows = _next_rows
+        fired_changes = {(r["gene"], r["change"]) for r, _ in _rows}
+    results = [r for r, _ in _rows]
 
     point_stats = {
         # dedupe_mutations later collapses repeated (gene, codon, change) rows
