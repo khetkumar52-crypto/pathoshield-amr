@@ -666,7 +666,27 @@ class ReferenceDB:
                     # not use).
                     acc_cell = str(row.get("Gene_accession", "")).strip()
                     if acc_cell.startswith("#"):
-                        continue
+                        # flaw 493, refined (flaw 493-B): a '#' row is a
+                        # table comment ONLY when it carries no allele
+                        # structure. The shipped PointFinder tables also
+                        # write REAL extended-annotation rows with a '#'
+                        # prefix (MTB #rrs_1_CP054014.1 / #embB_1_LR027516.1,
+                        # enterococcus #pbp5_1_AAK43724.1, gonorrhoeae
+                        # #penA_1_AB727726.1): '#' + a gene_alleleNo_accession
+                        # token is a real row (the flaw 431 contract), while
+                        # '#' + anything else (# Indels, #Indels, the repeated
+                        # #Gene_accession header, a prose comment with
+                        # spaces) is a comment. Only a comment is skipped
+                        # here, and it must not inflate pf_rows_skipped (that
+                        # counter means real resistance rows the table
+                        # carries but the loader could not use). A '#' row
+                        # WITH allele structure falls through to the same
+                        # type/letter checks every real row passes.
+                        body = acc_cell[1:].strip()
+                        parts = [p for p in body.split("_") if p]
+                        if not (len(parts) >= 3
+                                and any(c.isdigit() for c in parts[-1])):
+                            continue
                     # strip() on every compared field: a table re-exported from
                     # Excel carries stray spaces ("AA ", " S"), and comparing the
                     # raw cell silently dropped the whole row as pf_rows_skipped,

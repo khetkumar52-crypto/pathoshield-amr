@@ -3561,9 +3561,10 @@ def test_required_gene_gate_accepts_other_allele_of_family():
     family check above it was not. The gate now accepts the exact token
     case-insensitively and any fired allele of the token's family."""
     import types as _types
+    from pathoshield_engine import _required_gene_satisfied
 
     fake = _types.SimpleNamespace(
-        parse_allele_name=lambda h: ReferenceDB.parse_allele_name(None, h))
+        parse_allele_name=lambda h: ReferenceDB.parse_allele_name(h))
     known = {"nara", "narb", "mef(c)"}
     # a different allele of the required family satisfies the gate
     assert _required_gene_satisfied("NarA_1_MN590304",
