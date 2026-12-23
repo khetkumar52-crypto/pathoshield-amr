@@ -3511,6 +3511,115 @@ def test_pointfinder_nuc_ins_row_survives_deep_tie_chain():
     hits3 = [h["change"] for h in res3 if h["change"].endswith("ins" + TOKEN)]
     assert hits3 == ["60insAGCGGC"], (hits3, stats3)
     assert stats3["nucs_ins_fired"] == 1, stats3
+def test_pointfinder_comment_rows_never_load():
+    """flaw 493 regression: pandas got no comment filter, so a '#' row was a
+    DATA row. The shipped tables carry three comment rows and each survived
+    only by luck - its fields happened to fail the validation checks. A
+    rebuilt table whose comment row holds a valid TypeGene and clean
+    single-base cells would load a phantom mutation row. '#' rows must be
+    skipped deliberately and must not inflate pf_rows_skipped."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        sp = os.path.join(td, "test_species")
+        os.makedirs(sp)
+        wt = ">testgene\n" + ("ACGT" * 80) + "\n"
+        open(os.path.join(sp, "testgene.fsa"), "w").write(wt)
+        pheno = ("Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\t"
+                 "Res_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\n"
+                 "#this comment row carries VALID-looking data\tAA\tS70N\t70\tA\tA\tG\t"
+                 "Aminoglycoside\tAmikacin\t123\ttest\n"
+                 "testgene_1_AC1\tAA\tS70N\t70\tA\tA\tG\tAminoglycoside\tAmikacin\t123\ttest\n")
+        open(os.path.join(sp, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
+        db = ReferenceDB("refdb", td, pointfinder_species=("test_species",))
+        muts = db.mutation_tables.get("test_species", [])
+        assert len(muts) == 1, muts
+        assert muts[0]["gene"] == "testgene", muts
+        assert db.pf_rows_skipped == 0, db.pf_rows_skipped
+
+def test_resfinder_phenotype_comment_rows_never_load():
+    """flaw 493, ResFinder side: a '#' row in phenotypes.txt is a table
+    comment, not a phenotype row with a broken key - it must not load as a
+    phantom entry keyed by its comment string."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "testgene.fsa"), "w").write(
+            ">testgene_1_AC1\n" + ("ACGT" * 70) + "\n")
+        pheno = ("Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\n"
+                 "#comment row with valid-looking cells\tAminoglycoside\tAmikacin\t123\ttest\n"
+                 "testgene_1_AC1\tAminoglycoside\tAmikacin\t123\ttest\n")
+        open(os.path.join(td, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
+        db = ReferenceDB(td, "pfdb", pointfinder_species=())
+        assert list(db.phenotypes) == ["testgene_1_AC1"], list(db.phenotypes)
+
+def test_required_gene_gate_accepts_other_allele_of_family():
+    """flaw 496 regression: the Required_gene gate compared the token against
+    the fired names byte for byte. The shipped table writes the companion as
+    ONE specific record (the NarA/NarB rows cite NarA_1_MN590304), so a
+    genome carrying a DIFFERENT allele of that same gene fired no exact
+    match and the conditional call was dropped even though the companion
+    gene is present. Also: the exact compare was case-sensitive while the
+    family check above it was not. The gate now accepts the exact token
+    case-insensitively and any fired allele of the token's family."""
+    import types as _types
+
+    fake = _types.SimpleNamespace(
+        parse_allele_name=lambda h: ReferenceDB.parse_allele_name(None, h))
+    known = {"nara", "narb", "mef(c)"}
+    # a different allele of the required family satisfies the gate
+    assert _required_gene_satisfied("NarA_1_MN590304",
+                                    {"NarA_2_ABC123", "NarA"}, known, fake)
+    # case-insensitive on both sides
+    assert _required_gene_satisfied("nara_1_mn590304",
+                                    {"NarA_1_MN590304", "NarA"}, known, fake)
+    assert _required_gene_satisfied("NarA_1_MN590304",
+                                    {"nara_2_abc123", "NarA"}, known, fake)
+    # a gene-name token still matches the fired gene
+    assert _required_gene_satisfied("mef(C )",
+                                    {"mef(C)_1_KU647683", "mef(C)"}, known, fake)
+    # the wrong family still fails the gate
+    assert not _required_gene_satisfied(
+        "NarA_1_MN590304", {"NarB_1_MN590304", "NarB"}, known, fake)
+    # an uncheckable token (no such family) stays met
+    assert _required_gene_satisfied("Chromosomal", set(), known, fake)
+
+
+def test_required_gene_gate_other_allele_end_to_end():
+    """flaw 496 end to end: the phenotypes table cites NarA_1_MN590304 as
+    the companion; the genome carries NarA_2_XXX999 instead. Both conditional
+    calls must fire (the companion gene is present) and nothing is dropped."""
+    import tempfile, random
+    random.seed(496)
+    nara1 = "".join(random.choice("ACGT") for _ in range(660))
+    # a second allele of the same family: same gene, distinct sequence
+    muts = list(nara1)
+    for i in random.sample(range(660), 40):
+        muts[i] = random.choice("ACGT")
+    nara2 = "".join(muts)
+    narb = "".join(random.choice("ACGT") for _ in range(660))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
+            fh.write("NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
+            fh.write("NarA_2_XXX999\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
+            fh.write("NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n")
+        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
+            fh.write(">NarA_1_MN590304\n" + nara1 + "\n")
+            fh.write(">NarA_2_XXX999\n" + nara2 + "\n")
+            fh.write(">NarB_1_MN590304\n" + narb + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+        flank = "".join(random.choice("ACGT") for _ in range(200))
+        # the genome carries ONLY the NarA_2 allele plus NarB: the row that
+        # cites NarA_1_MN590304 must still fire
+        gi = GenomeIndex([("c1", flank + nara2 + flank + narb + flank)])
+        hits, stats = detect_alleles(gi, r)
+        genes = {h["gene"]: h["call"] for h in hits}
+        assert genes.get("NarA") in ("detected", "partial"), (genes, stats)
+        assert genes.get("NarB") in ("detected", "partial"), (genes, stats)
+        assert stats["required_gene_missing_skipped"] == 0, stats
+        assert stats["loci_deduped"] >= 0
+
 
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")

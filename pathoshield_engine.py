@@ -108,7 +108,32 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     except Exception:
         fam = tok
     if fam and fam.lower() in known_fams:
-        return tok in fired_names
+        # flaw 496: the old line compared the token against the fired names
+        # EXACTLY, byte for byte, and the shipped table writes the companion
+        # as one specific record (the NarA/NarB rows cite NarA_1_MN590304).
+        # A genome carrying a DIFFERENT allele of the same gene fired no
+        # exact match, so the conditional call was dropped though the
+        # companion gene is present: the requirement is the gene, not that
+        # one accession. Two corrections:
+        #   - the fired gate is case-insensitive end to end (the family
+        #     check above already is; the exact compare was not, so a
+        #     rebuilt table writing "NARA_1_..." failed against the
+        #     canonical "NarA_1_..." call and silently dropped the row);
+        #   - when the exact token is absent, ANY fired allele whose
+        #     family parses to the token's family satisfies the gate.
+        fired_norm = {re.sub(r"\s+", "", n).lower() for n in fired_names}
+        if tok.lower() in fired_norm:
+            return True
+        fam_l = fam.lower()
+        for n in fired_names:
+            n2 = re.sub(r"\s+", "", n)
+            try:
+                pf = refdb.parse_allele_name(n2)[0]
+            except Exception:
+                pf = n2
+            if pf and pf.lower() == fam_l:
+                return True
+        return False
     return True
 
 
@@ -460,6 +485,11 @@ class ReferenceDB:
             if not acc_key:
                 n_pheno_rows_blank_key += 1
                 continue          # an empty key would be hit by every unmapped lookup
+            if acc_key.startswith("#"):
+                # flaw 493, ResFinder side: a '#' row is a table comment, not
+                # a phenotype row with a broken key - it must not load as a
+                # phantom entry (and must not read as a skipped resistance row)
+                continue
             if acc_key in self.phenotypes:
                 n_pheno_rows_dup_key += 1   # a duplicate key silently overwrote itself
             self.phenotypes[acc_key] = {
@@ -620,6 +650,23 @@ class ReferenceDB:
                         f"{', '.join(sorted(missing_pf))}; the bundled PointFinder "
                         "phenotype table looks wrong or replaced.")
                 for _, row in pf.iterrows():
+                    # flaw 493: pandas gets no comment filter, so a
+                    # '#' row is a DATA row. The shipped tables carry three
+                    # (the escherichia '# Indels' marker, the MTB mid-table
+                    # section header, a repeated gonorrhoeae header) and each
+                    # survives only by LUCK - its fields happen to fail the
+                    # type/letter checks below. A rebuilt table whose comment
+                    # row holds a valid TypeGene ('AA'/'NUC') and clean
+                    # single-base Ref/Res cells would load as a phantom
+                    # mutation row with a gene name parsed out of the comment
+                    # string - a phantom resistance call. '#' rows are
+                    # comments: skip them deliberately, and do not let them
+                    # inflate pf_rows_skipped (that counter means real
+                    # resistance rows the table carries but the loader could
+                    # not use).
+                    acc_cell = str(row.get("Gene_accession", "")).strip()
+                    if acc_cell.startswith("#"):
+                        continue
                     # strip() on every compared field: a table re-exported from
                     # Excel carries stray spaces ("AA ", " S"), and comparing the
                     # raw cell silently dropped the whole row as pf_rows_skipped,
