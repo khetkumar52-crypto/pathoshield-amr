@@ -692,6 +692,43 @@ def test_pointfinder_promoter_del_alts_only_file_loads():
 
 
 
+def test_pointfinder_negative_codon_on_nonpromoter_gene_flags():
+    """flaw 502 regression: a NUC row whose Codon_pos is NEGATIVE
+    (promoter-relative numbering) on a gene whose wild-type record carries NO
+    promoter segment loaded fine, the scan folded it into the zero-codon
+    bucket (which nothing in the report reads), and the load-time verifier
+    skipped it with a bare `continue` - a table-vs-reference contradiction
+    that named a base the engine can never read vanished without a trace.
+    The shipped tables only carry negative positions on promoter genes
+    (mtrC/macAB/ahpC/embA), so a negative position on a plain gene is the
+    same class of broken table the ref-mismatch and out-of-range checks
+    flag loudly."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
+            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            # the contradiction: promoter-relative -48 on a PLAIN gene
+            fh.write("NUC\tA\t\t-48\trpoB_1_X1\tT\tRifamycin\tres\t1\tx\t\n")
+            # in-range positive control: a wrong ref base at a VALID position
+            # keeps landing in the mismatch list, not the out-of-range one
+            fh.write("NUC\tT\t\t5\trpoB_1_X1\tG\tRifamycin\tres\t2\tx\t\n")
+        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
+            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    assert len(r.pf_codon_out_of_range) == 1, r.pf_codon_out_of_range
+    entry = r.pf_codon_out_of_range[0]
+    assert "codon -48" in entry and "no promoter segment" in entry, entry
+
+
 def test_pointfinder_out_of_range_codon_rows_surface():
     """flaw 495 regression: a mutation row whose codon number points outside
     the wild-type record entirely used to be silently skipped by BOTH load-time

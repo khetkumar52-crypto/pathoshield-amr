@@ -1155,8 +1155,22 @@ class ReferenceDB:
                 promo_len = int(m_promo.group(1)) if m_promo else 0
                 for m in rows_g:
                     codon = m["codon"]
-                    if codon == 0 or (codon < 0 and promo_len == 0):
-                        # rows the point scan never reads: skip verifying them
+                    if codon == 0:
+                        # codon 0 is meaningless in every frame and the loader
+                        # now rejects it: nothing to verify
+                        continue
+                    if codon < 0 and promo_len == 0:
+                        # flaw 502: a NEGATIVE position is promoter-relative
+                        # numbering; on a gene whose wild-type record carries
+                        # no promoter segment it names a base the scan can
+                        # never read (the scan folds it into the zero-codon
+                        # bucket and moves on). That is the same
+                        # table-vs-reference contradiction as the mismatches
+                        # this loop surfaces - flag it, never verify silently.
+                        self.pf_codon_out_of_range.append(
+                            f"{sp}/{gene} codon {codon} is promoter-relative "
+                            "but the wild-type record carries no promoter "
+                            "segment, so the scan never reads it")
                         continue
                     wt_pos = promo_len + codon - 1 if codon > 0 else promo_len + codon
                     if not (0 <= wt_pos < len(seq_g)):

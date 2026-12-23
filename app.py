@@ -1527,6 +1527,12 @@ def render_results(r):
                             if pst.get('aa_ref_mismatch_detail') else "")
                          + "; a sample matching the wild-type codon there reads as wild-type."
                          if pst.get('aa_ref_mismatch_rows') else "")
+                      + (f" {pst.get('codon_out_of_range_rows', 0)} shipped table row(s) name a position"
+                         f" their wild-type record cannot read"
+                         + (f" ({_esc('; '.join(pst.get('codon_out_of_range_detail', []) or []))})"
+                            if pst.get('codon_out_of_range_detail') else "")
+                         + "; those row(s) never fire and never verify."
+                         if pst.get('codon_out_of_range_rows') else "")
                       + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):
