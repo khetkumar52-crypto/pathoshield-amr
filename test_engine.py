@@ -4269,3 +4269,11 @@ def test_render_helpers_coerce_non_string_row_fields():
     assert appmod._pmid_links("19209951,19209951;24731071").count("PMID") == 2
     assert appmod._shorten("  ") == ""
     assert appmod._shorten("x" * 200).endswith("\u2026")
+
+
+def test_read_fasta_non_string_text_reads_as_nothing():
+    """flaw 514: a non-string text argument must not crash the reader; falsy
+    reads as no text, truthy as its text."""
+    for v in (None, 3, [], {}, True, 1.5, ""):
+        assert read_fasta(v, is_path=False) == []
+    assert read_fasta(">h\nACGT", is_path=False) == [("h", "ACGT")]

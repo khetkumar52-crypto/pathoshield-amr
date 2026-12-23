@@ -266,7 +266,14 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         with open(path_or_text, "r", encoding="utf-8", errors="replace") as fh:
             raw = fh.read()
     else:
-        raw = path_or_text
+        # flaw 514: a non-string text argument (a consumer that recorded
+        # nothing, a number, a container) must not crash the reader; a falsy
+        # value reads as no text, a truthy one as its text, the same rule the
+        # render helpers apply to row fields (flaw 513)
+        if not isinstance(path_or_text, str):
+            raw = str(path_or_text) if path_or_text else ""
+        else:
+            raw = path_or_text
     if raw.startswith("\ufeff"):
         raw = raw.lstrip("\ufeff")        # Windows/Excel BOM before the first header
     if raw.lstrip().startswith("@"):
