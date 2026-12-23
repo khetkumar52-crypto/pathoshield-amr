@@ -2556,6 +2556,32 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_interpret_survives_rows_with_missing_optional_fields():
+    """flaw 504 regression: interpret() hard-indexed h["call"] and
+    h["phenotype"], so a report row missing an optional field raised a raw
+    KeyError and took the whole bucketing step down - against fmt_loc's own
+    law that a report row missing an optional field must not take the whole
+    results page down. A row with no "call" now lands in the low-confidence
+    bucket (it asserts nothing, so 'shown so nothing is hidden' is the honest
+    place), and a detected hit without a phenotype degrades to an unknown
+    class with no drugs, exactly like a blank one."""
+    min_hit = {"gene": "x", "allele": "x_1"}
+    min_det = {"gene": "x", "allele": "x_1", "call": "detected",
+               "drug_class": "Tetracycline"}
+    out = interpret([min_hit, min_det], [{"gene": "gyrA", "change": "S83L"}])
+    assert [h.get("allele") for h in out["low_confidence"]] == ["x_1"], out
+    assert not out["detected"] or all(h["call"] == "detected" for h in out["detected"])
+    assert out["by_class"] == [{"drug_class": "Tetracycline", "drugs": [],
+                                "genes": ["x"]}], out["by_class"]
+    assert len(out["mutations"]) == 1, out["mutations"]
+    # a row missing "gene" and "drug_class" too still buckets without
+    # crashing: a blank class reads as the "unknown" bucket, gene as "?"
+    out2 = interpret([{"call": "detected"}], [])
+    assert len(out2["detected"]) == 1, out2
+    assert out2["by_class"] == [{"drug_class": "unknown", "drugs": [],
+                                 "genes": ["?"]}], out2
+
+
 def test_phenotype_required_gene_gate():
     """flaw 471 regression: the phenotypes table's Required_gene column was
     ignored entirely, so a genome carrying ONE NarAB subunit fired the full

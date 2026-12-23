@@ -3309,14 +3309,19 @@ def interpret(hits, mutations):
     Every row is a copy carrying 1-based inclusive coordinates (see
     _report_coords): the CSV, TXT, HTML and JSON readers all consume these, and
     none of them re-derives a span from the internal 0-based numbers."""
-    detected = [_report_coords(h) for h in hits if h["call"] == "detected"]
-    partial = [_report_coords(h) for h in hits if h["call"] == "partial"]
-    low = [_report_coords(h) for h in hits if h["call"] == "low-confidence"]
+    # flaw 504: a report row missing an OPTIONAL field must not take the whole
+    # bucketing step down (fmt_loc's own law). A row with no "call" asserts
+    # nothing, so it lands in the low-confidence bucket - the honest
+    # "shown so nothing is hidden" place - instead of raising a raw KeyError.
+    detected = [_report_coords(h) for h in hits if h.get("call") == "detected"]
+    partial = [_report_coords(h) for h in hits if h.get("call") == "partial"]
+    low = [_report_coords(h) for h in hits
+           if h.get("call", "low-confidence") == "low-confidence"]
     # the curated gene list is not the only carbapenemase evidence: the
     # allele's own phenotype row naming a carbapenem drug is the bundled
     # database's assertion that the allele confers carbapenem resistance, so
     # it earns the badge even when the gene family is outside the curated list
-    crit = [h for h in detected if is_critical(h["gene"])
+    crit = [h for h in detected if is_critical(h.get("gene", "?"))
             or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
     # flaw 489: the partial bucket had no critical gate at all, so a
     # fragmented assembly carrying a truncated mcr-1 / blaKPC hit sat in the
@@ -3330,10 +3335,10 @@ def interpret(hits, mutations):
     # name, so the red banner and TXT summary name it honestly instead of
     # letting the harmless-relatives copy swallow it.
     crit_partials = [h for h in partial
-                     if is_critical(h["gene"])
+                     if is_critical(h.get("gene", "?"))
                      or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
     for h in crit_partials:
-        h["display"] = f'{h["gene"]} (partial)'
+        h["display"] = f'{h.get("gene", "?")} (partial)'
     crit = crit + crit_partials
     lines = []
     by_class = defaultdict(list)
@@ -3350,12 +3355,12 @@ def interpret(hits, mutations):
         hs = by_class[key]
         seen_d = {}
         for h in hs:
-            for d in h["phenotype"].split(","):
+            for d in (h.get("phenotype") or "").split(","):
                 d = d.strip()
                 if d and d.lower() not in seen_d:
                     seen_d[d.lower()] = d   # the same drug in two casings is one drug
         drugs = sorted(seen_d.values(), key=str.lower)
-        genes = sorted({h["gene"] for h in hs})
+        genes = sorted({h.get("gene", "?") for h in hs})
         lines.append({"drug_class": class_display[key], "drugs": drugs, "genes": genes})
     mutations = sorted((_report_coords(m) for m in mutations),
                        key=lambda m: (m.get("gene", ""), m.get("codon", 0),
