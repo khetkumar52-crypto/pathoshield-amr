@@ -2553,71 +2553,90 @@ def detect_point_mutations(genome_index, refdb):
                             # flaw 485: rotation-equivalent slid windows of the
                             # target gap, same tie rule as the NUC branch above
                             _L = _ts_n - _te_p
-                            for _d in [0] + [_s for _s in (1, -1, 2, -2, 3, -3)
-                                            if abs(_s) <= _L]:
-                                if _d > 0:
-                                    if _ts_n + _d > blocks[_i + 1][3]:
-                                        break
-                                    if not all(seg[_te_p + _j] == seg[_ts_n + _j]
-                                               for _j in range(_d)):
-                                        break
-                                elif _d < 0:
-                                    if _te_p + _d < blocks[_i][2]:
-                                        break
-                                    if not all(seg[_ts_n + _d + _j] == seg[_te_p + _d + _j]
-                                               for _j in range(-_d)):
-                                        break
-                                _gte, _gts = _te_p + _d, _ts_n + _d
-                                _gq = _qe_p + _d
-                                _gap_seq = seg[_gte:_gts].upper()
-                                if any(c not in "ACGT" for c in _gap_seq):
-                                    continue
-                                _frames = []
-                                for _o in range(3):
-                                    _fr = []
-                                    for _k in range(_o, len(_gap_seq) - 2, 3):
-                                        _c3 = _gap_seq[_k:_k + 3]
-                                        _fr.append(str(Seq(_c3).translate())
-                                                   if all(b in "ACGT" for b in _c3) else "X")
-                                    _frames.append("".join(_fr))
-                                _hit = next((t for t in m["ins_aas"]
-                                             if any(t in f for f in _frames)), None)
-                                if not _hit:
-                                    continue
-                                _last_aa = (_gq - 1 - promo) // 3 + 1
-                                if _last_aa not in (codon - 1, codon):
-                                    continue
-                                if mapped["strand"] == "-":
-                                    _cs = _reg_hi - _gts
-                                    _ce = _reg_hi - _gte
-                                else:
-                                    _cs = _reg_lo + _gte
-                                    _ce = _reg_lo + _gts
-                                results.append({
-                                    "species_ref": sp.replace("_", " "),
-                                    "gene": root_gene,
-                                    "codon": codon,
-                                    "change": f'{codon}ins{_hit}',
-                                    "required": m.get("required", ""),
-                                    "gene_ref": m["acc"] or f"{root_gene}_wt",
-                                    "identity_pct": round(100 * mapped["identity"], 1),
-                                    "coverage_pct": round(100 * mapped["coverage"], 1),
-                                    "start": int(mapped["start"]), "end": int(mapped["end"]),
-                                    "codon_start": int(_cs), "codon_end": int(_ce),
-                                    "drug_class": m["class"],
-                                    "phenotype": m["phenotype"],
-                                    "mechanism": m["mechanism"],
-                                    "pmids": m["pmids"],
-                                    "notes": m["notes"],
-                                    "contig": mapped["contig"],
-                                    "strand": mapped["strand"],
-                                    "call": "detected",
-                                })
-                                codons_ins_fired += 1
-                                _ins_fired = True
-                                break
-                            if _ins_fired:
-                                break
+                            # flaw 491-B: this branch still carried the pre-487 retry shape:
+                            # ONE loop ordered 0,+1,-1,+2,... whose aborts ran `break`, so a
+                            # failed window in one direction killed the other direction's
+                            # remaining windows too (the exact defect flaw 487 fixed on the
+                            # NUC side: from the left-aligned gap the aligner picks inside a
+                            # repeat, a -1 window's tie check aborts the loop and the deeper
+                            # right window carrying the published token is never tried). The
+                            # sweep also capped itself at 3 offsets and at the gap length, but
+                            # a tie slide is a PREFIX condition - slide k needs every swapped
+                            # pair up to k equal - so inside a longer repeat the chain keeps
+                            # holding and the published window can sit deeper than 3 off the
+                            # gap the aligner picked. Two INDEPENDENT sweeps, right then
+                            # left, each walking out while the tie holds (checking only the
+                            # pair the step adds), bounded by the block edges; the anchor
+                            # check stays the filter that selects the published window. A
+                            # token miss or an anchor miss only skips a window, never aborts.
+                            for _dir in (1, -1):
+                                _k = 0
+                                while True:
+                                    _d = _dir * _k
+                                    if _d > 0:
+                                        if _ts_n + _d > blocks[_i + 1][3]:
+                                            break
+                                        if seg[_te_p + _d - 1] != seg[_ts_n + _d - 1]:
+                                            break
+                                    elif _d < 0:
+                                        if _te_p + _d < blocks[_i][2]:
+                                            break
+                                        if seg[_ts_n + _d] != seg[_te_p + _d]:
+                                            break
+                                    _gte, _gts = _te_p + _d, _ts_n + _d
+                                    _gq = _qe_p + _d
+                                    _gap_seq = seg[_gte:_gts].upper()
+                                    if any(c not in "ACGT" for c in _gap_seq):
+                                        _k += 1
+                                        continue
+                                    _frames = []
+                                    for _o in range(3):
+                                        _fr = []
+                                        for _c in range(_o, len(_gap_seq) - 2, 3):
+                                            _c3 = _gap_seq[_c:_c + 3]
+                                            _fr.append(str(Seq(_c3).translate())
+                                                       if all(b in "ACGT" for b in _c3) else "X")
+                                        _frames.append("".join(_fr))
+                                    _hit = next((t for t in m["ins_aas"]
+                                                 if any(t in f for f in _frames)), None)
+                                    if not _hit:
+                                        _k += 1
+                                        continue
+                                    _last_aa = (_gq - 1 - promo) // 3 + 1
+                                    if _last_aa not in (codon - 1, codon):
+                                        _k += 1
+                                        continue
+                                    if mapped["strand"] == "-":
+                                        _cs = _reg_hi - _gts
+                                        _ce = _reg_hi - _gte
+                                    else:
+                                        _cs = _reg_lo + _gte
+                                        _ce = _reg_lo + _gts
+                                    results.append({
+                                        "species_ref": sp.replace("_", " "),
+                                        "gene": root_gene,
+                                        "codon": codon,
+                                        "change": f'{codon}ins{_hit}',
+                                        "required": m.get("required", ""),
+                                        "gene_ref": m["acc"] or f"{root_gene}_wt",
+                                        "identity_pct": round(100 * mapped["identity"], 1),
+                                        "coverage_pct": round(100 * mapped["coverage"], 1),
+                                        "start": int(mapped["start"]), "end": int(mapped["end"]),
+                                        "codon_start": int(_cs), "codon_end": int(_ce),
+                                        "drug_class": m["class"],
+                                        "phenotype": m["phenotype"],
+                                        "mechanism": m["mechanism"],
+                                        "pmids": m["pmids"],
+                                        "notes": m["notes"],
+                                        "contig": mapped["contig"],
+                                        "strand": mapped["strand"],
+                                        "call": "detected",
+                                    })
+                                    codons_ins_fired += 1
+                                    _ins_fired = True
+                                    break
+                                if _ins_fired:
+                                    break
                         if _ins_fired:
                             continue
                         if any(qs <= wt_codon_start < qe for qs, qe, _, _ in blocks):
