@@ -2120,6 +2120,74 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     return "outside", None
 
 
+def _slid_codon_start(blocks, wt_pos_to_seg, seq, seg, wt_start):
+    """flaw 507: when the direct codon read fails contiguity because the
+    codon's wild-type span straddles a query-gap boundary (the aligner tied
+    between a substitution-adjacent insertion window and its slid twin and
+    picked the one that splits the codon), try the tie-slid windows of that
+    gap and return the query start of the first window that reads the codon
+    contiguously, else None. A slid window is score-equivalent to the one the
+    aligner picked, so reading the codon there is as justified as the original
+    read; the resistance-codon checks downstream stay the gate either way."""
+    for _i in range(len(blocks) - 1):
+        _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
+        _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
+        if _qs_n != _qe_p or _ts_n - _te_p <= 0:
+            continue                      # not a query gap
+        if not (wt_start < _qe_p <= wt_start + 2):
+            continue                      # the codon does not straddle this gap
+        for _dir in (1, -1):
+            _k = 0
+            while True:
+                _d = _dir * _k
+                if _d > 0:
+                    if _ts_n + _d > blocks[_i + 1][3]:
+                        break
+                    if (seq[_qe_p + _k - 1] == seg[_te_p + _k - 1]) != (
+                            seq[_qe_p + _k - 1] == seg[_ts_n + _k - 1]):
+                        break
+                elif _d < 0:
+                    if _te_p + _d < blocks[_i][2]:
+                        break
+                    if (seq[_qs_n - _k] == seg[_te_p - _k]) != (
+                            seq[_qs_n - _k] == seg[_ts_n - _k]):
+                        break
+                # mapping under the slid window: block 1 keeps its own
+                # mapping (extended on a right slide by pairing the gap's
+                # front bases with the wt bases past the boundary), block 2
+                # keeps its own mapping (extended on a left slide by pairing
+                # its front bases with the wt bases the slide moved in); only
+                # the boundary-straddling wt bases change hands
+                _qpos = {}
+                _ok = True
+                for _w in range(wt_start, wt_start + 3):
+                    if _d > 0:
+                        if _w < _qe_p:
+                            _q0 = wt_pos_to_seg.get(_w)
+                        elif _w < _qe_p + _d:
+                            _q0 = _te_p + (_w - _qe_p)
+                        else:
+                            _q0 = wt_pos_to_seg.get(_w)
+                    else:
+                        if _w < _qe_p + _d:
+                            _q0 = wt_pos_to_seg.get(_w)
+                        elif _w < _qe_p:
+                            _q0 = _ts_n + (_w - _qs_n)
+                        else:
+                            _q0 = wt_pos_to_seg.get(_w)
+                    if _q0 is None:
+                        _ok = False
+                        break
+                    _qpos[_w] = _q0
+                if _ok:
+                    _s0 = _qpos[wt_start]
+                    if (_qpos[wt_start + 1] == _s0 + 1
+                            and _qpos[wt_start + 2] == _s0 + 2
+                            and _s0 + 3 <= len(seg)):
+                        return _s0
+                _k += 1
+    return None
+
 def detect_point_mutations(genome_index, refdb):
     """Stage C. Map each species' wild-type gene to the genome, then read the
     annotated resistance codons off the alignment.
@@ -2590,12 +2658,22 @@ def detect_point_mutations(genome_index, refdb):
                                         if _d > 0:
                                             if _ts_n + _d > blocks[_i + 1][3]:
                                                 break
-                                            if seg[_te_p + _k - 1] != seg[_ts_n + _k - 1]:
+                                            # flaw 507: the tie check compared query
+                                            # bases only, which holds only when the
+                                            # boundary pair the slide moves was a
+                                            # MATCH. When it was a mismatch (a
+                                            # substitution sits right at the gap
+                                            # boundary), the slide still ties when the
+                                            # wild-type base mismatches BOTH query
+                                            # bases. Compare pair scores.
+                                            if (seq[_qe_p + _k - 1] == seg[_te_p + _k - 1]) != (
+                                                    seq[_qe_p + _k - 1] == seg[_ts_n + _k - 1]):
                                                 break
                                         elif _d < 0:
                                             if _te_p + _d < blocks[_i][2]:
                                                 break
-                                            if seg[_ts_n - _k] != seg[_te_p - _k]:
+                                            if (seq[_qs_n - _k] == seg[_te_p - _k]) != (
+                                                    seq[_qs_n - _k] == seg[_ts_n - _k]):
                                                 break
                                         _gte, _gts = _te_p + _d, _ts_n + _d
                                         _gq = _qe_p + _d
@@ -2784,12 +2862,16 @@ def detect_point_mutations(genome_index, refdb):
                                     if _d > 0:
                                         if _ts_n + _d > blocks[_i + 1][3]:
                                             break
-                                        if seg[_te_p + _d - 1] != seg[_ts_n + _d - 1]:
+                                        # flaw 507: pair-score tie rule (see the
+                                        # NUC branch comment)
+                                        if (seq[_qe_p + _k - 1] == seg[_te_p + _k - 1]) != (
+                                                seq[_qe_p + _k - 1] == seg[_ts_n + _k - 1]):
                                             break
                                     elif _d < 0:
                                         if _te_p + _d < blocks[_i][2]:
                                             break
-                                        if seg[_ts_n + _d] != seg[_te_p + _d]:
+                                        if (seq[_qs_n + _d] == seg[_te_p + _d]) != (
+                                                seq[_qs_n + _d] == seg[_ts_n + _d]):
                                             break
                                     _gte, _gts = _te_p + _d, _ts_n + _d
                                     _gq = _qe_p + _d
@@ -2863,8 +2945,21 @@ def detect_point_mutations(genome_index, refdb):
                     # next codon and reporting a phantom amino-acid change
                     if (wt_pos_to_seg.get(wt_codon_start + 1) != seg_idx + 1
                             or wt_pos_to_seg.get(wt_codon_start + 2) != seg_idx + 2):
-                        codons_outside_alignment += 1
-                        continue
+                        # flaw 507: the aligner can split a mutated codon across
+                        # a query-gap boundary when the gap sits beside a
+                        # substitution (it tied between the true window and its
+                        # slid twin and picked the codon-splitting one). The
+                        # slid windows that tie are score-equivalent, so read
+                        # the codon in the first tie-slid window that makes it
+                        # contiguous; the resistance-codon checks downstream
+                        # stay the gate either way. No slid window reads it
+                        # contiguously: outside the alignment, as before.
+                        _slid_q = _slid_codon_start(blocks, wt_pos_to_seg, seq,
+                                                    seg, wt_codon_start)
+                        if _slid_q is None:
+                            codons_outside_alignment += 1
+                            continue
+                        seg_idx = _slid_q
                     obs_codon = seg[seg_idx:seg_idx + 3]
                     # the codon's own contig coordinates, not just the gene span
                     if mapped["strand"] == "-":

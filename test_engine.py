@@ -651,11 +651,18 @@ def test_pointfinder_negative_codon_pos_keeps_sign():
         r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
                         pointfinder_species=["testsp"])
     muts = r.mutation_tables["testsp"]
+    # flaw 503 tightened the AA Codon_pos contract: the cell must be a clean
+    # integer (malformed cells skip and count, never salvage a first digit
+    # run), so the "3-5" range row no longer loads as codon 3 - it counts in
+    # pf_rows_skipped instead. The negative promoter position keeps its sign.
     assert {(m["gene"], m["codon"]) for m in muts} == {
-        ("gyrA", 87), ("mtrC-promoter-size-174bp", -120), ("gyrA", 3)}, muts
+        ("gyrA", 87), ("mtrC-promoter-size-174bp", -120)}, muts
     # no .fsa wild-type file exists in this fixture, so every loaded row
     # (the -120 promoter row included) is honestly counted as without_wt
-    assert r.pf_rows_without_wt["testsp"] == 3, r.pf_rows_without_wt
+    assert r.pf_rows_without_wt["testsp"] == 2, r.pf_rows_without_wt
+    # the "3-5" range row is a malformed AA position under the flaw 503
+    # contract: skipped, and counted as a real row the loader could not use
+    assert r.pf_rows_skipped == 1, r.pf_rows_skipped
 
 
 
@@ -2555,6 +2562,61 @@ def test_pointfinder_required_dotted_alternatives():
     assert stats["required_companion_missing_skipped"] == 0
 
 
+
+
+def test_substitution_adjacent_to_insertion_still_fires():
+    """flaw 507 regression: when a substitution sits right beside an insertion
+    (the shipped S. aureus rpoB rifampicin mechanism: N474K plus the glycine
+    insertion the table pairs it with), the aligner ties between the true
+    window (substitution + gap) and a slid twin whose gap absorbs the codon's
+    last base, and the tie rule compared QUERY bases only - which holds only
+    when the boundary pair was a match, never when it was a mismatch. The
+    aligner picked the codon-splitting window, the codon read lost contiguity
+    (outside_alignment), the ins rows' slid sweeps died at the junction, and a
+    genome carrying BOTH halves of the published mechanism fired NOTHING.
+    Three fixes: the tie rule now compares pair scores (the wt base matching
+    both or neither query base is also a tie), the ins sweeps reach the true
+    window, and a codon read that falls outside the alignment retries inside
+    the tie-slid windows before counting itself outside."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
+            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
+        recs = read_fasta(os.path.join("pfdb", "staphylococcus_aureus", "rpoB.fsa"),
+                          is_path=True)
+        mini = recs[0][1].upper().replace("U", "T")[1350:1500]  # codon 24 = wt codon 474
+        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
+            fh.write(">rpoB_1_X1\n" + mini + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\tRequired mutation\n")
+            # the published pair, each conditioned on the other
+            fh.write("AA\tAAT\tN\t24\trpoB_1_X1\tK\tRifamycin\tRifampicin\t1\t"
+                     "Target modification\t\trpoB_1_X1_ins25\n")
+            fh.write("AA\t-\tins\t25\trpoB_1_X1\tG\tRifamycin\tRifampicin\t2\t"
+                     "Target modification\t\trpoB_1_X1_N24K\n")
+        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                         pointfinder_species=["testsp"])
+        both = mini[:69] + "AAA" + "GGG" + mini[72:]
+        res, _, pstats = detect_point_mutations(GenomeIndex([("c1", both)]), db)
+        calls = sorted((r["codon"], r["change"]) for r in res)
+        assert calls == [(24, "N24K"), (25, "25insG")], calls
+        assert pstats.get("required_companion_missing_skipped", 0) == 0, pstats
+        # each half alone stays gate-dropped exactly as the table intends
+        k_only = mini[:69] + "AAA" + mini[72:]
+        res2, _, ps2 = detect_point_mutations(GenomeIndex([("c1", k_only)]), db)
+        assert res2 == [] and ps2.get("required_companion_missing_skipped", 0) == 1
+        g_only = mini[:72] + "GGG" + mini[72:]
+        res3, _, ps3 = detect_point_mutations(GenomeIndex([("c1", g_only)]), db)
+        assert res3 == [] and ps3.get("required_companion_missing_skipped", 0) == 1
+        # the wild type stays clean
+        res4, _, _ = detect_point_mutations(GenomeIndex([("c1", mini)]), db)
+        assert res4 == []
 
 
 def test_required_gate_accepts_ins_companion_tokens():
