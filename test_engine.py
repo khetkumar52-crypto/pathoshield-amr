@@ -2556,6 +2556,22 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_is_critical_tolerates_whitespace_and_none():
+    """flaw 505 regression: is_critical() read the gene with gene.lower() and
+    no strip, so surrounding whitespace silently defeated every prefix and
+    exact match (" blaKPC " read False while "blaKPC" reads True). A report
+    row whose gene carried padding - exactly the consumer-supplied rows the
+    interpret boundary accepts (flaw 504) - lost its CRITICAL badge instead
+    of raising. The gate must fail open on formatting noise, never on it."""
+    assert is_critical("blaKPC") and is_critical(" blaKPC ")
+    assert is_critical("\tblaKPC\n") and is_critical("MCR-1 ")
+    assert is_critical(" vanhax ") and is_critical("blaOXA-48\r")
+    # a non-marker with padding still reads False, not True
+    assert not is_critical(" rpoB ")
+    # None and empty read False without raising
+    assert not is_critical(None) and not is_critical("")
+
+
 def test_interpret_survives_rows_with_missing_optional_fields():
     """flaw 504 regression: interpret() hard-indexed h["call"] and
     h["phenotype"], so a report row missing an optional field raised a raw

@@ -3072,7 +3072,12 @@ def is_critical(gene):
     optrA/poxtA/cfr) and tet(X4)."""
     # "vanhax" too: the bundled CGE table stores the whole vanA operon as its
     # merged VanHAX record, and without it the vanA plasmid lost its CRITICAL badge
-    g = gene.lower()
+    # flaw 505: surrounding whitespace silently defeated every prefix and exact
+    # match (" blaKPC " read False while "blaKPC" reads True), so a report row
+    # whose gene carried padding - exactly the consumer-supplied rows the
+    # interpret boundary accepts (flaw 504) - lost its CRITICAL badge instead
+    # of raising. The badge must fail OPEN on formatting noise, never on it.
+    g = str(gene or "").strip().lower()
     # prefix forms where the bundled database's own record names escaped the
     # exact list: the van operons ship as merged records spelled VanHAX,
     # VanHBX (the vanB cluster) and VanHDX (the vanD cluster) plus a
