@@ -1028,8 +1028,13 @@ def _bar(pct, color):
 
 def _shorten(text, limit=140):
     """One long database note must not flood a table row; the full text stays in
-    the JSON/CSV exports and in the title tooltip."""
-    text = (text or "").strip()
+    the JSON/CSV exports and in the title tooltip. flaw 513: a row field that
+    is not a string (a consumer-supplied number, bool or container) reads as
+    its text, the same rule flaw 510 applied to the report layer; a string that
+    is only whitespace collapses to empty."""
+    if not isinstance(text, str):
+        text = str(text) if text else ""
+    text = text.strip()
     if len(text) <= limit:
         return text
     # the real unicode ellipsis, not the "&hellip;" entity: the only call site
@@ -1038,16 +1043,22 @@ def _shorten(text, limit=140):
     return text[:cut].rstrip() + "\u2026"
 
 def _drug_chips(phenotype):
-    """Phenotype strings are comma-separated drug lists from the database."""
+    """Phenotype strings are comma-separated drug lists from the database.
+    flaw 513: a non-string row field reads as its text, like every other
+    field, instead of crashing the row render."""
+    if not isinstance(phenotype, str):
+        phenotype = str(phenotype) if phenotype else ""
     return "".join(f'<span class="ps-drug">{_esc(d.strip())}</span>'
-                   for d in (phenotype or "").split(",") if d.strip())
+                   for d in phenotype.split(",") if d.strip())
 
 def _pmid_links(pmids, cap=4):
     """PubMed links for a row; cap keeps table rows short, the rest live in the
     exports. Accepts the same shapes the CSV writer accepts."""
     if isinstance(pmids, (list, tuple)):      # same input shapes the CSV writer accepts
         pmids = "; ".join(str(x) for x in pmids)
-    raw = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids or "")   # boundaries: never a fake PMID from a longer digit run
+    elif not isinstance(pmids, str):          # flaw 513: a non-string row field reads as its text
+        pmids = str(pmids) if pmids else ""
+    raw = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids)   # boundaries: never a fake PMID from a longer digit run
     # shipped tables repeat a PMID inside one cell (the MTB rpoB rows carry
     # "19209951,19209951;24731071", ~100 rows): the links then showed the same
     # paper twice AND the 4-link cap was eaten by repeats, so a genuinely new

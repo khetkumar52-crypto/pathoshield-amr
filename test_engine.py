@@ -4256,3 +4256,16 @@ def test_interpret_bucket_args_in_non_list_shape():
         assert rep["detected"] == []
         rep2 = interpret([{"call": "detected", "gene": "gyrA", "phenotype": "cipro"}], bad)
         assert len(rep2["detected"]) == 1
+
+
+def test_render_helpers_coerce_non_string_row_fields():
+    """flaw 513: the app's row renderers must read a non-string row field as
+    its text, not crash the row."""
+    import app as appmod
+    for v in (None, "", 0, 1.5, [], {}, True, float("nan"), float("inf")):
+        assert isinstance(appmod._shorten(v), str)
+        assert isinstance(appmod._drug_chips(v), str)
+        assert isinstance(appmod._pmid_links(v), str)
+    assert appmod._pmid_links("19209951,19209951;24731071").count("PMID") == 2
+    assert appmod._shorten("  ") == ""
+    assert appmod._shorten("x" * 200).endswith("\u2026")
