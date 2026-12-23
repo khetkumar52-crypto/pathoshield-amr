@@ -1532,6 +1532,47 @@ def test_nuc_row_point_mutation_called():
     assert res3 == [] and stats3["nucs_with_ambiguity"] == 1, (res3, stats3)
 
 
+def test_pointfinder_aa_malformed_position_skipped_not_salvaged():
+    """flaw 503 regression: the AA-row position parse salvaged the FIRST digit
+    run out of whatever Codon_pos held (re.search(r"-?\d+")), so a malformed
+    cell loaded as a WRONG position instead of being rejected: "1.5" loaded as
+    codon 1 and could FIRE a resistance call at codon 1, "1e3" likewise, while
+    a blank, "abc" or "0" cell loaded as the codon-0 dead row the scan then
+    hides in an unread stats bucket - even though the NUC branch one screen
+    above rejects exactly these shapes. A clean integer is now required;
+    anything else skips and counts in pf_rows_skipped like the NUC branch."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            fh.write("AA\t\tS\t1.5\tgyrA_1_X1\tF\tAminoglycoside\tres\t1\tx\t\n")   # float salvage
+            fh.write("AA\t\tS\t1e3\tgyrA_1_X1\tF\tAminoglycoside\tres\t2\tx\t\n")   # sci salvage
+            fh.write("AA\t\tS\tabc\tgyrA_1_X1\tF\tAminoglycoside\tres\t3\tx\t\n")   # no digits
+            fh.write("AA\t\tS\t\tgyrA_1_X1\tF\tAminoglycoside\tres\t4\tx\t\n")      # blank
+            fh.write("AA\t\tS\t0\tgyrA_1_X1\tF\tAminoglycoside\tres\t5\tx\t\n")     # zero
+            fh.write("AA\t\tS\t  5 \tgyrA_1_X1\tF\tAminoglycoside\tres\t6\tx\t\n")  # clean, padded
+            fh.write("AA\t\tS\t5\t#gyrA_1_X1\tF\tAminoglycoside\tres\t7\tx\t\n")    # extended acc
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_1_X1\n" + "ACGT" * 75 + "\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    muts = r.mutation_tables["testsp"]
+    codons = sorted(m["codon"] for m in muts)
+    assert codons == [5, 5], codons
+    assert all(m["codon"] != 0 for m in muts), muts
+    assert r.pf_rows_skipped == 5, r.pf_rows_skipped
+    # the extended-annotation '#' accession still loads (flaw's own fix)
+    assert any(m.get("acc") == "#gyrA_1_X1" for m in muts), muts
+
+
 def test_nuc_loader_loads_single_base_rows_skips_rest():
     """NUC rows load as clean single-base substitutions at a positive gene
     position, and (flaw 482) as clean insertion rows (Ref_codon 'ins'):

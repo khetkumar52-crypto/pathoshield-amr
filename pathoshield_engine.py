@@ -965,14 +965,25 @@ class ReferenceDB:
                             "required": str(row.get("Required mutation", "")).strip(),
                         })
                         continue
-                    m_num = re.search(r"-?\d+", row["Codon_pos"])
+                    # flaw 503: the old position parse salvaged the FIRST digit
+                    # run out of whatever the cell held (re.search(r"-?\d+")),
+                    # so a malformed cell loaded as a WRONG position instead of
+                    # being rejected: "1.5" loaded as codon 1 and could FIRE a
+                    # resistance call at codon 1, "1e3" likewise, while a blank,
+                    # "abc" or "0" cell loaded as the codon-0 dead row the scan
+                    # then hides in an unread stats bucket - even though the NUC
+                    # branch one screen above rejects exactly these shapes.
+                    # Require a CLEAN integer (the '-' branch above already
+                    # reclassified promoter rows to NUC, so no sign survives
+                    # here), skip and count anything else like the NUC branch.
+                    if not pos_text.isdigit() or int(pos_text) == 0:
+                        self.pf_rows_skipped += 1
+                        continue
                     muts.append({
                         "gene": gene,
                         "acc": acc,
                         "type": "AA",
-                        "gene": gene,
-                        "acc": acc,
-                        "codon": int(m_num.group(0)) if m_num else 0,
+                        "codon": int(pos_text),
                         "ref_aa": str(row["Ref_codon"]).strip(),
                         "res_aa": str(row["Res_codon"]).strip(),
                         "res_list": [a.strip() for a in row["Res_codon"].split(",") if a.strip()],
