@@ -3191,7 +3191,9 @@ def phenotype_names_carbapenem(phenotype, notes=None):
         # gene IS expressed.
         if re.search(r"if\s+simultaneous\s+presence\s+of", n, re.I):
             return False
-    p = (phenotype or "").lower()
+    # flaw 510: a non-string phenotype (a consumer-supplied row) must not
+    # crash the badge check - it reads as text, like every other field
+    p = str(phenotype or "").lower()
     return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
 
 def is_critical(gene):
@@ -3312,6 +3314,13 @@ def _required_satisfied(required, fired):
             return True
     return False
 
+def _codon_key(v):
+    """flaw 510: the dedupe key and the report sort both treat the codon as a
+    number; a row carrying a non-numeric codon (a consumer-supplied row, or a
+    hand-built report) must not crash the comparison - it reads as 0 in the
+    key and in the sort order, its own value untouched on the row itself."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
 def dedupe_mutations(muts):
     """One call per (gene, codon, change): species tables overlap (E. coli and
     K. pneumoniae share gyrA numbering), so the same biological mutation fires
@@ -3322,7 +3331,7 @@ def dedupe_mutations(muts):
     casing a reader saw is kept, matching the by-class summary)."""
     out = {}
     for mu in muts:
-        key = (mu["gene"], mu.get("codon", 0), mu["change"])
+        key = (str(mu["gene"]), _codon_key(mu.get("codon", 0)), str(mu["change"]))
         if key in out:
             # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
             # a reader saw: species tables overlap and one table can say
@@ -3334,7 +3343,10 @@ def dedupe_mutations(muts):
             # summary next to them already folds casings, so the two lanes
             # disagreed about how many classes one mutation touches.
             def union(field, sep, incoming):
-                existing = out[key].get(field, "")
+                # flaw 510: every merged cell is read as text; a non-string
+                # value (a consumer-supplied row) must not crash the split
+                existing = str(out[key].get(field, "") or "")
+                incoming = str(incoming or "")
                 # split the stored value with the SAME tolerant split the
                 # incoming value gets: a cell re-exported from Excel can drop
                 # the space after its comma ("Nalidixic acid,Ciprofloxacin"),
@@ -3359,7 +3371,7 @@ def dedupe_mutations(muts):
                 vals = list(have_t.values())
                 return sep.join(vals) if sep else (vals[0] if vals else "")
 
-            out[key]["phenotype"] = union("phenotype", ", ", mu["phenotype"])
+            out[key]["phenotype"] = union("phenotype", ", ", mu.get("phenotype", ""))
             out[key]["drug_class"] = union("drug_class", ", ", mu.get("drug_class", ""))
             out[key]["mechanism"] = union("mechanism", ", ", mu.get("mechanism", ""))
             # the split must include commas: the shipped MTB rows separate
@@ -3372,11 +3384,11 @@ def dedupe_mutations(muts):
             # PMID twice ("19209951,19209951"), and appending kept that glue in
             # every merged row
             pm_have = {}
-            for q in re.split(r"[;,\s]+", out[key].get("pmids", "")):
+            for q in re.split(r"[;,\s]+", str(out[key].get("pmids", "") or "")):
                 q = q.strip()
                 if q:
                     pm_have.setdefault(q, q)
-            for q in re.split(r"[;,\s]+", mu.get("pmids", "")):
+            for q in re.split(r"[;,\s]+", str(mu.get("pmids", "") or "")):
                 q = q.strip()
                 if q and q not in pm_have:
                     pm_have[q] = q
@@ -3389,17 +3401,18 @@ def dedupe_mutations(muts):
             # same tolerant way and rebuild from unique tokens, first-seen
             # casing kept, exactly like the pmids rebuild above.
             have_nt = {}
-            for t in re.split(r"\s*\|\s*", out[key].get("notes", "")):
+            for t in re.split(r"\s*\|\s*", str(out[key].get("notes", "") or "")):
                 t = t.strip()
                 if t:
                     have_nt.setdefault(t.lower(), t)
-            for t in re.split(r"\s*\|\s*", mu.get("notes", "")):
+            for t in re.split(r"\s*\|\s*", str(mu.get("notes", "") or "")):
                 t = t.strip()
                 if t and t.lower() not in have_nt:
                     have_nt[t.lower()] = t
             out[key]["notes"] = " | ".join(have_nt.values())
-            sr = mu.get("species_ref", "")
-            have_sr = {s.strip().lower(): s.strip() for s in out[key].get("species_ref", "").split("; ")}
+            sr = str(mu.get("species_ref", "") or "")
+            have_sr = {s.strip().lower(): s.strip()
+                       for s in str(out[key].get("species_ref", "") or "").split("; ")}
             if sr and sr.strip().lower() not in have_sr:
                 out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
                 have_sr[sr.strip().lower()] = sr.strip()
@@ -3408,16 +3421,29 @@ def dedupe_mutations(muts):
             # occurrence, not whichever came first. Multi-copy genes fire the
             # same codon change at several loci; the copy with the higher
             # identity (coverage tie-break) is the one a reader should see.
-            _ID = float(mu.get("identity_pct") or 0.0)
-            _ID_have = float(out[key].get("identity_pct") or 0.0)
-            if (_ID, float(mu.get("coverage_pct") or 0.0)) > (_ID_have, float(out[key].get("coverage_pct") or 0.0)):
+            def _num_pct2(v):
+                try:
+                    return float(v or 0.0)
+                except (TypeError, ValueError):
+                    return 0.0
+            _ID = _num_pct2(mu.get("identity_pct"))
+            _ID_have = _num_pct2(out[key].get("identity_pct"))
+            if (_ID, _num_pct2(mu.get("coverage_pct"))) > (
+                    _ID_have, _num_pct2(out[key].get("coverage_pct"))):
                 for f in ("identity_pct", "coverage_pct", "contig", "start", "end",
                           "codon_start", "codon_end", "strand", "gene_ref"):
                     if f in mu:
                         out[key][f] = mu[f]
             continue
         out[key] = dict(mu)
-    return sorted(out.values(), key=lambda m: (m.get("gene", ""), m.get("codon", 0)))
+        # flaw 510: normalize the merged text fields on the STORED row too, so
+        # a later merge against a non-string value never adds a dict to a str
+        for _tf in ("phenotype", "drug_class", "mechanism", "pmids", "notes",
+                    "species_ref"):
+            if _tf in out[key]:
+                out[key][_tf] = str(out[key][_tf] or "")
+    return sorted(out.values(),
+                  key=lambda m: (str(m.get("gene") or ""), _codon_key(m.get("codon", 0))))
 
 def split_drug_classes(cls):
     """The Class column can carry several classes in one row ("Macrolide,
@@ -3425,7 +3451,9 @@ def split_drug_classes(cls):
     EACH real class, never under the whole comma-joined string (the bundled
     table carries 139 such multi-class rows). A blank value yields [], which
     callers turn into the "unknown" bucket."""
-    return [c.strip() for c in re.split(r",\s*", cls or "") if c.strip()]
+    # flaw 510: a non-string Class value (a consumer-supplied row) must not
+    # crash the split - it reads as text, like every other field
+    return [c.strip() for c in re.split(r",\s*", str(cls or "")) if c.strip()]
 
 def _report_coords(row):
     """A copy of a result row with its coordinates in the 1-based inclusive
@@ -3508,16 +3536,19 @@ def interpret(hits, mutations):
         hs = by_class[key]
         seen_d = {}
         for h in hs:
-            for d in (h.get("phenotype") or "").split(","):
+            for d in str(h.get("phenotype") or "").split(","):
                 d = d.strip()
                 if d and d.lower() not in seen_d:
                     seen_d[d.lower()] = d   # the same drug in two casings is one drug
         drugs = sorted(seen_d.values(), key=str.lower)
-        genes = sorted({h.get("gene", "?") for h in hs})
+        # flaw 510: a non-string gene (a consumer-supplied row) must not break
+        # the set/sort - it reads as text, like every other field
+        genes = sorted({str(h.get("gene") or "?") for h in hs})
         lines.append({"drug_class": class_display[key], "drugs": drugs, "genes": genes})
     mutations = sorted((_report_coords(m) for m in mutations),
-                       key=lambda m: (m.get("gene", ""), m.get("codon", 0),
-                                      m.get("change", "")))
+                       key=lambda m: (str(m.get("gene") or ""),
+                                      _codon_key(m.get("codon", 0)),
+                                      str(m.get("change") or "")))
     # flaw 488: the critical list above reads DETECTED calls only, so a point
     # mutation tied to a carbapenem phenotype (the shipped campylobacter
     # porA/cmeA rows: Class Carbapenem, Phenotype 'Ertapenem, Meropenem')

@@ -2564,6 +2564,51 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_report_layer_reads_consumer_fields_as_text():
+    """flaw 510 regression: the report layer (interpret, dedupe, the class
+    splitter, the carbapenem badge check) hard-assumed every field was a
+    string or a number. A fuzzed consumer-supplied row (the interpret boundary
+    accepts hand-built report rows since flaw 504) crashed the bucketing step
+    on a dozen shapes: a float phenotype hit .lower(), a non-string Class hit
+    re.split, a list gene broke the set/sort, mixed-type codons broke both
+    sort keys, a dict species_ref hit a dict + str addition, a numeric-string
+    identity broke the best-copy comparison, and a row missing "phenotype"
+    crashed the union outright. Every field now reads as text (str()) or as a
+    number-or-zero helper, and the sort keys coerce each component."""
+    # non-string fields must not crash
+    out = interpret(
+        [{"gene": "g", "allele": "a", "call": "detected", "drug_class": 5,
+          "phenotype": 1.5},
+         {"gene": ["x"], "allele": "b", "call": "detected"},
+         {"gene": "mcr-1", "allele": "c", "call": "detected", "phenotype": 7}],
+        [{"gene": "gyrA", "codon": "1", "change": "x"},
+         {"gene": "gyrA", "codon": 2, "change": ["y"]}])
+    assert len(out["detected"]) == 3, out
+    assert len(out["critical"]) == 1, out          # only the mcr-1 row badges
+    assert all(isinstance(g, str) for c in out["by_class"] for g in c["genes"])
+    # mixed-type codons sort without crashing, engine behaviour unchanged
+    merged = dedupe_mutations([
+        {"gene": "g", "codon": 1, "change": "x", "phenotype": "Ampicillin",
+         "species_ref": "sp1"},
+        {"gene": "g", "codon": 1, "change": "x", "phenotype": "ampicillin",
+         "species_ref": "sp2"},
+        {"gene": "g", "codon": "1", "change": "x"}])
+    assert len(merged) == 2, merged
+    mrow = next(m for m in merged if m.get("codon") == 1)
+    assert mrow["phenotype"] == "Ampicillin", merged
+    assert mrow["species_ref"] == "sp1; sp2", merged
+    # a row missing "phenotype" merges without crashing (the union defaulted)
+    merged2 = dedupe_mutations([
+        {"gene": "g", "codon": 1, "change": "x", "phenotype": "A"},
+        {"gene": "g", "codon": 1, "change": "x"}])
+    assert merged2[0]["phenotype"] == "A", merged2
+    # a numeric-string identity must not crash the best-copy comparison
+    merged3 = dedupe_mutations([
+        {"gene": "g", "codon": 1, "change": "x", "identity_pct": "abc"},
+        {"gene": "g", "codon": 1, "change": "x", "identity_pct": 99.0}])
+    assert merged3[0]["identity_pct"] == 99.0, merged3
+
+
 def test_nuc_verifier_skips_ambiguous_wildtype_bases():
     """flaw 509 regression: the load-time NUC ref verifier compared the table's
     Ref base against the wild-type base with no ambiguity skip, unlike the AA
