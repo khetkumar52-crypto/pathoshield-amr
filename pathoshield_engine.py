@@ -110,14 +110,23 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     (spaces ignored: the shipped table writes 'mef(C )'). A token whose
     family part names no gene in the database ('Chromosomal' is a location
     note, not a gene) is not checkable and counts as met."""
-    tok = re.sub(r"\s+", "", required or "")
+    # flaw 520: a non-string required value reads as text (the flaw 511 rule
+    # for _required_satisfied, which this twin had not received yet), a
+    # fired-names list in a non-list shape reads as no fired calls (the flaw
+    # 512 rule), and a known-families lookup in a non-container shape reads
+    # as unknown, which degrades to the not-checkable gate (True), never to
+    # a crash of the fixpoint
+    required = required if isinstance(required, str) else str(required or "")
+    tok = re.sub(r"\s+", "", required)
     if not tok:
         return True
     try:
         fam = refdb.parse_allele_name(tok)[0]
     except Exception:
         fam = tok
-    if fam and fam.lower() in known_fams:
+    if fam and fam.lower() in (known_fams
+                               if isinstance(known_fams, (set, frozenset, dict, list, tuple))
+                               else set()):
         # flaw 496: the old line compared the token against the fired names
         # EXACTLY, byte for byte, and the shipped table writes the companion
         # as one specific record (the NarA/NarB rows cite NarA_1_MN590304).
@@ -131,11 +140,16 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
         #     canonical "NarA_1_..." call and silently dropped the row);
         #   - when the exact token is absent, ANY fired allele whose
         #     family parses to the token's family satisfies the gate.
-        fired_norm = {re.sub(r"\s+", "", n).lower() for n in fired_names}
+        if not isinstance(fired_names, (list, tuple, set, frozenset)):
+            fired_names = []
+        fired_norm = {re.sub(r"\s+", "", n).lower() for n in fired_names
+                      if isinstance(n, str)}
         if tok.lower() in fired_norm:
             return True
         fam_l = fam.lower()
         for n in fired_names:
+            if not isinstance(n, str):
+                continue
             n2 = re.sub(r"\s+", "", n)
             try:
                 pf = refdb.parse_allele_name(n2)[0]
@@ -3294,6 +3308,11 @@ def _required_satisfied(required, fired):
     required = str(required or "")
     if not required:
         return True
+    # flaw 520: the fired set in a non-set shape (None, a bare value a
+    # consumer wrote) reads as no fired companions, so every conditional
+    # claim degrades to unsatisfied instead of crashing the fixpoint
+    if not isinstance(fired, (set, frozenset, list, tuple)):
+        fired = set()
     for alt in required.split(";"):
         alt = alt.strip()
         if not alt:

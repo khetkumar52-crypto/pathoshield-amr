@@ -4373,3 +4373,34 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert len(E.dedupe_mutations([a, dict(a, change="I83L")])) == 2
         assert len(E.dedupe_mutations([a, dict(a, codon=84)])) == 2
         assert len(E.dedupe_mutations([a, dict(a, gene="parC")])) == 2
+
+    def test_required_gates_tolerate_bad_shapes(self):
+        """flaw 520: _required_gene_satisfied and _required_satisfied take
+        odd shapes without crashing the fixpoint. A non-string required reads
+        as text (flaw 511's rule, which the gene twin had not received), a
+        fired list in a non-list shape reads as no fired calls, non-string
+        fired names assert nothing, a known-families lookup in a
+        non-container shape reads as unknown (the not-checkable gate), and a
+        fired set in a non-set shape reads as no fired companions."""
+        import pathoshield_engine as E
+        class _Refdb:
+            @staticmethod
+            def parse_allele_name(tok):
+                return (tok.split("_")[0],)
+        # non-string required reads as text, no crash
+        for bad in (None, 3, [], ["NarA"], {}, True):
+            E._required_gene_satisfied(bad, ["NarA_1_MN590304"], {"nara"}, _Refdb)
+        # non-list fired_names reads as no fired calls: conditional drops
+        assert E._required_gene_satisfied("NarA", None, {"nara"}, _Refdb) is False
+        # the real gate still works: companion present satisfies, absent drops
+        assert E._required_gene_satisfied("NarA_1_MN590304", ["NarA_1_MN590304"], {"nara"}, _Refdb) is True
+        assert E._required_gene_satisfied("NarA_1_MN590304", ["blaKPC_1"], {"nara"}, _Refdb) is False
+        # non-container known_fams reads as unknown: not checkable, met
+        assert E._required_gene_satisfied("Chromosomal", [], None, _Refdb) is True
+        # _required_satisfied: non-set fired reads as no companions
+        assert E._required_satisfied("gyrA_D82G", None) is False
+        assert E._required_satisfied("", None) is True
+        assert E._required_satisfied("gyrA_D82G", {("gyrA", "D82G")}) is True
+        assert E._required_satisfied("gyrA_D82G", {("parC", "D82G")}) is False
+        for bad in (None, 3, "gyrA_D82G", True, {}):
+            E._required_satisfied("gyrA_D82G", bad)
