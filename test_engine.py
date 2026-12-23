@@ -2556,6 +2556,42 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_required_gate_accepts_ins_companion_tokens():
+    """flaw 506 regression: an insertion companion token is codon-LAST in the
+    tables ("rpoB_1_AP020316.1_ins475") while the scan fires insertion calls
+    codon-FIRST ("475insAAA" in the AA readout, "1419insGGG" in the NUC
+    readout, whose Codon_pos counts nucleotides, not codons). The exact-match
+    set never held an ins shape, so the shipped S. aureus rpoB N474K row -
+    whose claim the table conditions on exactly that insertion - was dropped,
+    and the fixpoint rebuild then dropped the insertion call it pairs with
+    (its own companion names N474K): a genome carrying the whole published
+    rifampicin mechanism reported nothing. An ins token now matches any fired
+    insertion call on the same gene root; equating codons would compare an AA
+    codon against a nucleotide position, which no table intends."""
+    assert _required_satisfied("rpoB_1_AP020316.1_ins475",
+                               {("rpoB", "475insAAA")})
+    assert _required_satisfied("rpoB_1_AP020316.1_ins475",
+                               {("rpoB", "1419insGGG")})
+    assert _required_satisfied("rpoB_ins475", {("rpoB", "475insAAA")})
+    # a substitution alone, another gene's insertion and a deletion do NOT
+    # satisfy an ins gate
+    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
+                                   {("rpoB", "N474K")})
+    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
+                                   {("parC", "475insAAA")})
+    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
+                                   {("rpoB", "475del")})
+    # the reverse pair: the ins call's own companion names N474K
+    assert _required_satisfied("rpoB_1_AP020316.1_N474K",
+                               {("rpoB", "1419insGGG"), ("rpoB", "N474K")})
+    # the older shapes stay intact
+    assert _required_satisfied("gyrA_1_CP073768.1_S83L.W", {("gyrA", "S83W")})
+    assert _required_satisfied(
+        "gyrA_1_CP031265.1_S84L,grlA_1_CP026964.1_S80F",
+        {("gyrA", "S84L"), ("grlA", "S80F")})
+    assert _required_satisfied("", {("gyrA", "S84L")})
+
+
 def test_is_critical_tolerates_whitespace_and_none():
     """flaw 505 regression: is_critical() read the gene with gene.lower() and
     no strip, so surrounding whitespace silently defeated every prefix and

@@ -3139,6 +3139,26 @@ def _required_satisfied(required, fired):
                 gene_root = gene_part.split("_", 1)[0]
             else:
                 gene_root, spec = "", tok
+            # flaw 506: an insertion companion token is codon-LAST in the
+            # tables ("rpoB_1_AP020316.1_ins475") while the scan fires
+            # insertion calls codon-FIRST ("475insAAA" in the AA readout,
+            # "1419insGGG" in the NUC readout, whose Codon_pos counts
+            # nucleotides, not codons). The exact-match set below never held
+            # an ins shape, so the shipped S. aureus rpoB N474K row - whose
+            # claim the table conditions on exactly that insertion - was
+            # dropped, and the fixpoint rebuild then dropped the insertion
+            # call it pairs with (its own companion names N474K): a genome
+            # carrying the whole published rifampicin mechanism reported
+            # nothing. An ins token is satisfied by any fired insertion call
+            # on the same gene root; equating codons would compare an AA
+            # codon against a nucleotide position, which no table intends.
+            if re.fullmatch(r"ins\d*", spec):
+                if any(gr == gene_root
+                       and re.fullmatch(r"\d+ins\w*", ch)
+                       for gr, ch in fired):
+                    continue
+                ok = False
+                break
             # flaw 469: the dot-separated alternatives are SUFFIX variants of
             # the first token ("S83L.W.A.V" = S83L or S83W or S83A or S83V):
             # a part without a digit replaces the first token's final
