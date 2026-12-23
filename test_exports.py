@@ -1402,6 +1402,41 @@ def test_cleanup_note_hidden_when_clean_and_honest_when_dirty():
     assert "digits: 2" in note and "spaces: 1" in note and "1 record(s)" in note, note
     assert "count the cleaned sequence" in note, note
 
+def test_read_fasta_unknown_chars_counted_and_noted():
+    """flaw 499 regression: non-IUPAC junk (binary garbage from a corrupt
+    download, the UTF-8 replacement character from a wrongly-decoded file)
+    used to fold into N silently - no counter, no note - so a corrupt file
+    screened quiet and the report said nothing about why. read_fasta now
+    counts the replacements and the cleanup note explains them (no coordinate
+    shift: replaced, not removed)."""
+    from pathoshield_engine import read_fasta
+    notes = {}
+    recs = read_fasta(">c1\nACGT" + "\ufffd" * 10 + "\nACGT\n>c2\nACGT\n",
+                      is_path=False, notes=notes)
+    assert [r[0] for r in recs] == ["c1", "c2"], recs
+    assert recs[0][1] == "ACGT" + "N" * 10 + "ACGT", recs[0][1]
+    assert notes["unknown_chars_replaced"] == 10, notes
+    assert notes["records_with_unknown"] == 1, notes
+    assert notes["total_removed"] == 0, notes
+    clean = {}
+    read_fasta(">c1\nACGTACGT\n", is_path=False, notes=clean)
+    assert clean["unknown_chars_replaced"] == 0, clean
+    assert clean["records_with_unknown"] == 0, clean
+    note = app._cleanup_note(notes)
+    assert "not valid DNA letters" in note, note
+    assert "N (unknown)" in note, note
+    # the note does not claim a coordinate shift for replacements
+    assert "sits earlier" not in note, note
+    # a removal-only file keeps the old sentence unchanged
+    old_note = app._cleanup_note({"total_removed": 3, "gap_chars_removed": 1,
+                                  "digits_removed": 1, "spaces_removed": 1,
+                                  "records_affected": 1,
+                                  "unknown_chars_replaced": 0,
+                                  "records_with_unknown": 0})
+    assert "removed before screening" in old_note, old_note
+    assert app._cleanup_note({}) == "", app._cleanup_note({})
+
+
 if __name__ == "__main__":
     for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
                test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
@@ -1431,6 +1466,7 @@ if __name__ == "__main__":
                test_cite_html_escapes_before_separator,
                test_shorten_ellipsis_survives_escaping,
                test_machinery_survives_missing_scan_key,
+               test_read_fasta_unknown_chars_counted_and_noted,
                test_rebuild_dbs_skips_dotfiles,
                test_dedupe_loci_same_family_any_overlap_merges,
                test_dedupe_loci_different_families_half_overlap_rule,

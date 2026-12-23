@@ -263,6 +263,9 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     _n_gaps = _n_digits = _n_spaces = 0   # flaw 449 cleanup counters
     _rec_removed = 0
     _records_affected = 0
+    _n_unknown = 0                        # flaw 499 junk-becomes-N counters
+    _rec_unknown = False
+    _records_unknown = 0
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
         if not line:
@@ -321,6 +324,21 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                     _rec_removed += _ws + _gone
             text = line.upper().translate(_STRIP_TABLE)
             cleaned = _NOT_IUPAC.sub("N", text)
+            if notes is not None:
+                # flaw 499: a character that is not an IUPAC nucleotide code
+                # (binary junk from a corrupt download, the UTF-8 replacement
+                # character from a wrongly-decoded file, control characters)
+                # used to fold into N SILENTLY. Unlike gap/digit removal it
+                # does not shift coordinates (the character is replaced, not
+                # deleted), but it still rewrites the sample: N breaks k-mer
+                # seeds and reads as unknown in every alignment, so a file
+                # that carried megabytes of junk became a wall of Ns and the
+                # report said nothing about why the screen came back quiet.
+                # Count the replacements honestly.
+                _junk = len(text) - len(_NOT_IUPAC.sub("", text))
+                if _junk:
+                    _n_unknown += _junk
+                    _rec_unknown = True
             if name is None:
                 orphan.append(cleaned)   # no record to belong to yet
             else:
@@ -332,6 +350,9 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             used_names.add(name)
             if _rec_removed:
                 _records_affected += 1
+            if _rec_unknown:
+                _records_unknown += 1
+            _rec_unknown = False
     _reject_lost_orphan(orphan)
     if notes is not None:
         notes["gap_chars_removed"] = _n_gaps
@@ -339,6 +360,8 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         notes["spaces_removed"] = _n_spaces
         notes["records_affected"] = _records_affected
         notes["total_removed"] = _n_gaps + _n_digits + _n_spaces
+        notes["unknown_chars_replaced"] = _n_unknown
+        notes["records_with_unknown"] = _records_unknown
     return contigs
 
 def write_fasta(path, records, width=70):

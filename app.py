@@ -445,18 +445,34 @@ def _cleanup_note(cleanup):
     genome browser would land on the wrong base and never learn why, so the
     report carries this note whenever anything was removed. Empty (nothing
     removed) returns "", so clean files render nothing new."""
-    if not cleanup or not cleanup.get("total_removed"):
+    if not cleanup:
         return ""
-    return ("This file carried %s character(s) inside its sequence lines that were "
-            "removed before screening (gap/dot/star: %s, digits: %s, spaces: %s) "
-            "across %s record(s). Coordinates in this report count the cleaned "
-            "sequence, so a position after a removed character sits earlier than "
-            "in the original file."
-            % (f"{cleanup.get('total_removed', 0):,}",
-               f"{cleanup.get('gap_chars_removed', 0):,}",
-               f"{cleanup.get('digits_removed', 0):,}",
-               f"{cleanup.get('spaces_removed', 0):,}",
-               f"{cleanup.get('records_affected', 0):,}"))
+    parts = []
+    if cleanup.get("total_removed"):
+        parts.append("This file carried %s character(s) inside its sequence lines that were "
+                     "removed before screening (gap/dot/star: %s, digits: %s, spaces: %s) "
+                     "across %s record(s). Coordinates in this report count the cleaned "
+                     "sequence, so a position after a removed character sits earlier than "
+                     "in the original file."
+                     % (f"{cleanup.get('total_removed', 0):,}",
+                        f"{cleanup.get('gap_chars_removed', 0):,}",
+                        f"{cleanup.get('digits_removed', 0):,}",
+                        f"{cleanup.get('spaces_removed', 0):,}",
+                        f"{cleanup.get('records_affected', 0):,}"))
+    # flaw 499: non-IUPAC junk (binary garbage from a corrupt download, the
+    # UTF-8 replacement character from a wrongly-decoded file) folds into N.
+    # That does NOT shift coordinates (replaced, not removed), but N breaks
+    # k-mer seeds and reads as unknown in every alignment, so a file that
+    # carried megabytes of junk screened quiet and the report said nothing
+    # about why. Say it.
+    if cleanup.get("unknown_chars_replaced"):
+        parts.append("This file also carried %s character(s) that are not valid DNA letters "
+                     "(corrupt bytes or symbols); they were read as N (unknown) across %s "
+                     "record(s). N bases cannot seed or align, so genes inside those runs "
+                     "cannot be detected."
+                     % (f"{cleanup.get('unknown_chars_replaced', 0):,}",
+                        f"{cleanup.get('records_with_unknown', 0):,}"))
+    return " ".join(parts)
 
 
 def _write_txt(report, meta, path):
@@ -829,7 +845,7 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         "disclaimer": "Research-use in silico screen. Not a clinical diagnostic. "
                       "Every call is hypothesis-level and needs phenotypic AST confirmation.",
     }
-    if cleanup.get("total_removed"):
+    if cleanup.get("total_removed") or cleanup.get("unknown_chars_replaced"):
         meta["sequence_cleanup"] = dict(cleanup)
     report.update(meta)
     progress(1.0, desc="Done")
