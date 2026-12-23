@@ -1,13 +1,13 @@
 {
  "tool": "PathoShield 3.0.0",
- "generated": "2026-12-23T15:01:08+00:00",
+ "generated": "2026-12-23T15:40:23+00:00",
  "results": [
   {
    "key": "pNDM-JN02_ndm1",
    "label": "pNDM-JN02 (KM210088)",
    "bp": 41084,
-   "sec": 13.5,
-   "gene_seconds": 13.48,
+   "sec": 15.0,
+   "gene_seconds": 14.99,
    "expected": [
     "blaNDM-1",
     "aph(3')-VI"
@@ -32,8 +32,8 @@
    "key": "pEK499_esbl",
    "label": "pEK499 (NC_013122)",
    "bp": 117536,
-   "sec": 38.1,
-   "gene_seconds": 38.03,
+   "sec": 38.7,
+   "gene_seconds": 38.66,
    "expected": [
     "blaCTX-M",
     "blaTEM",
@@ -82,8 +82,8 @@
    "key": "pOXA48_oxa48",
    "label": "pOXA-48 (NZ_CP124814)",
    "bp": 63589,
-   "sec": 12.9,
-   "gene_seconds": 12.85,
+   "sec": 11.6,
+   "gene_seconds": 11.56,
    "expected": [
     "blaOXA-48"
    ],
@@ -99,14 +99,14 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.05
+   "point_seconds": 0.03
   },
   {
    "key": "SCCmec_T2_mecA",
    "label": "SCCmec T2 (LC946664)",
    "bp": 34785,
-   "sec": 30.7,
-   "gene_seconds": 30.69,
+   "sec": 27.4,
+   "gene_seconds": 27.34,
    "expected": [
     "mecA",
     "ant(4')-Ia",
@@ -134,8 +134,8 @@
    "key": "pVANA_vanA",
    "label": "pACA-S-CCP522.4 (NZ_CP200476)",
    "bp": 62059,
-   "sec": 30.7,
-   "gene_seconds": 30.64,
+   "sec": 34.3,
+   "gene_seconds": 34.23,
    "expected": [
     "vanA",
     "erm(B)"
@@ -160,8 +160,8 @@
    "key": "k12_control",
    "label": "E. coli K-12 segment (NC_000913.3:1-60000)",
    "bp": 60000,
-   "sec": 9.4,
-   "gene_seconds": 9.35,
+   "sec": 9.5,
+   "gene_seconds": 9.48,
    "expected": [],
    "detected": [],
    "matched": [],
@@ -171,7 +171,7 @@
    "mutations": [],
    "point_tables_requested": 5,
    "point_tables_missing": 0,
-   "point_seconds": 0.03
+   "point_seconds": 0.04
   }
  ]
 }
