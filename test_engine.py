@@ -4244,3 +4244,15 @@ def test_required_gate_accepts_non_string_required():
     for bad in (None, "", 0, 1.5, [], {}, True, 3):
         assert E._required_satisfied(bad, set()) is True
         assert E._required_satisfied(bad, {("gyrA", "D82G")}) is True
+
+
+def test_interpret_bucket_args_in_non_list_shape():
+    """flaw 512: hits/mutations arriving as None, a dict, or a bare value
+    must read as an empty bucket, not crash the bucketing step."""
+    mut = {"gene": "gyrA", "codon": 86, "change": "T86I", "type": "point"}
+    for bad in (None, {}, 3, "ACGT", {"gyrA": {"T86I": {"count": 5}}}):
+        rep = interpret(bad, [mut])
+        assert len(rep["mutations"]) == 1
+        assert rep["detected"] == []
+        rep2 = interpret([{"call": "detected", "gene": "gyrA", "phenotype": "cipro"}], bad)
+        assert len(rep2["detected"]) == 1

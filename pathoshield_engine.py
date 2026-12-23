@@ -3494,6 +3494,15 @@ def interpret(hits, mutations):
     Every row is a copy carrying 1-based inclusive coordinates (see
     _report_coords): the CSV, TXT, HTML and JSON readers all consume these, and
     none of them re-derives a span from the internal 0-based numbers."""
+    # flaw 512: a bucket argument in a non-list shape (None, a dict keyed by
+    # gene, a bare value a consumer wrote when it recorded nothing) must not
+    # crash the bucketing step. A shape with no readable rows reads as no
+    # detections - the same rule _required_satisfied applies to an unparseable
+    # gate (flaw 511) and the report still builds from the mutation rows.
+    if not isinstance(hits, (list, tuple)):
+        hits = []
+    if not isinstance(mutations, (list, tuple)):
+        mutations = []
     # flaw 504: a report row missing an OPTIONAL field must not take the whole
     # bucketing step down (fmt_loc's own law). A row with no "call" asserts
     # nothing, so it lands in the low-confidence bucket - the honest
