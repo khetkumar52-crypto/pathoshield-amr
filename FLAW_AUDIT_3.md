@@ -455,3 +455,19 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
  timeout on this slow box); exports pass; benchmark exit 0, 18/18 matched,
  0 missed, 0 extra, wall 136s.
 495 | **engine+app** | Both PointFinder load-time verifiers skipped a mutation row whose codon number points OUTSIDE the wild-type record with a bare `continue`: a rebuilt table with shifted or renumbered codons (the exact off-by-one the shipped neisseria rpsE del row carries) verified nothing and left no trace, while a wrong ref base at a VALID position was flagged loudly. The out-of-range skip now records a `pf_codon_out_of_range` entry (NUC: codon>0 or promoter-relative; AA: codon>0), the machinery note reports it like every other shipped contradiction, and shipped-db verification counts 0 such rows. | test_pointfinder_out_of_range_codon_rows_surface | PASS 142+exports
+
+ 492-B | The NUC-insertion (ins) readout still capped its slid-window sweep
+ at the offsets 0..3 even after flaw 487's two-sweep fix (each direction got
+ its own sweep, but the sweep itself stopped at _k = 3). A tie slide is a
+ PREFIX condition - slide k needs every swapped pair up to k equal - so
+ inside a repeat longer than 3 bases the chain keeps holding and the
+ published window can sit deeper than 3 off the gap the aligner picked
+ (probed: a 4-deep left chain read a sample carrying exactly the published
+ 6-base insertion AGCGGC as wild-type, 0 hits before). The sweep now walks
+ each direction out while the tie holds, checking only the pair the step
+ adds, bounded by the block edges; the old gap-length cap is gone (the block
+ edges bound the slide), and a token or anchor miss skips a window, never
+ aborts the sweep. Also drops the now-dead _L assignments on both ins
+ branches. Test test_pointfinder_nuc_ins_row_survives_deep_tie_chain added
+ (depth-4 chain, no-tie control). Suite 142 pass, exports pass, benchmark
+ exit 0, 18/18 matched, 0 missed, 0 extra, wall 135s.
