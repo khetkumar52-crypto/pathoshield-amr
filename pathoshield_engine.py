@@ -1876,8 +1876,20 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # is computed from EVERY call (conditional ones included), then rows
     # whose requirement is unmet are dropped BEFORE the locus dedupe - the
     # same shape flaw 467 used for the mutation tables' Required column.
+    # flaw 497: the Required_gene gate used to run BEFORE the locus dedupe,
+    # so a companion whose call dedupe then shadowed still vouched for the
+    # conditional row: the report shipped the conditional claim with NO
+    # companion call anywhere in it (probe: a divergent xgene copy aligned at
+    # the ygene locus got shadowed by the cleaner ygene call, yet the zgene
+    # row conditioned on xgene fired with required_gene_missing_skipped == 0
+    # and no xgene line in the report). flaw 479's rule is that the companion
+    # must be a call the report itself asserts; a dedupe removal makes it a
+    # call the report does not assert. So dedupe FIRST, compute the fired set
+    # from the calls that survive it, then apply the gate.
+    hits.sort(key=lambda h: (h["contig"], h["start"]))
+    kept, loci_deduped = _dedupe_loci(hits)
     fired_names = set()
-    for _h in hits:
+    for _h in kept:
         # flaw 479: the companion must be a call the report itself asserts.
         # The old set took EVERY hit, so a low-confidence look-alike (below
         # both reporting floors, which the page presents as 'not a call')
@@ -1894,17 +1906,13 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # families is refdb.family_index.items(): (family name, record) tuples
     known_fams = {str(f[0]).lower() for f in families}
     kept_req, required_gene_missing_skipped = [], 0
-    for _h in hits:
+    for _h in kept:
         if _h["required_gene"] and not _required_gene_satisfied(
                 _h["required_gene"], fired_names, known_fams, refdb):
             required_gene_missing_skipped += 1
             continue
         kept_req.append(_h)
-    hits = kept_req
-
-    # dedupe: keep the best call per genomic locus (see _dedupe_loci)
-    hits.sort(key=lambda h: (h["contig"], h["start"]))
-    kept, loci_deduped = _dedupe_loci(hits)
+    kept = kept_req
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
              "genome_bp_indexed": int(genome_index.total_bp),

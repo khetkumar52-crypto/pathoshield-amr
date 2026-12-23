@@ -3622,6 +3622,51 @@ def test_required_gene_gate_other_allele_end_to_end():
         assert stats["loci_deduped"] >= 0
 
 
+def test_required_gene_gate_runs_after_loci_dedupe():
+    """flaw 497 regression: the Required_gene gate ran BEFORE the locus
+    dedupe, so a companion whose call dedupe then shadowed still vouched for
+    the conditional row: the report shipped the conditional claim with NO
+    companion call anywhere in it. Probe shape: the genome carries the clean
+    ygene copy (which the divergent xgene companion also matches); dedupe
+    keeps ygene and drops xgene, yet the zgene row conditioned on xgene
+    fired with required_gene_missing_skipped == 0. The gate now reads the
+    fired set from the calls that SURVIVE dedupe."""
+    import tempfile, random
+    random.seed(497)
+    yseq = "".join(random.choice("ACGT") for _ in range(660))
+    muts = list(yseq)
+    for i in random.sample(range(660), 25):
+        muts[i] = random.choice([c for c in "ACGT" if c != yseq[i]])
+    xseq = "".join(muts)
+    zseq = "".join(random.choice("ACGT") for _ in range(660))
+    flank = "".join(random.choice("ACGT") for _ in range(300))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, "refdb")
+        os.makedirs(rd)
+        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired_gene\n")
+            fh.write("xgene_1_AAA\tXclass\tXdrug\t1\tm\t\n")
+            fh.write("ygene_1_BBB\tYclass\tYdrug\t2\tm\t\n")
+            fh.write("zgene_1_CCC\tZclass\tZdrug\t3\tm\txgene\n")
+        with open(os.path.join(rd, "misc.fsa"), "w") as fh:
+            fh.write(">xgene_1_AAA\n" + xseq + "\n")
+            fh.write(">ygene_1_BBB\n" + yseq + "\n")
+            fh.write(">zgene_1_CCC\n" + zseq + "\n")
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
+        # the companion locus is owned by the cleaner ygene call: the
+        # conditional zgene row must NOT fire
+        gi = GenomeIndex([("c1", flank + yseq + flank + zseq)])
+        hits, stats = detect_alleles(gi, r)
+        assert "zgene" not in {h["gene"] for h in hits}, hits
+        assert stats["required_gene_missing_skipped"] == 1, stats
+        assert stats["loci_deduped"] >= 1, stats
+        # control: the companion present at its OWN locus fires the row
+        gi2 = GenomeIndex([("c1", flank + yseq + flank + xseq + flank + zseq)])
+        hits2, stats2 = detect_alleles(gi2, r)
+        assert "zgene" in {h["gene"] for h in hits2}, hits2
+        assert stats2["required_gene_missing_skipped"] == 0, stats2
+
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
