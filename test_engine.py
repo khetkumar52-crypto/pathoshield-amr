@@ -4294,3 +4294,16 @@ def test_interpret_scalar_rows_and_non_string_class():
     for v in (None, 0, 1.5, [], {}, True, float("nan")):
         assert isinstance(appmod._class_color(v), str)
         assert appmod.fmt_loc(v) == "?"
+
+
+def test_dedupe_loci_tolerates_bad_shapes():
+    """flaw 516: a locus list in a non-list shape reads as no loci, and a row
+    that is not a dict asserts nothing and is dropped, not a crash."""
+    for bad in (None, "", 0, 1.5, {}, True, "ACGT", float("nan")):
+        kept, n = _dedupe_loci(bad)
+        assert kept == [] and n == 0
+    a = {"contig": "c1", "start": 0, "end": 100, "gene_family": "gyrA",
+         "call": "detected", "identity_pct": 90, "coverage_pct": 95}
+    b = dict(a, start=50, end=150)
+    kept, n = _dedupe_loci([a, b, None, "ACGT"])
+    assert len(kept) == 1 and n == 1

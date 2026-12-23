@@ -150,6 +150,15 @@ def _dedupe_loci(hits):
     so a real second-locus call vanished from the report because a doomed
     neighbour shadowed it. Best-first makes the outcome independent of input
     order and every surviving locus keeps its own best call."""
+    # flaw 516: a locus list in a non-list shape (None, a bare value a
+    # consumer wrote when it recorded nothing) reads as no loci, the same rule
+    # flaw 512 applied to interpret's buckets, instead of a raw len() crash;
+    # a row that is not a dict carries no locus and no call, so it asserts
+    # nothing and is dropped rather than crashing _hit_rank (the same law
+    # flaw 515 applied to interpret's bucket rows)
+    if not isinstance(hits, (list, tuple)):
+        hits = []
+    hits = [h for h in hits if isinstance(h, dict)]
     # descending rank, ascending input index on ties ("equal calls keep their
     # first position"): tuple negation is element-wise, never unary-minus
     order = sorted(range(len(hits)),
