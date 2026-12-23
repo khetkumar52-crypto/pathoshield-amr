@@ -3485,6 +3485,12 @@ def _report_coords(row):
     Rows whose coordinates are missing or not integers pass through untouched:
     the display layer already renders those as "?", and guessing a shift on a
     half-row would corrupt the few rows that legitimately carry no locus."""
+    if not isinstance(row, dict):
+        # flaw 515: a row that is not a dict (a consumer-supplied scalar in the
+        # bucket) carries no fields and no coordinates; it reads as an empty
+        # row, which per flaw 504 lands in the low-confidence bucket, instead
+        # of crashing the whole bucketing step
+        return {}
     out = dict(row)
     for key in ("start", "codon_start"):
         s = out.get(key)
@@ -3510,6 +3516,12 @@ def interpret(hits, mutations):
         hits = []
     if not isinstance(mutations, (list, tuple)):
         mutations = []
+    # flaw 515: a row that is not a dict (a scalar a consumer dropped into the
+    # bucket) carries no fields and no coordinates; it reads as an empty row,
+    # which per flaw 504 lands in the low-confidence bucket, instead of
+    # crashing the bucketing step at the first .get
+    hits = [h if isinstance(h, dict) else {} for h in hits]
+    mutations = [m if isinstance(m, dict) else {} for m in mutations]
     # flaw 504: a report row missing an OPTIONAL field must not take the whole
     # bucketing step down (fmt_loc's own law). A row with no "call" asserts
     # nothing, so it lands in the low-confidence bucket - the honest

@@ -335,7 +335,10 @@ def read_upload(path):
 
 def fmt_loc(hit):
     # every key read defensively: a report row missing an optional field must not
-    # take the whole results page down
+    # take the whole results page down. flaw 515: a row that is not a dict
+    # carries no locus at all and reads as "?", not as a crash.
+    if not isinstance(hit, dict):
+        return "?"
     contig = hit.get("contig", "?")
     start, end = hit.get("start"), hit.get("end")
     span = f"{int(start):,}-{int(end):,}" if isinstance(start, int) and isinstance(end, int) else "?"
@@ -945,7 +948,11 @@ CLASS_COLORS = [
 # "phenicol" covers "amphenicol"; families that share a drug share a color
 # (colistin/polymyxin, rifampicin/rifamycin). Anything new falls back to gray.
 def _class_color(cls):
-    c = (cls or "").lower()
+    # flaw 515: a non-string class field reads as its text, like every other
+    # row field, instead of crashing the row render
+    if not isinstance(cls, str):
+        cls = str(cls) if cls else ""
+    c = cls.lower()
     for key, color in CLASS_COLORS:
         if key in c:
             return color

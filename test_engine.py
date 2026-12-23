@@ -4280,3 +4280,17 @@ def test_read_fasta_non_string_text_reads_as_nothing():
     for v in (None, 3, [], {}, True, 1.5, ""):
         assert read_fasta(v, is_path=False) == []
     assert read_fasta(">h\nACGT", is_path=False) == [("h", "ACGT")]
+
+
+def test_interpret_scalar_rows_and_non_string_class():
+    """flaw 515: a scalar row in a bucket (or a non-dict passed to
+    _report_coords/fmt_loc) reads as an empty row, not a crash; the app's
+    class-color helper reads a non-string class as text."""
+    rep = interpret([None, 3, {"call": "detected", "gene": "gyrA"}], [3, {"gene": "gyrA", "codon": 86, "change": "T86I", "type": "point"}])
+    assert len(rep["detected"]) == 1
+    for bad in (None, 3, "ACGT", [], True, 1.5):
+        assert _report_coords(bad) == {}
+    import app as appmod
+    for v in (None, 0, 1.5, [], {}, True, float("nan")):
+        assert isinstance(appmod._class_color(v), str)
+        assert appmod.fmt_loc(v) == "?"
