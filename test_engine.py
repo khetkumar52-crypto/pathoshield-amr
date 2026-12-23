@@ -4307,3 +4307,28 @@ def test_dedupe_loci_tolerates_bad_shapes():
     b = dict(a, start=50, end=150)
     kept, n = _dedupe_loci([a, b, None, "ACGT"])
     assert len(kept) == 1 and n == 1
+
+    def test_dedupe_loci_tolerates_incomplete_and_odd_rows(self):
+        """flaw 517: a dict row missing a ranking field (call, identity_pct,
+        coverage_pct) or a locus field (contig, start, end, gene_family) must
+        not crash _dedupe_loci: missing ranking fields read as the lowest tier
+        and no numbers, a row with no usable locus overlaps nothing and
+        survives, and non-numeric pct fields read as 0."""
+        import pathoshield_engine as E
+        a = {"contig": "c1", "start": 0, "end": 100, "gene_family": "gyrA",
+             "call": "detected", "identity_pct": 90, "coverage_pct": 95}
+        partial = dict(a, start=50, end=150, call="partial", identity_pct=80)
+        kept, n = E._dedupe_loci([a, partial])
+        assert n == 1 and len(kept) == 1 and kept[0]["call"] == "detected"
+        # missing ranking fields rank lowest, never crash
+        E._dedupe_loci([a, {"call": "detected"}, {}, {"contig": "c1"}])
+        # non-numeric pct fields read as 0
+        E._dedupe_loci([a, dict(a, identity_pct="abc", coverage_pct=None)])
+        # a row with no usable locus overlaps nothing and survives
+        weird = {"contig": None, "start": "x", "end": {}, "gene_family": 3,
+                 "call": "detected", "identity_pct": [], "coverage_pct": {}}
+        kept, n = E._dedupe_loci([a, weird])
+        assert n == 0 and len(kept) == 2
+        # non-list shape and non-dict rows still read as nothing (flaw 516)
+        for bad in (None, 3, "x", {"a": 1}, [None, 5, "x"]):
+            E._dedupe_loci(bad)

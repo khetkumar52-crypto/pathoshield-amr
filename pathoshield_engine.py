@@ -85,8 +85,18 @@ def _hit_rank(h):
     """Sort rank for dedupe and for the final report order: higher tuple wins,
     which means better call tier first, then higher identity, then higher
     coverage. Callers compare with > so a strictly better call replaces an
-    earlier one and equal calls keep their first position."""
-    return (_CALL_TIER[h["call"]], h["identity_pct"], h["coverage_pct"])
+    earlier one and equal calls keep their first position. flaw 517: a row
+    missing a ranking field reads as the lowest tier and no numbers, and a
+    non-numeric field reads as 0, so one odd row cannot crash the sort."""
+    try:
+        ident = float(h.get("identity_pct") or 0)
+    except (TypeError, ValueError):
+        ident = 0.0
+    try:
+        cov = float(h.get("coverage_pct") or 0)
+    except (TypeError, ValueError):
+        cov = 0.0
+    return (_CALL_TIER.get(h.get("call"), 0), ident, cov)
 def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     """flaw 471: the phenotypes table's Required_gene column makes a row's
     resistance claim CONDITIONAL on a companion gene: the shipped mef(C)/
@@ -168,14 +178,23 @@ def _dedupe_loci(hits):
     for i in order:
         h = hits[i]
         shadowed = False
+        # flaw 517: a row missing a locus field carries no usable locus, so it
+        # overlaps nothing and survives instead of crashing the overlap math
+        h_contig = h.get("contig")
+        h_s, h_e = h.get("start"), h.get("end")
+        h_fam = h.get("gene_family")
+        h_locus = isinstance(h_s, (int, float)) and isinstance(h_e, (int, float))
         for k in kept:
-            if k["contig"] != h["contig"]:
+            if k.get("contig") != h_contig:
                 continue
-            ov = min(h["end"], k["end"]) - max(h["start"], k["start"])
+            k_s, k_e = k.get("start"), k.get("end")
+            if not h_locus or not (isinstance(k_s, (int, float)) and isinstance(k_e, (int, float))):
+                continue
+            ov = min(h_e, k_e) - max(h_s, k_s)
             if ov <= 0:
                 continue
-            shorter = min(h["end"] - h["start"], k["end"] - k["start"])
-            if h["gene_family"] == k["gene_family"] or (shorter and ov >= 0.5 * shorter):
+            shorter = min(h_e - h_s, k_e - k_s)
+            if h_fam == k.get("gene_family") or (shorter and ov >= 0.5 * shorter):
                 shadowed = True   # an already-surviving call owns this locus
                 break
         if shadowed:
