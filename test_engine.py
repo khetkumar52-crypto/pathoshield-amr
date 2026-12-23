@@ -3325,6 +3325,103 @@ def test_partial_table_carries_critical_badge():
     seg2 = html2[j:j + 2500]
     assert "ps-badge-crit" not in seg2, seg2[:400]
 
+def test_point_mutation_table_carries_critical_badge():
+    """flaw 494 regression: the point-mutations table rendered every row
+    with no CRITICAL badge, while the red banner above it named the same
+    carbapenem point mutation as critical (the same self-contradiction
+    shape flaws 313/477/491 fixed on the detected and partial tables)."""
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import app as appmod
+    base_mut = {"gene": "gyrA", "change": "S83L", "identity_pct": 96.5,
+                "coverage_pct": 100.0, "drug_class": "Fluoroquinolone",
+                "phenotype": "Ciprofloxacin", "pmids": "", "notes": "",
+                "contig": "c1", "start": 1200, "end": 1210,
+                "species_ref": "escherichia_coli"}
+    crit_mut = dict(base_mut, phenotype="Meropenem", drug_class="Carbapenem")
+    r = {"detected": [], "partial": [], "critical": [crit_mut],
+         "by_class": [], "mutations": [crit_mut], "low_confidence": [],
+         "genome_bp": 60000, "contigs": 1, "seconds_alleles": 1.0,
+         "seconds_point": 0.0, "seconds_db": 0.1, "seconds_index": 0.1,
+         "scan": {}, "point_mode": "ok",
+         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
+         "mapped_genes": 1, "source": "probe"}
+    html = appmod.render_results(r)
+    k = html.find(">S83L<")
+    assert k > 0, html[:300]
+    seg = html[max(0, k - 1500):k + 200]
+    assert "ps-badge-crit" in seg, seg[-400:]
+    # a benign point mutation carries no badge
+    r2 = dict(r, mutations=[base_mut], critical=[])
+    html2 = appmod.render_results(r2)
+    k2 = html2.find(">S83L<")
+    assert k2 > 0
+    seg2 = html2[max(0, k2 - 1500):k2 + 200]
+    assert "ps-badge-crit" not in seg2, seg2[-400:]
+
+
+
+def test_pointfinder_aa_ins_row_survives_slid_tie_and_depth():
+    """flaw 491-B regression: the protein-insertion (ins_aas) readout still
+    carried the pre-487 retry shape: ONE loop ordered 0,+1,-1,+2,... whose
+    aborts ran `break`, so a failed window in one direction killed the other
+    direction's remaining windows too. From the left-aligned gap the aligner
+    picks inside a repeat, the -1 window's tie check aborts the loop and the
+    deeper right window that carries the published token is never tried, so a
+    sample carrying exactly the published amino-acid insertion read as
+    wild-type. The sweep also capped itself at 3 offsets and at the gap
+    length, but a tie slide is a PREFIX condition, so inside a longer repeat
+    the chain keeps holding and the published window can sit deeper than 3
+    off the aligner's gap. The retry now sweeps the right offsets fully, then
+    the left ones, each walking out while the tie holds, bounded only by the
+    block edges; the anchor check stays the filter that picks the published
+    window."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+
+    def fixture(wt):
+        row = {"gene": "tst", "acc": "tst_X1", "codon": 50, "ins_aas": ["SG"],
+               "type": "AA", "class": "cephalosporin", "phenotype": "ceph",
+               "pmids": "1", "notes": "n", "mechanism": "", "required": ""}
+        refdb = types.SimpleNamespace(
+            species_tables={"test_species": {"tst": wt}},
+            mutation_tables={"test_species": [row]},
+            pf_species_requested=["test_species"], pf_tables_missing=[],
+            pf_rows_skipped=0, pf_multi_record_genes=0,
+            pf_gene_counts={"test_species": 1},
+            pf_rows_without_wt={"test_species": 0})
+        sample = wt[:150] + "AGCGGC" + wt[150:]
+        plus = "AACGT" * 30 + sample + "TTGCA" * 30
+        return detect_point_mutations(GenomeIndex([("g", plus)]), refdb)
+
+    rng = random.Random(0)
+    base = "".join(rng.choice("ACGT") for _ in range(300))
+    # depth-2 left tie chain: wt[149]='C' (the last inserted base), wt[148]='G'
+    # (the second-to-last), wt[147] != 'G' so the chain stops at exactly 2
+    w = list(base); w[149] = "C"; w[148] = "G"
+    if w[147] == "G": w[147] = "T"
+    res, _m, stats = fixture("".join(w))
+    assert len(res) == 1, (res, stats)
+    assert res[0]["change"] == "50insSG", res
+    # depth-4 chain: the published window sits 4 off the aligner's gap, past
+    # the old 3-offset cap; the walk must reach it
+    w = list(base); w[149] = "C"; w[148] = "G"; w[147] = "G"; w[146] = "C"
+    if w[145] == "G": w[145] = "T"
+    res2, _m2, stats2 = fixture("".join(w))
+    assert len(res2) == 1, (res2, stats2)
+    assert res2[0]["change"] == "50insSG", res2
+    assert stats2["codons_ins_fired"] == 1, stats2
+
+    # control: with no tie the straight gap is the aligner's pick and the row
+    # still fires at the published position
+    while True:
+        r2 = random.Random(7)
+        wt0 = "".join(r2.choice("ACGT") for _ in range(300))
+        if wt0[149] != "C" and wt0[150] != "A" and wt0[148] != "G":
+            break
+    res3, _m3, stats3 = fixture(wt0)
+    assert len(res3) == 1, (res3, stats3)
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.

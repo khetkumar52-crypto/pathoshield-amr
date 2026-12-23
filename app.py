@@ -1259,8 +1259,18 @@ def render_results(r):
     if muts:
         mrows = []
         for m in muts:
+            # flaw 494: the point-mutations table rendered every row with no
+            # CRITICAL badge at all, while the red banner above it (flaw 488)
+            # names the same carbapenem point mutation as critical: the same
+            # self-contradiction shape flaws 313/477/491 fixed on the other
+            # tables. The badge uses the engine's own predicate, exactly like
+            # the CSV's _crit_flag.
+            mbadge = ('<span class="ps-badge ps-badge-crit">CRITICAL</span>'
+                      if (is_critical(m.get("gene", ""))
+                          or phenotype_names_carbapenem(m.get("phenotype", ""),
+                                                        m.get("notes"))) else "")
             mrows.append("<tr>"
-                         f'<td><span class="ps-gene">{_esc(m["gene"])}</span>'
+                         f'<td>{mbadge}<span class="ps-gene">{_esc(m["gene"])}</span>'
                          f'<br><span class="ps-note">{_esc(m.get("species_ref", ""))}'
                          f' &middot; mapped {_esc(str(m.get("identity_pct")) if m.get("identity_pct") is not None else "?")}% id, '
                          f'{_esc(str(m.get("coverage_pct")) if m.get("coverage_pct") is not None else "?")}% cov</span></td>'
