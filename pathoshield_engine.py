@@ -3382,8 +3382,15 @@ def dedupe_mutations(muts):
         # text (the flaw 513 rule), so one incomplete consumer row cannot
         # crash the merge; a keyless row then merges only with rows carrying
         # the exact same empty key, never with a real mutation
-        key = (str(mu.get("gene", "")), _codon_key(mu.get("codon", 0)),
-               str(mu.get("change", "")))
+        # flaw 519: the key reads CASE-INSENSITIVELY, like every merged cell
+        # the merge builds. The merge exists because species tables overlap
+        # and the same biological mutation fires from two tables, and two
+        # tables can spell the same gene two ways ("gyrA" vs "GYRA") or the
+        # same change two ways ("S83L" vs "s83l"): casing is not biology, so
+        # the rows must merge, keeping the first casing a reader saw, exactly
+        # like the union fields' own rule
+        key = (str(mu.get("gene", "")).lower(), _codon_key(mu.get("codon", 0)),
+               str(mu.get("change", "")).lower())
         if key in out:
             # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
             # a reader saw: species tables overlap and one table can say

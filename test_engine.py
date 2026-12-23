@@ -4350,3 +4350,26 @@ def test_dedupe_loci_tolerates_bad_shapes():
         # a row missing a key field merges only with the same empty key
         out = E.dedupe_mutations([a, {"gene": "x"}, {"gene": "x"}, {"change": "S83L"}])
         assert len(out) == 3  # real + keyless-gene pair + keyless-change row
+
+    def test_dedupe_mutations_folds_casing_only_twin_keys(self):
+        """flaw 519: the dedupe key reads gene and change CASE-INSENSITIVELY,
+        like every merged cell it builds. The merge exists because species
+        tables overlap and the same biological mutation fires from two
+        tables, and two tables can spell the same gene ("gyrA" vs "GYRA") or
+        the same change ("S83L" vs "s83l") two ways; casing is not biology.
+        The first casing a reader saw is kept, exactly like the union
+        fields' own rule, and genuinely different biology stays distinct."""
+        import pathoshield_engine as E
+        a = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Nalidixic acid",
+             "species": "E. coli"}
+        b = {"gene": "GYRA", "codon": 83, "change": "s83l", "drug": "Ciprofloxacin",
+             "species": "K. pneumoniae"}
+        out = E.dedupe_mutations([a, b])
+        assert len(out) == 1, len(out)
+        row = out[0]
+        assert row["gene"] == "gyrA" and row["change"] == "S83L"  # first casing kept
+        assert "Nalidixic acid" in row["drug"] and "Ciprofloxacin" in row["drug"]
+        # different change, codon or gene stays distinct
+        assert len(E.dedupe_mutations([a, dict(a, change="I83L")])) == 2
+        assert len(E.dedupe_mutations([a, dict(a, codon=84)])) == 2
+        assert len(E.dedupe_mutations([a, dict(a, gene="parC")])) == 2
