@@ -2594,6 +2594,7 @@ def detect_point_mutations(genome_index, refdb):
                             # position inside an aligned block reads
                             # wild-type.
                             _ins_fired = False
+                            _ins_ambig = False   # flaw 508
                             for _i in range(len(blocks) - 1):
                                 _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
                                 _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
@@ -2679,6 +2680,16 @@ def detect_point_mutations(genome_index, refdb):
                                         _gq = _qe_p + _d
                                         _ins_seq = seg[_gte:_gts].upper().replace("U", "T")
                                         _anchor = _gq - promo if codon > 0 else _gq - 1 - promo
+                                        # flaw 508: a gap AT the row's locus whose
+                                        # inserted bases are ambiguous is not
+                                        # wild-type evidence - the sample may carry
+                                        # exactly the published insertion with one
+                                        # unresolvable base. Track it so the
+                                        # fallthrough counts ambiguity, never
+                                        # wild-type.
+                                        if _anchor in (codon - 1, codon) and any(
+                                                c not in "ACGT" for c in _ins_seq):
+                                            _ins_ambig = True
                                         if _ins_seq in m["res_nucs"] and _anchor in (codon - 1, codon):
                                             if mapped["strand"] == "-":
                                                 _bs = _reg_hi - _gts
@@ -2716,7 +2727,11 @@ def detect_point_mutations(genome_index, refdb):
                                     break
                             if _ins_fired:
                                 continue
-                            if any(qs <= wt_pos < qe for qs, qe, _, _ in blocks):
+                            if _ins_ambig:
+                                # flaw 508: an ambiguous insertion at the locus is
+                                # an unresolved read, not wild-type evidence
+                                nucs_with_ambiguity += 1
+                            elif any(qs <= wt_pos < qe for qs, qe, _, _ in blocks):
                                 nucs_read_wildtype += 1
                             else:
                                 nucs_outside_alignment += 1
@@ -2831,6 +2846,7 @@ def detect_point_mutations(genome_index, refdb):
                         # or the one before it. No matching gap reads the
                         # site wild-type when the annotated codon is aligned.
                         _ins_fired = False
+                        _ins_ambig = False   # flaw 508
                         for _i in range(len(blocks) - 1):
                             _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
                             _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
@@ -2877,6 +2893,11 @@ def detect_point_mutations(genome_index, refdb):
                                     _gq = _qe_p + _d
                                     _gap_seq = seg[_gte:_gts].upper()
                                     if any(c not in "ACGT" for c in _gap_seq):
+                                        # flaw 508: an ambiguous gap at the row's
+                                        # locus is an unresolved read, not
+                                        # wild-type evidence
+                                        if ((_gq - 1 - promo) // 3 + 1) in (codon - 1, codon):
+                                            _ins_ambig = True
                                         _k += 1
                                         continue
                                     _frames = []
@@ -2929,7 +2950,9 @@ def detect_point_mutations(genome_index, refdb):
                                     break
                         if _ins_fired:
                             continue
-                        if any(qs <= wt_codon_start < qe for qs, qe, _, _ in blocks):
+                        if _ins_ambig:
+                            codons_with_ambiguity += 1
+                        elif any(qs <= wt_codon_start < qe for qs, qe, _, _ in blocks):
                             codons_read_wildtype += 1
                         else:
                             codons_outside_alignment += 1

@@ -2564,6 +2564,45 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_ambiguous_insertion_at_locus_counts_ambiguity_not_wildtype():
+    """flaw 508 regression: an insertion row whose gap sits exactly at the
+    row's locus but whose inserted bases carry an ambiguity code (the sample
+    may carry exactly the published insertion with one unresolvable base)
+    used to fall through the sweeps' token miss into the wild-type fallthrough
+    - the counters asserted the site read WILD-TYPE, evidence the event did
+    not happen, on data that cannot resolve it. Both ins branches now track a
+    locus-matching ambiguous gap and count it in the ambiguity buckets
+    instead; a clean non-matching insertion still reads wild-type, and a
+    matching one still fires."""
+    db = ReferenceDB(refdb_dir="refdb", pfdb_dir="pfdb",
+                     pointfinder_species=["staphylococcus_aureus"])
+    recs = read_fasta(os.path.join("pfdb", "staphylococcus_aureus", "rpoB.fsa"),
+                      is_path=True)
+    wt = recs[0][1].upper().replace("U", "T")
+    def scan(q):
+        res, _, pstats = detect_point_mutations(GenomeIndex([("c1", q)]), db)
+        return res, pstats
+    # ambiguous insertion at the NUC ins row's locus: ambiguity, never wild-type
+    res, ps = scan(wt[:1419] + "GGN" + wt[1419:])
+    assert ps.get("nucs_with_ambiguity", 0) >= 1, ps
+    assert ps.get("nucs_read_wildtype", 0) == 0, ps
+    # a matching insertion still fires
+    res2, ps2 = scan(wt[:1419] + "GGA" + wt[1419:])
+    assert ps2.get("nucs_ins_fired", 0) == 1, ps2
+    assert ps2.get("nucs_with_ambiguity", 0) == 0, ps2
+    # a clean insertion the table does not list still reads wild-type
+    res3, ps3 = scan(wt[:1419] + "AAA" + wt[1419:])
+    assert ps3.get("nucs_with_ambiguity", 0) == 0, ps3
+    assert ps3.get("nucs_read_wildtype", 0) >= 1, ps3
+    # the AA ins branch: an ambiguous gap at the protein-ins row's locus counts
+    # ambiguity, a matching one fires
+    res4, ps4 = scan(wt[:1422] + "GGN" + wt[1422:])
+    assert ps4.get("codons_with_ambiguity", 0) >= 1, ps4
+    res5, ps5 = scan(wt[:1422] + "GGG" + wt[1422:])
+    assert ps5.get("codons_ins_fired", 0) == 1, ps5
+    assert ps5.get("codons_with_ambiguity", 0) == 0, ps5
+
+
 def test_substitution_adjacent_to_insertion_still_fires():
     """flaw 507 regression: when a substitution sits right beside an insertion
     (the shipped S. aureus rpoB rifampicin mechanism: N474K plus the glycine
