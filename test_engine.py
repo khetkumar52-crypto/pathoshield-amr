@@ -4236,3 +4236,11 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     crit = {h["gene"] for h in rep["critical"]}
     assert "blaOXA-51" not in crit, crit
     assert "blaSME-1" in crit, crit
+
+
+def test_required_gate_accepts_non_string_required():
+    """flaw 511: a consumer-supplied required row with a non-string value
+    must read as text that names no companion, not crash the fixpoint."""
+    for bad in (None, "", 0, 1.5, [], {}, True, 3):
+        assert E._required_satisfied(bad, set()) is True
+        assert E._required_satisfied(bad, {("gyrA", "D82G")}) is True

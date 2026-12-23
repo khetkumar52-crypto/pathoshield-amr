@@ -3252,7 +3252,11 @@ def _required_satisfied(required, fired):
 
     True when required is empty, or when at least one alternative set is fully
     present in `fired`. A token whose gene root never matches simply never
-    satisfies - the same rule a strict reader would apply."""
+    satisfies - the same rule a strict reader would apply. flaw 511: a
+    non-string required value (a consumer-supplied row; the loader already
+    coerces its own cells) reads as text, and text that names no real
+    companion drops the conditional claim instead of crashing the fixpoint."""
+    required = str(required or "")
     if not required:
         return True
     for alt in required.split(";"):
