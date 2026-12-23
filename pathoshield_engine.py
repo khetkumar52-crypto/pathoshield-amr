@@ -1207,6 +1207,11 @@ class ReferenceDB:
                     del_len = m.get("del_len")
                     if del_len:
                         wt_bases = seq_g[wt_pos:wt_pos + del_len].upper().replace("U", "T")
+                        # flaw 509: an ambiguous wild-type base verifies nothing
+                        # (the same law the AA loop below already applies); a
+                        # contradiction claim needs a readable wild type
+                        if any(c not in "ACGTU" for c in wt_bases):
+                            continue
                         if wt_bases != m["res_nucs"][0]:
                             self.pf_nuc_ref_mismatch.append(
                                 f"{sp}/{gene} codon {codon}: table del "
@@ -1216,6 +1221,11 @@ class ReferenceDB:
                         # flaw 482: an insertion row claims no reference base
                         continue
                     wt_base = seq_g[wt_pos].upper()
+                    # flaw 509: an ambiguous wild-type base verifies nothing;
+                    # flagging "table A vs wild-type N" asserts a contradiction
+                    # the record does not make (the AA loop already skips these)
+                    if wt_base not in "ACGTU" or len(wt_base) != 1:
+                        continue
                     if m["ref_nuc"] != wt_base:
                         self.pf_nuc_ref_mismatch.append(
                             f"{sp}/{gene} codon {codon}: table Ref "

@@ -2564,6 +2564,40 @@ def test_pointfinder_required_dotted_alternatives():
 
 
 
+def test_nuc_verifier_skips_ambiguous_wildtype_bases():
+    """flaw 509 regression: the load-time NUC ref verifier compared the table's
+    Ref base against the wild-type base with no ambiguity skip, unlike the AA
+    loop one block below it (whose comment already states the law: an
+    ambiguous wild-type base verifies nothing). A rebuilt wild-type record
+    carrying an N at an annotated position would have produced a
+    pf_nuc_ref_mismatch entry asserting a contradiction the record does not
+    make ("table Ref A vs wild-type N"), on both the substitution check and
+    the deletion-span check."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
+            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
+        wt = "ACGTN" + "ACGT" * 20      # N at 0-based 4
+        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
+            fh.write(">rpoB_1_ACC1\n" + wt + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            # ambiguous wt base at the annotated position: verifies nothing
+            fh.write("NUC\tA\t\t5\trpoB_1_ACC1\tT\tRifamycin\tres\t1\tx\t\n")
+            # a real wrong ref still flags
+            fh.write("NUC\tC\t\t6\trpoB_1_ACC1\tT\tRifamycin\tres\t2\tx\t\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    assert r.pf_nuc_ref_mismatch == [
+        "testsp/rpoB codon 6: table Ref C vs wild-type A"], r.pf_nuc_ref_mismatch
+
+
 def test_ambiguous_insertion_at_locus_counts_ambiguity_not_wildtype():
     """flaw 508 regression: an insertion row whose gap sits exactly at the
     row's locus but whose inserted bases carry an ambiguity code (the sample
