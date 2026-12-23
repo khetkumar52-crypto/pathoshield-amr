@@ -6,7 +6,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_alleles,
                                 detect_point_mutations, dedupe_mutations, interpret,
                                 revcomp, is_critical, phenotype_names_carbapenem,
-                                interpret, _align_stats, PATHOSHIELD_VERSION)
+                                _required_satisfied, _align_stats,
+                                PATHOSHIELD_VERSION)
 
 def test_revcomp():
     assert revcomp("ACGTN") == "NACGT"
