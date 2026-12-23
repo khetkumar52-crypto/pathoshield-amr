@@ -454,3 +454,4 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
  the logged full run, the new one verified separately after the 830s wall
  timeout on this slow box); exports pass; benchmark exit 0, 18/18 matched,
  0 missed, 0 extra, wall 136s.
+495 | **engine+app** | Both PointFinder load-time verifiers skipped a mutation row whose codon number points OUTSIDE the wild-type record with a bare `continue`: a rebuilt table with shifted or renumbered codons (the exact off-by-one the shipped neisseria rpsE del row carries) verified nothing and left no trace, while a wrong ref base at a VALID position was flagged loudly. The out-of-range skip now records a `pf_codon_out_of_range` entry (NUC: codon>0 or promoter-relative; AA: codon>0), the machinery note reports it like every other shipped contradiction, and shipped-db verification counts 0 such rows. | test_pointfinder_out_of_range_codon_rows_surface | PASS 142+exports

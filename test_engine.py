@@ -3463,6 +3463,55 @@ def test_pointfinder_aa_ins_row_survives_slid_tie_and_depth():
     res3, _m3, stats3 = fixture(wt0)
     assert len(res3) == 1, (res3, stats3)
 
+def test_pointfinder_nuc_ins_row_survives_deep_tie_chain():
+    """flaw 492 regression: the NUC insertion readout's slid-window sweep
+    still tried only the offsets 0..3. A tie slide is a PREFIX condition
+    (slide k needs every swapped pair up to k equal), so inside a repeat
+    longer than 3 bases the chain keeps holding and the published window can
+    sit deeper than 3 off the gap the aligner picks: a sample carrying
+    exactly the published insertion read as wild-type. The sweep now walks
+    each direction out while the tie holds, bounded by the block edges."""
+    import types, random
+    from pathoshield_engine import detect_point_mutations, GenomeIndex
+    TOKEN = "AGCGGC"
+    def fixture(wt):
+        sample = wt[:59] + TOKEN + wt[59:]
+        row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 60, "ins": True,
+               "res_nucs": [TOKEN], "type": "NUC", "class": "quinolone",
+               "phenotype": "cipro", "pmids": "1", "notes": "n",
+               "mechanism": "", "required": ""}
+        refdb = types.SimpleNamespace(
+            species_tables={"test_species": {"acrA": wt}},
+            mutation_tables={"test_species": [row]},
+            pf_species_requested=["test_species"], pf_tables_missing=[],
+            pf_rows_skipped=0, pf_multi_record_genes=0,
+            pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+        plus = "AACGT" * 30 + sample + "TTGCA" * 30
+        return detect_point_mutations(
+            GenomeIndex([("plus_gen", plus)]), refdb)
+    # depth-4 left tie chain: sliding the published target gap (te_p = 59)
+    # left by k steps needs seg[59-k] == seg[65-k], which the four forced
+    # bases deliver ("C G G C" over wt[55:59] mirrors the inserted AGCGGC);
+    # the aligner picks the far end of the chain and the published window
+    # sits at offset +4, past the old 3-offset cap
+    random.seed(0)
+    w = list("".join(random.choice("ACGT") for _ in range(300)))
+    w[55:59] = list("CGGC")
+    res, _m, stats = fixture("".join(w))
+    hits = [h["change"] for h in res if h["change"].endswith("ins" + TOKEN)]
+    assert hits == ["60insAGCGGC"], (hits, stats)
+    assert stats["nucs_ins_fired"] == 1, stats
+
+    # no-tie control: with no chain the straight gap is the aligner's pick
+    # and the row still fires at the published position
+    random.seed(0)
+    w = list("".join(random.choice("ACGT") for _ in range(300)))
+    w[55:59] = ["T", "A", "T", "A"]
+    res3, _m3, stats3 = fixture("".join(w))
+    hits3 = [h["change"] for h in res3 if h["change"].endswith("ins" + TOKEN)]
+    assert hits3 == ["60insAGCGGC"], (hits3, stats3)
+    assert stats3["nucs_ins_fired"] == 1, stats3
+
 if __name__ == "__main__":
     print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
     """Run EVERY test_* function defined in this module, in definition order.
