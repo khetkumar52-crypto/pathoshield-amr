@@ -437,9 +437,12 @@ def test_paste_path_size_cap():
         # under the cap the old parse path still runs (empty text -> no-sequence card)
         html, paths, secs = appmod.run_screen("", "")
         assert "No sequence found" in html and paths is None
-        # a non-string paste (API abuse) still degrades to the parse card, not a crash
+        # a non-string paste (API abuse) still degrades to a card, not a crash:
+        # since flaw 514 the engine reads a falsy text as no text, so the honest
+        # card is "No sequence found" (the parse card fired only when the reader
+        # crashed on the value)
         html, paths, secs = appmod.run_screen(None, "")
-        assert "could not be parsed" in html
+        assert "No sequence found" in html and paths is None
     finally:
         appmod.MAX_PASTE_CHARS = real_cap
 
