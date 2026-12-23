@@ -643,6 +643,48 @@ def test_pointfinder_promoter_del_alts_only_file_loads():
     assert r.pf_rows_without_wt["testsp"] == 0
 
 
+
+def test_pointfinder_out_of_range_codon_rows_surface():
+    """flaw 495 regression: a mutation row whose codon number points outside
+    the wild-type record entirely used to be silently skipped by BOTH load-time
+    verifiers (the NUC bounds check and the AA frame check both fell through a
+    bare `continue`). A rebuilt table with shifted or renumbered codons - the
+    exact off-by-one the shipped neisseria rpsE del row carries - verified
+    nothing and left no trace, while a WRONG ref base at a VALID position was
+    flagged loudly. The out-of-range skip now records a pf_codon_out_of_range
+    entry, and the machinery note reports it like every other shipped
+    contradiction."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
+        sp_dir = os.path.join(pfdb_dir, "testsp")
+        os.makedirs(sp_dir); os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
+            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
+            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
+                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
+            # AA row: codon 9 lies beyond the 8-aa wild-type below
+            fh.write("AA\t\tS\t9\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
+            # NUC row: codon 40 lies beyond the same 24 bp record
+            fh.write("NUC\tT\t\t40\tgyrA_1_NC_000913\tG\tQuinolone\tres\t2\tx\t\n")
+            # in-range control: wrong ref base at a VALID codon must keep
+            # landing in the mismatch list, not the out-of-range one
+            fh.write("AA\t\tL\t2\tgyrA_1_NC_000913\tF\tQuinolone\tres\t3\tx\t\n")
+        # 24 bp wild-type = 8 aa: codon 2 is in frame, codons 9 (aa) and 40 (nuc) are not
+        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
+            fh.write(">gyrA_1_NC_000913\n" + "ACGT" * 6 + "\n")
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=["testsp"])
+    assert len(r.pf_codon_out_of_range) == 2, r.pf_codon_out_of_range
+    assert any("codon 9" in s for s in r.pf_codon_out_of_range), r.pf_codon_out_of_range
+    assert any("codon 40" in s for s in r.pf_codon_out_of_range), r.pf_codon_out_of_range
+    assert r.pf_aa_ref_mismatch, r.pf_aa_ref_mismatch
+    assert all("codon 2" in s for s in r.pf_aa_ref_mismatch), r.pf_aa_ref_mismatch
+    assert not any("codon 9" in s for s in r.pf_aa_ref_mismatch)
+
 def test_pointfinder_span_classifier_rejects_out_of_range_span():
     """flaw 490 regression: a span that does not exist inside the reference
     must never be classified. The loader's post-load verifier skips
@@ -3412,13 +3454,12 @@ def test_pointfinder_aa_ins_row_survives_slid_tie_and_depth():
     assert res2[0]["change"] == "50insSG", res2
     assert stats2["codons_ins_fired"] == 1, stats2
 
-    # control: with no tie the straight gap is the aligner's pick and the row
-    # still fires at the published position
-    while True:
-        r2 = random.Random(7)
-        wt0 = "".join(r2.choice("ACGT") for _ in range(300))
-        if wt0[149] != "C" and wt0[150] != "A" and wt0[148] != "G":
-            break
+    # control: with NO tie anywhere the straight gap is the aligner's only
+    # pick and the row still fires at the published position (the ten T's
+    # forced over wt[146:155] break every tie chain: a left slide needs
+    # wt[149]='C', a right slide needs wt[150]='A', neither can hold)
+    w = list(base); w[146:156] = ["T"] * 10
+    wt0 = "".join(w)
     res3, _m3, stats3 = fixture(wt0)
     assert len(res3) == 1, (res3, stats3)
 

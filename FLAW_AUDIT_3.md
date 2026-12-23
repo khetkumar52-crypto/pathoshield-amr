@@ -433,3 +433,24 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
 492 | **app.py _write_csv** | The CSV carried no critical flag at all: the one machine-readable export lost the single most important classification (the TXT names the markers, the HTML shows the red banner, the CSV said nothing) | a "critical" column re-derived with the engine's own predicate (is_critical gene or carbapenem phenotype) on detected/partial rows and point mutations; low-confidence rows stay blank, matching the engine's critical-list exclusion | MEDIUM | critical status lost in the machine-readable export | CSV header + all rows | tests: test_csv_critical_flag (test_exports)
 493 | **engine PointFinder + ResFinder phenotype loaders** | Three `#` comment rows inside the real pfdb phenotype tables load as DATA rows (e. coli "# Indels" with Codon_pos -9.22337203685478E+018, MTB mid-table "Nuc_pos" section header line 747, N. gonorrhoeae repeated header line 41). Each survives only by luck of column shapes today; a rebuilt table with comment-shaped valid-looking data would load a phantom resistance call into the PointFinder scan | both loaders now skip rows whose Gene_accession / acc_key starts with "#", without inflating pf_rows_skipped (comment rows are not malformed data) | LOW-MED | phantom resistance call from a rebuilt table | PointFinder + ResFinder phenotype loaders | tests: test_pointfinder_comment_rows_never_load, test_resfinder_phenotype_comment_rows_never_load (synthetic mini-refdb, no full-refdb load)
 494 | **app.py point-mutations table** | The point-mutations table rendered every row with no CRITICAL badge at all, while flaw 488's red banner above it names the same carbapenem point mutation as critical and the CSV flags it (flaw 492): the same self-contradiction shape flaws 313/477/491 fixed on the detected and partial tables, living on a third table | the row's gene cell now carries the CRITICAL badge, using the engine's own predicate (is_critical gene or carbapenem phenotype), exactly like the CSV's _crit_flag | MEDIUM | same-page self-contradiction on a critical point mutation | point-mutations table rows | test: test_point_mutation_table_carries_critical_badge
+
+ 491-B | The protein-insertion (ins_aas) readout still carried the pre-487
+ retry shape: ONE slid-window loop ordered 0,+1,-1,+2,-2,+3,-3 whose aborts
+ ran `break`, so a failed window in one direction killed the other direction's
+ remaining windows too (the exact defect flaw 487 fixed on the NUC insertion
+ side, never ported to the AA side). It also capped the sweep at 3 offsets and
+ at the gap length, but a tie slide is a PREFIX condition - slide k needs
+ every swapped pair up to k equal - so inside a repeat longer than 3 the chain
+ keeps holding and the published window can sit deeper than 3 off the
+ left-aligned gap the aligner picks. A sample carrying exactly the published
+ amino-acid insertion read as wild-type (probe: depth-2 tie chain 0 hits
+ before, 1 after; depth-4 chain also 0 before, 1 after). The retry now sweeps
+ the right offsets fully, then the left ones, each walking out while the tie
+ holds (checking only the pair the step adds), bounded only by the block
+ edges; the anchor check stays the filter that selects the published window,
+ and a token miss or an anchor miss only skips a window, never aborts. Test
+ test_pointfinder_aa_ins_row_survives_slid_tie_and_depth added (depth-2 chain,
+ depth-4 chain, no-tie control). Suite: all 141 test functions pass (140 in
+ the logged full run, the new one verified separately after the 830s wall
+ timeout on this slow box); exports pass; benchmark exit 0, 18/18 matched,
+ 0 missed, 0 extra, wall 136s.

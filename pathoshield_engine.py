@@ -561,6 +561,11 @@ class ReferenceDB:
         self.pf_nuc_ref_mismatch = []
         # flaw 478: same check for amino-acid rows
         self.pf_aa_ref_mismatch = []
+        # flaw 495: rows whose codon number points outside the wild-type
+        # record entirely are the same table-vs-reference contradiction the
+        # mismatch checks above surface; they used to verify nothing and
+        # leave no trace (see the verification loops below)
+        self.pf_codon_out_of_range = []
         if not os.path.isdir(pfdb_dir):
             raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
                              "database looks missing or unpacked to the wrong place")
@@ -1045,6 +1050,16 @@ class ReferenceDB:
                         continue
                     wt_pos = promo_len + codon - 1 if codon > 0 else promo_len + codon
                     if not (0 <= wt_pos < len(seq_g)):
+                        # flaw 495: a positive codon, or a promoter-relative
+                        # negative one, landing outside the wild-type record
+                        # is a table-vs-reference contradiction exactly like
+                        # the ref-base mismatches this loop surfaces. Skip
+                        # the verification, but say so; a rebuilt table with
+                        # shifted or renumbered codons used to verify
+                        # nothing and leave no trace at all.
+                        self.pf_codon_out_of_range.append(
+                            f"{sp}/{gene} codon {codon} lies outside the "
+                            f"{len(seq_g)} bp wild-type record")
                         continue
                     # flaw 481: a deletion row carries no reference base ('-'
                     # is a shape marker, not a claim), so its check instead
@@ -1102,6 +1117,12 @@ class ReferenceDB:
                         continue
                     start = promo_len + (codon - 1) * 3
                     if not (0 <= start and start + 3 <= len(seq_g)):
+                        # flaw 495: same surface as the NUC loop above - a
+                        # codon beyond the wild-type gene length used to be
+                        # silently skipped instead of reported
+                        self.pf_codon_out_of_range.append(
+                            f"{sp}/{gene} codon {codon} lies outside the "
+                            f"{len(seq_g)} aa wild-type record")
                         continue
                     wt_codon = seq_g[start:start + 3].upper()
                     if any(c not in "ACGT" for c in wt_codon):
@@ -2776,6 +2797,11 @@ def detect_point_mutations(genome_index, refdb):
         "nucs_ref_mismatch_detail": list(getattr(refdb, "pf_nuc_ref_mismatch", []))[:10],
         "aa_ref_mismatch_rows": len(getattr(refdb, "pf_aa_ref_mismatch", [])),
         "aa_ref_mismatch_detail": list(getattr(refdb, "pf_aa_ref_mismatch", []))[:10],
+        # flaw 495: mutation rows whose codon number sits outside the
+        # wild-type record; the verify loops skip them, so this is their
+        # only trace
+        "codon_out_of_range_rows": len(getattr(refdb, "pf_codon_out_of_range", [])),
+        "codon_out_of_range_detail": list(getattr(refdb, "pf_codon_out_of_range", []))[:10],
         "pf_multi_record_genes": int(getattr(refdb, "pf_multi_record_genes", 0)),
         "mutation_rows_without_wt": int(sum(getattr(refdb, "pf_rows_without_wt", {}).values())),
     }
