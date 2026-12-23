@@ -210,18 +210,32 @@ def _reject_lost_orphan(orphan):
     sequence: its leading contig silently shrinks, which can flip a screen
     from "resistance found" to "none found". Real DNA is almost pure ACGT
     (IUPAC codes are rare), so junk lines - which survive translation as
-    mostly Ns - never trip the guard, while a big orphan block raises."""
+    mostly Ns - never trip the guard, while a big orphan block raises.
+
+    flaw 501: the raise threshold used to sit at 500 bp, so a SHORTER pure-ACGT
+    orphan block (a primer block, a small insert, a lost 400 bp header line)
+    was still swallowed whole with no note anywhere - the report said nothing
+    about sequence it never screened. The threshold is now 200 bp: junk prose
+    still cannot pass the purity test, so nothing that was tolerated as junk
+    starts raising, while real DNA at orphan scale does. Below that threshold
+    a pure-ACGT orphan is still dropped, and read_fasta records it in the
+    cleanup notes (orphan_bp_dropped) so the report can say so honestly.
+
+    Returns the number of bp dropped as LOOKING like real DNA (0 for junk
+    prose or empty), so the caller can note it without re-testing purity."""
     seq = "".join(orphan)
-    if len(seq) < 500:
-        return
+    if not seq:
+        return 0
     acgt = sum(seq.count(c) for c in "ACGT")
     non_n = len(seq) - seq.count("N")
-    if non_n and acgt / non_n >= 0.9:
+    looks_like_dna = bool(non_n) and acgt / non_n >= 0.9
+    if looks_like_dna and len(seq) >= 200:
         raise ValueError(
             f"The input has {len(seq):,} bp of sequence BEFORE the first '>' FASTA "
             "header line, so it belongs to no record and would be screened as "
             "nothing. Add a '>' header line above it (like >contig_1), or delete "
             "that leading block if it is not your sequence.")
+    return len(seq) if looks_like_dna else 0
 
 
 def read_fasta(path_or_text, is_path=True, notes=None):
@@ -242,6 +256,8 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     honest count of the characters this cleanup REMOVED from inside sequence
     lines: gap_chars_removed ('-', '.', '*'), digits_removed, spaces_removed,
     records_affected (how many committed records carried any) and total_removed.
+    flaw 501 adds orphan_bp_dropped: pure-ACGT sequence found before the first
+    '>' header line that was too short to raise and so was NOT screened.
     Removal shifts every reported coordinate after a removed character relative
     to the caller's original file, so the report must say so; without a dict the
     behaviour is byte-identical to before and nothing is counted.
@@ -266,6 +282,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     _n_unknown = 0                        # flaw 499 junk-becomes-N counters
     _rec_unknown = False
     _records_unknown = 0
+    _orphan_bp_dropped = 0                # flaw 501: DNA-like orphan bp dropped silently
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
         if not line:
@@ -296,7 +313,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             # line after the first byte let the ">" ride along (hdr[0] became
             # ">contig_1", or bare ">" for an indented empty header). Strip
             # the line first so the id is parsed from after the >.
-            _reject_lost_orphan(orphan)
+            _orphan_bp_dropped += _reject_lost_orphan(orphan)
             orphan = []
             hdr = raw_line.strip()[1:].split()
             base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
@@ -353,7 +370,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             if _rec_unknown:
                 _records_unknown += 1
             _rec_unknown = False
-    _reject_lost_orphan(orphan)
+    _orphan_bp_dropped += _reject_lost_orphan(orphan)
     if notes is not None:
         notes["gap_chars_removed"] = _n_gaps
         notes["digits_removed"] = _n_digits
@@ -362,6 +379,9 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         notes["total_removed"] = _n_gaps + _n_digits + _n_spaces
         notes["unknown_chars_replaced"] = _n_unknown
         notes["records_with_unknown"] = _records_unknown
+        # flaw 501: pure-ACGT orphan bp too short to raise (under 200 bp)
+        # was dropped without any record; count it so the report can say so
+        notes["orphan_bp_dropped"] = _orphan_bp_dropped
     return contigs
 
 def write_fasta(path, records, width=70):
@@ -2994,9 +3014,30 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     fires only on the row's explicit withdrawal of its own drug list
     ("not resistance", "does not confer resistance"), never on narrower
     commentary such as "phenotype not observed in E. coli laboratory clones",
-    which does not contradict the assertion for other hosts."""
-    if notes and re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", str(notes), re.I):
-        return False
+    which does not contradict the assertion for other hosts. flaw 499-B adds
+    the conditional-gate wording: the shipped blaOXA-51 row conditions its own
+    Imipenem claim on the simultaneous presence of ISAba1, an element the
+    engine cannot evaluate, so the row asserts nothing the engine can
+    verify."""
+    if notes:
+        n = str(notes)
+        if re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n, re.I):
+            return False
+        # flaw 499-B: a row whose own Notes GATE the claim on a companion the
+        # engine cannot verify asserts nothing the engine can verify. The
+        # shipped blaOXA-51_1_DQ385606 row lists Imipenem while its Notes say
+        # "Phenotype described in Acinetobacter baumannii if simultaneous
+        # presence of insertion sequence ISAba1": blaOXA-51 is the intrinsic
+        # OXA of A. baumannii (essentially every isolate carries it) and
+        # without ISAba1 it is carbapenem-SUSCEPTIBLE, the common case, so
+        # every plain blaOXA-51 genome earned the CRITICAL carbapenemase
+        # banner. No insertion-sequence records ship in the reference
+        # database, so the condition cannot be evaluated here; a weaker hedge
+        # ("expression ... varies based on the strain backgroung") still
+        # badges, because it does not negate the claim for a strain where the
+        # gene IS expressed.
+        if re.search(r"if\s+simultaneous\s+presence\s+of", n, re.I):
+            return False
     p = (phenotype or "").lower()
     return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
 

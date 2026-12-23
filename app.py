@@ -472,6 +472,15 @@ def _cleanup_note(cleanup):
                      "cannot be detected."
                      % (f"{cleanup.get('unknown_chars_replaced', 0):,}",
                         f"{cleanup.get('records_with_unknown', 0):,}"))
+    # flaw 501: sequence found before the first '>' header line that was too
+    # short to raise (under 200 bp) was dropped with no record anywhere. If it
+    # looked like real DNA the reader deserves to know it was never screened.
+    if cleanup.get("orphan_bp_dropped"):
+        parts.append("This file also carried %s bp of sequence before the first '>' header "
+                     "line. It belongs to no record, so it was NOT screened; if that block "
+                     "is part of your sample, add a '>' header line above it (like >contig_1) "
+                     "and run again."
+                     % f"{cleanup.get('orphan_bp_dropped', 0):,}")
     return " ".join(parts)
 
 

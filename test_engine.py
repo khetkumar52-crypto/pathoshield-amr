@@ -495,6 +495,54 @@ def test_read_fasta_orphan_sequence_before_header_raises():
         assert "BEFORE the first '>'" in str(e)
 
 
+def test_read_fasta_short_orphan_dna_threshold_and_notes():
+    """flaw 501 regression: the orphan guard used to raise only at >=500 bp,
+    so a SHORTER pure-ACGT orphan block (a primer block, a small insert, a
+    lost 400 bp header line) was swallowed whole with no note anywhere. The
+    threshold is now 200 bp (junk prose still cannot pass the purity test),
+    and a smaller DNA-like orphan is recorded in the cleanup notes as
+    orphan_bp_dropped instead of vanishing."""
+    import random
+    random.seed(501)
+    dna400 = "".join(random.choice("ACGT") for _ in range(400))
+    # a 400 bp pure-ACGT orphan now raises loudly, like its 600 bp sibling
+    try:
+        read_fasta(dna400 + "\n>c1\nACGTACGTACGT", is_path=False)
+        raise AssertionError("a 400 bp pure-DNA orphan must raise")
+    except ValueError as e:
+        assert "BEFORE the first '>'" in str(e)
+    # a 150 bp pure-ACGT orphan stays below the raise threshold but is
+    # recorded in the notes instead of vanishing
+    dna150 = dna400[:150]
+    notes = {}
+    recs = read_fasta(dna150 + "\n>c1\nACGTACGTACGT", is_path=False, notes=notes)
+    assert recs == [("c1", "ACGT" * 3)], recs
+    assert notes["orphan_bp_dropped"] == 150, notes
+    # without a notes dict the same parse is byte-identical to before
+    recs2 = read_fasta(dna150 + "\n>c1\nACGTACGTACGT", is_path=False)
+    assert recs2 == recs
+    # prose junk still never trips the guard and never pollutes the note
+    prose = ("the quick brown fox jumps over the lazy dog " * 15).upper()[:600]
+    notes2 = {}
+    recs3 = read_fasta(prose + "\n>c1\nACGTACGTACGT", is_path=False, notes=notes2)
+    assert recs3 == [("c1", "ACGT" * 3)], recs3
+    assert notes2["orphan_bp_dropped"] == 0, notes2
+    # the note stays at 0 on a completely clean file
+    notes3 = {}
+    read_fasta(">c1\nACGTACGTACGT", is_path=False, notes=notes3)
+    assert notes3["orphan_bp_dropped"] == 0, notes3
+
+
+def test_app_cleanup_note_reports_dropped_orphan():
+    """flaw 501: the report must say when sequence before the first header
+    was dropped, and stay silent when none was."""
+    import app
+    assert app._cleanup_note({"orphan_bp_dropped": 150}).startswith(
+        "This file also carried 150 bp of sequence before the first '>' header")
+    assert "NOT screened" in app._cleanup_note({"orphan_bp_dropped": 150})
+    assert app._cleanup_note({"total_removed": 0, "orphan_bp_dropped": 0}) == ""
+
+
 def test_read_fasta_small_junk_before_header_still_tolerated():
     # a tiny metadata line before the header keeps the old tolerance
     recs = read_fasta("downloaded from ncbi\n>c1\nACGTACGTACGTACGT", is_path=False)
@@ -3801,3 +3849,53 @@ if __name__ == "__main__":
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
         raise SystemExit(1)
     print("ALL PASS")
+
+def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
+    """flaw 499-B: the shipped blaOXA-51_1_DQ385606 row lists Imipenem in its
+    Phenotype column while its own Notes gate the claim: "Phenotype described
+    in Acinetobacter baumannii if simultaneous presence of insertion sequence
+    ISAba1". blaOXA-51 is the INTRINSIC OXA of Acinetobacter baumannii -
+    essentially every isolate carries it - and without ISAba1 supplying a
+    promoter the isolate is carbapenem-SUSCEPTIBLE, the common case. The
+    flaw-457 withdrawal ("but not resistance") does not match this wording, so
+    a genome carrying plain blaOXA-51 earned the CRITICAL carbapenemase
+    verdict banner on a claim its own row does not make unconditionally: the
+    engine cannot evaluate the ISAba1 condition (no insertion-sequence records
+    ship in the reference database), so the row asserts nothing the engine can
+    verify. The fix fires only on the row's own conditional wording ("if
+    simultaneous presence of"), never on weaker commentary such as
+    blaOXA-255's "expression ... varies based on the strain backgroung", which
+    does not negate the claim for a strain where it is expressed."""
+    r = ReferenceDB("refdb", "pfdb")
+    ox = r.phenotypes["blaOXA-51_1_DQ385606"]
+    assert "imipenem" in ox["phenotype"].lower()
+    assert not phenotype_names_carbapenem(ox["phenotype"], ox["notes"]), (
+        f"the conditional blaOXA-51 row still badged: {ox['notes']}")
+    # narrower commentary does not cancel the badge (flaw 457's control, plus
+    # the shipped "varies" row)
+    assert phenotype_names_carbapenem("Imipenem, Meropenem",
+                                      r.phenotypes["blaOXA-164_1_GU831575"]["notes"])
+    assert phenotype_names_carbapenem("Imipenem, Meropenem",
+                                      r.phenotypes["blaOXA-255_1_KC479325"]["notes"])
+    # pin the corpus: every shipped row whose notes carry the conditional
+    # wording must be withdrawn, so a database refresh that re-words the gate
+    # fails here instead of silently mis-badging
+    cond = [a for a, ph in r.phenotypes.items()
+            if ph.get("notes") and re.search(r"if\s+simultaneous\s+presence\s+of",
+                                             ph["notes"], re.I)]
+    assert len(cond) >= 1, "no shipped conditional rows; re-anchor this pin"
+    for a in cond:
+        ph = r.phenotypes[a]
+        assert not phenotype_names_carbapenem(ph["phenotype"], ph["notes"]), a
+    # end-to-end: the badge routes through interpret() for gene hits
+    hit = {"call": "detected", "gene": "blaOXA-51", "allele": "blaOXA-51_1_DQ385606",
+           "identity_pct": 99.8, "coverage_pct": 100.0,
+           "drug_class": "Beta-lactam", "phenotype": ox["phenotype"],
+           "notes": ox["notes"],
+           "contig": "c1", "start": 100, "end": 800, "strand": "+"}
+    pos = dict(hit, gene="blaSME-1", allele="blaSME-1_1_X",
+               phenotype="Imipenem, Meropenem", notes="", start=2000, end=2600)
+    rep = interpret([hit, pos], [])
+    crit = {h["gene"] for h in rep["critical"]}
+    assert "blaOXA-51" not in crit, crit
+    assert "blaSME-1" in crit, crit
