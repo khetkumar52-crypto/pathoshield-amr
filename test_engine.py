@@ -4332,3 +4332,21 @@ def test_dedupe_loci_tolerates_bad_shapes():
         # non-list shape and non-dict rows still read as nothing (flaw 516)
         for bad in (None, 3, "x", {"a": 1}, [None, 5, "x"]):
             E._dedupe_loci(bad)
+
+    def test_dedupe_mutations_tolerates_bad_shapes(self):
+        """flaw 518: a mutation list in a non-list shape reads as no mutations
+        and a row that is not a dict asserts nothing and is dropped; a row
+        missing the gene or change key field reads as empty text and merges
+        only with rows carrying the exact same empty key, never with a real
+        mutation, and one odd row cannot crash the merge."""
+        import pathoshield_engine as E
+        a = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Nalidixic acid"}
+        b = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Ciprofloxacin"}
+        out = E.dedupe_mutations([a, b])
+        assert len(out) == 1 and "Ciprofloxacin" in list(out.values())[0]["drug"]
+        # non-list shapes read as no mutations, never crash
+        for bad in (None, 3, "ACGT", True, {}, [None, 5, "x"]):
+            assert E.dedupe_mutations(bad) == {}
+        # a row missing a key field merges only with the same empty key
+        out = E.dedupe_mutations([a, {"gene": "x"}, {"gene": "x"}, {"change": "S83L"}])
+        assert len(out) == 3  # real + keyless-gene pair + keyless-change row

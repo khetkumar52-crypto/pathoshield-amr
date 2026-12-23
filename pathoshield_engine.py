@@ -3368,9 +3368,22 @@ def dedupe_mutations(muts):
     Merged rows union phenotype, drug class, PMIDs, notes and species refs,
     case-insensitively (a casing-only variant is the same value; the first
     casing a reader saw is kept, matching the by-class summary)."""
+    # flaw 518: a mutation list in a non-list shape (None, a bare value a
+    # consumer wrote when it recorded nothing) reads as no mutations, the same
+    # rule flaw 512 applied to interpret's buckets; a row that is not a dict
+    # asserts nothing and is dropped, the same law flaw 515/516 applied to the
+    # bucket and locus rows
+    if not isinstance(muts, (list, tuple)):
+        muts = []
+    muts = [m for m in muts if isinstance(m, dict)]
     out = {}
     for mu in muts:
-        key = (str(mu["gene"]), _codon_key(mu.get("codon", 0)), str(mu["change"]))
+        # flaw 518: a row missing the gene or change key field reads as empty
+        # text (the flaw 513 rule), so one incomplete consumer row cannot
+        # crash the merge; a keyless row then merges only with rows carrying
+        # the exact same empty key, never with a real mutation
+        key = (str(mu.get("gene", "")), _codon_key(mu.get("codon", 0)),
+               str(mu.get("change", "")))
         if key in out:
             # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
             # a reader saw: species tables overlap and one table can say
