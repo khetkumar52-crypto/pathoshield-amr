@@ -645,8 +645,9 @@ def _write_txt(report, meta, path):
         else:
             _scan_desc = str(psm)
         _pst = (meta.get("point_stats", {}) or {})
-        _gm = _pst.get("genes_mapped", 0)
-        _gd = _pst.get("genes_distinct", _gm)
+        # flaw 546: a point-scan stat that is not a number reads as 0
+        _gm = _num_or(_pst.get("genes_mapped"), 0)
+        _gd = _num_or(_pst.get("genes_distinct", _gm), _gm)
         if _gd == _gm:
             L.append("Point-mutation scan: %s (%d wild-type gene(s) mapped)"
                      % (_scan_desc, _gm))
@@ -673,13 +674,21 @@ def _write_txt(report, meta, path):
             L.append("  ...and %d more (see the full JSON/CSV report)" % (len(low) - 10))
     L.append("")
     th = meta.get("thresholds", {})
+    if not isinstance(th, dict):
+        th = {}
+    # flaw 546: a threshold that is not a number reads as its default in the
+    # machine-readable footer instead of a "Unknown format code 'f'" crash
+    _th_id = _num_or(th.get("min_identity"), 0.90)
+    _th_cov = _num_or(th.get("min_coverage"), 0.90)
+    _th_part = _num_or(th.get("partial_coverage"), 0.60)
+    _th_rep = _num_or(th.get("min_report_identity"), 0.70)
     L.append("Call thresholds: >=%.0f%% identity AND >=%.0f%% allele coverage (CGE ResFinder convention)."
-             % (100 * th.get("min_identity", 0.90), 100 * th.get("min_coverage", 0.90)))
+             % (100 * _th_id, 100 * _th_cov))
     L.append("Partial: %.0f-%.0f%% coverage at >=%.0f%% identity, or >=%.0f%% coverage at %.0f-%.0f%% identity (reporting floor)."
-             % (100 * th.get("partial_coverage", 0.60), 100 * th.get("min_coverage", 0.90),
-                100 * th.get("min_identity", 0.90),
-                100 * th.get("min_coverage", 0.90), 100 * th.get("min_report_identity", 0.70),
-                100 * th.get("min_identity", 0.90)))
+             % (100 * _th_part, 100 * _th_cov,
+                100 * _th_id,
+                100 * _th_cov, 100 * _th_rep,
+                100 * _th_id))
     L.append("Ambiguous bases (N and IUPAC codes): %s%%" % meta.get("ambiguous_bases_pct", 0))
     L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
     L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
@@ -1213,6 +1222,11 @@ def _gene_rows(hits, critical_genes):
     if not isinstance(hits, (list, tuple)):
         hits = []
     hits = [h for h in hits if isinstance(h, dict)]
+    # flaw 546: a critical-genes argument that is not a collection reads as
+    # no critical genes (the CRITICAL badge then never fires) instead of
+    # "argument of type 'float' is not iterable" from the membership test
+    if not isinstance(critical_genes, (set, frozenset, list, tuple)):
+        critical_genes = set()
     rows = []
     for h in hits:
         crit = _text(h.get("gene", "")) in critical_genes
@@ -1283,16 +1297,16 @@ def render_results(r):
     elif part:
         th = r.get("thresholds", {}) or {}
         verdict = (f'<div class="ps-card ps-verdict-clean"><h2>&#10003; No resistance call</h2>'
-                   f'<p>Nothing reached the call threshold (&ge;{100*th.get("min_identity", 0.90):.0f}% identity, '
-                   f'&ge;{100*th.get("min_coverage", 0.90):.0f}% coverage), but '
+                   f'<p>Nothing reached the call threshold (&ge;{100*_num_or(th.get("min_identity"), 0.90):.0f}% identity, '
+                   f'&ge;{100*_num_or(th.get("min_coverage"), 0.90):.0f}% coverage), but '
                    f'{len(part)} partial similarit{"ies are" if len(part) > 1 else "y is"} listed below. '
                    'A partial hit often means a relative or homolog, not a resistance gene.</p></div>')
     else:
         th = r.get("thresholds", {}) or {}
         verdict = ('<div class="ps-card ps-verdict-clean"><h2>&#10003; Clean screen</h2>'
                    f'<p>No resistance allele reached the reporting threshold '
-                   f'(&ge;{100*th.get("min_identity", 0.90):.0f}% identity, '
-                   f'&ge;{100*th.get("min_coverage", 0.90):.0f}% allele coverage) and no resistance point mutation was read out. '
+                   f'(&ge;{100*_num_or(th.get("min_identity"), 0.90):.0f}% identity, '
+                   f'&ge;{100*_num_or(th.get("min_coverage"), 0.90):.0f}% allele coverage) and no resistance point mutation was read out. '
                    'Point-mutation reading is organism-dependent.</p></div>')
 
     # ---- stat pills
@@ -1362,9 +1376,11 @@ def render_results(r):
         # Small inputs keep the old wording: for a plasmid-sized sample few
         # core genes are expected to map, and the size is already on the pills.
         _ps = r.get("point_stats") or {}
-        _attempted = int(_ps.get("genes_attempted") or 0)
-        _mapped = int(_ps.get("genes_mapped") or 0)
-        _bp = int(r.get("genome_bp") or 0)
+        # flaw 546: a stat that is not a number reads as 0 instead of an
+        # int() ValueError on a list or dict
+        _attempted = _num_or(_ps.get("genes_attempted"), 0)
+        _mapped = _num_or(_ps.get("genes_mapped"), 0)
+        _bp = _num_or(r.get("genome_bp"), 0)
         # flaw 463: zero mapped genes is a different claim from "few genes
         # expected to map". On a plasmid-sized sample the point scan can
         # legitimately miss the core genes, but when it maps NONE of the
@@ -1479,19 +1495,19 @@ def render_results(r):
         # when the database, not the selection, is the problem; the honest
         # cause then only lived in the collapsed machinery note
         mut_tbl = f'<p class="ps-note">{_esc(r.get("point_mode_note", ""))}</p>'
-    elif r.get("point_stats") and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) > 0
-                                   or (r.get("mapped_genes", 0) or 0) > 0
+    elif r.get("point_stats") and (_num_or((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded"), 0) > 0
+                                   or _num_or(r.get("mapped_genes"), 0) > 0
                                    or ((r.get("point_stats", {}) or {}).get("tables_missing") or [])):
         if (((r.get("point_stats", {}) or {}).get("tables_missing") or [])
-                and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) or 0) == 0
-                and ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0):
+                and _num_or((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded"), 0) == 0
+                and _num_or((r.get("point_stats", {}) or {}).get("genes_mapped"), 0) == 0):
             # the scan ran but its species tables are missing from the bundle:
             # lead with that, not with "no species table applies", which the
             # appended missing-tables note below would then contradict
             mut_tbl = ('<p class="ps-note">The point-mutation scan ran, but its species table(s) '
                        'are missing from the bundled PointFinder database (named below), so no '
                        'wild-type gene loaded and no point mutation could be read.</p>')
-        elif ((r.get("point_stats", {}) or {}).get("genes_mapped", 0) or 0) == 0:
+        elif _num_or((r.get("point_stats", {}) or {}).get("genes_mapped"), 0) == 0:
             mut_tbl = ('<p class="ps-note">No PointFinder wild-type gene mapped to this genome, '
                        'so no resistance point mutation could be read. If your isolate is not one '
                        'of the bundled PointFinder species, that is expected: the acquired-gene '

@@ -4933,3 +4933,92 @@ def test_dedupe_loci_tolerates_bad_shapes():
             r["detected"][0]["gene"] = v
             appmod._write_txt(r, {"source": "x"}, p)
         assert os.path.exists(p)
+
+    def test_report_stats_read_non_number_values_honestly(self):
+        """flaw 546: the report's number readers crashed on values that are
+        not numbers: _gene_rows raised "argument of type 'float' is not
+        iterable" on a critical-genes argument that is not a collection, the
+        TXT and HTML threshold footers raised "Unknown format code 'f'" on a
+        non-number threshold, the point-scan stats raised int() ValueErrors
+        on list/dict counts and '>' TypeErrors on non-number wild-type
+        counts, and the plain-language summary raised int() errors on a
+        list/dict genome size. Non-numbers now read as their defaults and a
+        non-collection critical-genes argument reads as no critical genes."""
+        import copy
+        import app as appmod
+
+        ROW = {"call": "detected", "gene": "geneX", "identity_pct": 95.5,
+               "coverage_pct": 88.0, "drug_class": "A", "display": "geneX",
+               "contig": "c1", "start": 10, "end": 12, "species_ref": "s",
+               "notes": "", "pmids": "PMID:1", "accession": "a", "allele": "x",
+               "mechanism": "m", "phenotype": "R", "codon_start": 1,
+               "codon_end": 2, "strand": "+"}
+        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
+             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
+             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
+                            "start": 10, "end": 12, "drug_class": "R",
+                            "phenotype": "R", "notes": ""}],
+             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
+             "contigs": 2, "thresholds": {"min_identity": 0.9,
+                                          "min_coverage": 0.9},
+             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
+             "seconds_index": None, "db_cached": False,
+             "ambiguous_bases_pct": 0.1,
+             "point_stats": {"genes_attempted": 50, "genes_mapped": 40,
+                             "wildtype_genes_loaded": 10, "tables_missing": [],
+                             "codons_read_stop": 0, "codons_read_other": 2},
+             "point_mode": "full", "point_mode_note": "", "mapped_genes": 40}
+        bad = [None, 3, "ACGT", [], ["x"], {"a": 1}, True, 2.5, 1e18, (), 1j,
+               b"x", float("nan"), float("inf")]
+
+        for v in bad:
+            rows = appmod._gene_rows([dict(ROW)], v)
+            assert isinstance(rows, list), v
+
+        def branch_case(strip, path, value):
+            r = copy.deepcopy(R)
+            for k in strip:
+                r.pop(k, None)
+            obj = r
+            for p in path[:-1]:
+                obj = obj[p]
+            obj[path[-1]] = value
+            html = appmod.render_results(r)
+            return isinstance(html, str) and len(html) > 100
+
+        for strip in [("critical", "detected", "mutations"),
+                      ("critical", "detected", "mutations", "low_confidence",
+                       "partial")]:
+            for path in [("thresholds", "min_identity"),
+                         ("thresholds", "min_coverage"),
+                         ("thresholds", "partial_coverage"),
+                         ("thresholds", "min_report_identity"),
+                         ("point_stats", "genes_attempted"),
+                         ("point_stats", "genes_mapped"),
+                         ("point_stats", "wildtype_genes_loaded"),
+                         ("genome_bp",), ("mapped_genes",)]:
+                for v in bad:
+                    assert branch_case(strip, path, v), (strip, path, v)
+
+        r = copy.deepcopy(R)
+        for k in ("critical", "detected", "mutations"):
+            r.pop(k)
+        html = appmod.render_results(r)
+        assert "90% identity" in html and "40 wild-type gene(s) mapped" in html
+        meta = {"source": "x", "thresholds": {"min_identity": 0.9},
+                "point_scan_mode": "all",
+                "point_stats": {"genes_mapped": 40, "genes_distinct": 40,
+                                "tables_missing": []}}
+        appmod._write_txt(copy.deepcopy(R), meta, "/tmp/ps546.txt")
+        txt = open("/tmp/ps546.txt").read()
+        assert ">=90% identity" in txt and "(40 wild-type gene(s) mapped)" in txt
+        meta2 = {"source": "x",
+                 "thresholds": {"min_identity": "ACGT", "min_coverage": ["x"],
+                                "partial_coverage": {},
+                                "min_report_identity": None},
+                 "point_scan_mode": "all",
+                 "point_stats": {"genes_mapped": ["x"], "genes_distinct": {},
+                                 "tables_missing": []}}
+        appmod._write_txt(copy.deepcopy(R), meta2, "/tmp/ps546b.txt")
+        txt2 = open("/tmp/ps546b.txt").read()
+        assert ">=90% identity" in txt2 and "(0 wild-type gene(s) mapped)" in txt2
