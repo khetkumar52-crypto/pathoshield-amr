@@ -5137,3 +5137,39 @@ def test_dedupe_loci_tolerates_bad_shapes():
         idx = eng.GenomeIndex([(">contig1", seq)])
         results, mapped, stats = eng.detect_point_mutations(idx, refdb)
         assert isinstance(results, list) and isinstance(stats, dict)
+
+    def test_point_scan_reads_non_dict_mutation_table_rows_honestly(self):
+        # flaw 550: a mutation-table entry that is not a dict, or a row without
+        # a usable integer codon and gene key, cannot crash the point scan with
+        # TypeError/KeyError; it reads as no row and the scan completes
+        import copy, importlib, os, shutil, sys, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            for cls, phenos in [("Beta-lactam", ["ampicillin"])]:
+                with open(os.path.join(td, cls + ".pheno"), "w", encoding="utf-8") as fh:
+                    for i in range(1, 62):
+                        fh.write(f"blaTEM-1_{i}_X{i}\t{cls}\t{phenos[0]}\tTEM\t100000{i}\n")
+            base_seq = "ACGT" * 60
+            with open(os.path.join(td, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
+                for i in range(1, 62):
+                    seq = list(base_seq)
+                    seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
+                    fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
+            refdb = ReferenceDB(td, "pfdb")
+            gi = GenomeIndex([("chr", "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50)])
+            odd = [
+                [None, "junk", 7, {"codon": "5", "gene": "g"}],
+                [{"codon": None, "gene": "g"}, {"gene": "g"}, {"codon": 3}],
+                [{"codon": True, "gene": "g"}, {"codon": 3.5, "wt_key": "g"},
+                 {"wt_key": "", "codon": 2}],
+                {"not": "a list"},
+            ]
+            baseline_hits, _ = detect_alleles(gi, refdb)
+            baseline_muts, baseline_genes, baseline_stats = detect_point_mutations(gi, refdb)
+            for shape in odd:
+                r2 = copy.deepcopy(refdb)
+                sp = "escherichia_coli"
+                r2.mutation_tables[sp] = shape
+                muts, genes, stats = detect_point_mutations(gi, r2)
+                self.assertEqual(muts, baseline_muts)
+                self.assertEqual(genes, baseline_genes)
+                self.assertEqual(stats, baseline_stats)

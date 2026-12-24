@@ -1369,7 +1369,8 @@ class ReferenceDB:
             self.species_tables[sp] = wts
             self.mutation_tables[sp] = muts
             self.pf_gene_counts[sp] = len(wts)
-            self.pf_rows_without_wt[sp] = sum(1 for m in muts if m["gene"] not in wts)
+            self.pf_rows_without_wt[sp] = sum(1 for m in muts if isinstance(m, dict)
+                                           and m.get("gene") not in wts)
 
 # -----------------------------------------------------------------------------
 # Stage A: k-mer seeding index
@@ -2412,6 +2413,24 @@ def _slid_codon_start(blocks, wt_pos_to_seg, seq, seg, wt_start):
             continue
     return None
 
+
+def _usable_mut_rows(raw_rows):
+    # flaw 550: a mutation-table entry that is not a dict, or a row without a
+    # usable integer codon and gene key, cannot vote on a resistance call; read
+    # it as no row instead of a TypeError/KeyError ending the point scan
+    rows = []
+    for m in raw_rows:
+        if not isinstance(m, dict):
+            continue
+        codon = m.get("codon")
+        if isinstance(codon, bool) or not isinstance(codon, int):
+            continue
+        gene_key = m.get("wt_key", m.get("gene"))
+        if not isinstance(gene_key, str) or not gene_key:
+            continue
+        rows.append(m)
+    return rows
+
 def detect_point_mutations(genome_index, refdb):
     """Stage C. Map each species' wild-type gene to the genome, then read the
     annotated resistance codons off the alignment.
@@ -2629,7 +2648,7 @@ def detect_point_mutations(genome_index, refdb):
                                      'contig': st['contig'],
                                      'start': int(st['start']), 'end': int(st['end'])})
             mapped_gene_keys.add((sp, root_gene))
-            muts = refdb.mutation_tables[sp]
+            muts = _usable_mut_rows(refdb.mutation_tables.get(sp, []))
             needed_starts = {promo + (m['codon'] - 1) * 3 for m in muts
                              if m.get('wt_key', m['gene']) == gene and m['codon'] > 0
                              and m.get('type', 'AA') == 'AA'}
@@ -2674,7 +2693,7 @@ def detect_point_mutations(genome_index, refdb):
                 _reg_hi = _g1
                 # walk the wild-type against seg, but only track the codon starts
                 # the species' mutation table actually asks about (not every base)
-                muts = refdb.mutation_tables[sp]
+                muts = _usable_mut_rows(refdb.mutation_tables.get(sp, []))
                 needed_starts = {promo + (m["codon"] - 1) * 3 for m in muts
                                  if m.get("wt_key", m["gene"]) == gene and m["codon"] > 0
                                  and m.get("type", "AA") == "AA"}
