@@ -4677,3 +4677,21 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert False, "expected FileNotFoundError"
         except FileNotFoundError as e:
             assert "phenotypes.txt is missing" in str(e)
+
+    def test_detector_stages_screen_nothing_on_wrong_typed_arguments(self):
+        """flaw 536: a database that is not a ReferenceDB and a genome index
+        that is not a GenomeIndex screen nothing: detect_alleles returns the
+        same empty hits and zeroed stats an allele-free database gets, and
+        detect_point_mutations walks zero species so its counters and point
+        stats build themselves at zero, instead of an AttributeError."""
+        import pathoshield_engine as eng
+        gi = eng.GenomeIndex([("c1", "ACGT" * 10)])
+        for h, s in (eng.detect_alleles(gi, ""), eng.detect_alleles(3, ""),
+                     eng.detect_alleles(gi, 3)):
+            assert h == [] and s["alignments_done"] == 0
+        assert eng.detect_alleles(gi, "")[1]["families_total"] == 0
+        res, mapped, ps = eng.detect_point_mutations(gi, "")
+        assert res == [] and mapped == []
+        assert ps["genes_mapped"] == 0 and ps["mutation_calls_fired"] == 0
+        res, mapped, ps = eng.detect_point_mutations(3, eng.ReferenceDB)
+        assert res == [] and mapped == []

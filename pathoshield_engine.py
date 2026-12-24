@@ -1731,12 +1731,41 @@ def _align_in_region(allele, region, min_block_bp=1):
 # -----------------------------------------------------------------------------
 # The detector
 # -----------------------------------------------------------------------------
+def _empty_refdb():
+    """flaw 536: a database argument that is not a ReferenceDB screens
+    nothing; this shell carries the empty tables the two detector stages
+    read, so the scan walks zero families and zero species exactly as it
+    would with an allele-free database, instead of an AttributeError."""
+    shell = object.__new__(ReferenceDB)
+    shell.family_index = {}
+    shell.alleles = []
+    shell.species_tables = {}
+    shell.mutation_tables = {}
+    shell.pf_species_requested = []
+    shell.pf_tables_missing = []
+    shell.pf_rows_skipped = 0
+    shell.pf_gene_counts = {}
+    return shell
+
 def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_FAMILY):
     """Stage A+B: k-mer seeding, then Smith-Waterman confirmation.
     max_alleles_per_family caps how many of a family's alleles (ranked by seed
     density) get aligned per candidate region. Families that gathered zero
     exact seeds get one spaced-seed rescue pass (see the flaw 439 comment on
     the rescue block). Returns (hits, scan_stats)."""
+    # flaw 536: a database that is not a ReferenceDB screens nothing (the
+    # same empty scan an allele-free database gets), and a genome index that
+    # is not a GenomeIndex has no genome to search: both return zeroed stats
+    # instead of an AttributeError on their attributes
+    if not isinstance(refdb, ReferenceDB):
+        refdb = _empty_refdb()
+    if not isinstance(genome_index, GenomeIndex):
+        return [], {"families_total": len(refdb.family_index),
+                    "families_with_seeds": 0, "families_rescued": 0,
+                    "masked_rescue_built": False,
+                    "masked_rescue_skipped_genome": False,
+                    "alignments_done": 0, "regions_skipped_too_large": 0,
+                    "seeds_looked_up": 0}
     families = sorted(refdb.family_index.items())  # deterministic order across runs
     # 1. gather family k-mer queries
     fam_ids, hashes = [], []
@@ -2373,7 +2402,15 @@ def detect_point_mutations(genome_index, refdb):
     point_alignments_failed = 0
     required_companion_missing_skipped = 0
     aligner = _POINT_ALIGNER
-    for sp, wts in refdb.species_tables.items():
+    # flaw 536: a database that is not a ReferenceDB has no species tables
+    # and a genome index that is not a GenomeIndex has no genome to map
+    # against; both read as nothing to screen, so the loop walks zero
+    # species and the zeroed point stats build themselves
+    _species_view = (refdb.species_tables
+                     if isinstance(refdb, ReferenceDB)
+                     and isinstance(genome_index, GenomeIndex)
+                     else {})
+    for sp, wts in _species_view.items():
         for gene, seq in wts.items():
             # promoter pseudo-genes carry gene-relative numbering over a WT
             # with the promoter segment prepended: every codon/base position
