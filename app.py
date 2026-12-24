@@ -26,8 +26,14 @@ def _text(v):
 def _num_or(v, default):
     """flaw 545: a report number (a genome size, a percentage, a count) that
     arrived as a collection or a string reads as the caller's default in the
-    stat pills instead of a format crash; a real number keeps its value."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    stat pills instead of a format crash; a real number keeps its value.
+    flaw 564: a bool is not a number either - int(True) used to turn a True
+    threshold into 1 (rendered as 100%) and a True count into "1 mapped",
+    inventing a value. A bool now reads as the caller's default like any
+    other non-number."""
+    if isinstance(v, bool):
+        return default
+    if not isinstance(v, (int, float)):
         try:
             return int(v)
         except (TypeError, ValueError):

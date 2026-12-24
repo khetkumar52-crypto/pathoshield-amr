@@ -4369,6 +4369,21 @@ def test_render_results_drops_non_dict_rows_instead_of_crashing():
     html = appmod.render_results(r)
     assert "blaTEM" in html
 
+
+def test_num_or_reads_bool_as_default():
+    """flaw 564: _num_or turned a bool into int (True -> 1), so a True
+    threshold rendered as 100% and a True count as 1, inventing values."""
+    import app
+    assert app._num_or(True, 0.9) == 0.9
+    assert app._num_or(False, 0.9) == 0.9
+    assert app._num_or(True, 0) == 0
+    # a real number keeps its value; odd shapes keep the flaw 545 law
+    assert app._num_or(5, 0) == 5
+    assert app._num_or(0.85, 0.9) == 0.85
+    assert app._num_or("x", 0.9) == 0.9
+    assert app._num_or([1], 0.9) == 0.9
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
