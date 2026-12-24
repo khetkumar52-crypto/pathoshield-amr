@@ -7,6 +7,7 @@ from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_all
                                 detect_point_mutations, dedupe_mutations, interpret,
                                 revcomp, is_critical, phenotype_names_carbapenem,
                                 _required_satisfied, _align_stats,
+                                _dedupe_loci, _report_coords,
                                 PATHOSHIELD_VERSION)
 
 def test_revcomp():
@@ -3469,7 +3470,7 @@ def test_run_button_prefers_fresh_paste_and_names_skipped_file():
     and pressed Run got the previous file's report with no hint their paste
     was ignored. The paste is the newest visible input: it is screened, and a
     visible note names the file that was skipped."""
-    import os, sys, types, tempfile
+    import os, sys, tempfile
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
     calls = []
@@ -4165,30 +4166,6 @@ def test_required_gate_point_side_drops_dependents():
         assert stats2["required_companion_missing_skipped"] == 0, stats2
 
 
-if __name__ == "__main__":
-    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    """Run EVERY test_* function defined in this module, in definition order.
-    The old runner named tests in a hand-maintained tuple: any test added
-    later silently never ran - 25 of 67 were skipped, including a regression
-    test that FAILS (its fixture lacked a field the readout reads) and the
-    multi-copy readout tests. Discovery here is structural: a test defined in
-    this file runs in this file, and a failing test fails the exit code."""
-    import types
-    ran, failed = [], []
-    for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
-                failed.append((name, repr(e)))
-                print(f"  FAIL {name}: {e!r}")
-    print(f"RAN {len(ran)} tests")
-    if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
-        raise SystemExit(1)
-    print("ALL PASS")
 
 def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     """flaw 499-B: the shipped blaOXA-51_1_DQ385606 row lists Imipenem in its
@@ -4245,8 +4222,8 @@ def test_required_gate_accepts_non_string_required():
     """flaw 511: a consumer-supplied required row with a non-string value
     must read as text that names no companion, not crash the fixpoint."""
     for bad in (None, "", 0, 1.5, [], {}, True, 3):
-        assert E._required_satisfied(bad, set()) is True
-        assert E._required_satisfied(bad, {("gyrA", "D82G")}) is True
+        assert _required_satisfied(bad, set()) is True
+        assert _required_satisfied(bad, {("gyrA", "D82G")}) is True
 
 
 def test_interpret_bucket_args_in_non_list_shape():
@@ -4398,12 +4375,12 @@ def test_dedupe_loci_tolerates_bad_shapes():
         # non-container known_fams reads as unknown: not checkable, met
         assert E._required_gene_satisfied("Chromosomal", [], None, _Refdb) is True
         # _required_satisfied: non-set fired reads as no companions
-        assert E._required_satisfied("gyrA_D82G", None) is False
-        assert E._required_satisfied("", None) is True
-        assert E._required_satisfied("gyrA_D82G", {("gyrA", "D82G")}) is True
-        assert E._required_satisfied("gyrA_D82G", {("parC", "D82G")}) is False
+        assert _required_satisfied("gyrA_D82G", None) is False
+        assert _required_satisfied("", None) is True
+        assert _required_satisfied("gyrA_D82G", {("gyrA", "D82G")}) is True
+        assert _required_satisfied("gyrA_D82G", {("parC", "D82G")}) is False
         for bad in (None, 3, "gyrA_D82G", True, {}):
-            E._required_satisfied("gyrA_D82G", bad)
+            _required_satisfied("gyrA_D82G", bad)
 
     def test_revcomp_non_string_reads_as_empty(self):
         """flaw 521: a non-string input (None, a number, a consumer-supplied
@@ -4583,6 +4560,7 @@ def test_dedupe_loci_tolerates_bad_shapes():
         is not a collection reads as no ignored positions, and a non-array
         codes side packs nothing there either."""
         import pathoshield_engine as eng
+        import numpy as np
         for bad in (None, 3, 2.5, True, False, "", "ACGT", {}, b"ACGT"):
             assert eng._pack_kmers(bad) == (None, None)
             assert eng._pack_kmers_masked(bad, []) == (None, None)
@@ -4671,7 +4649,7 @@ def test_dedupe_loci_tolerates_bad_shapes():
                 assert False, "expected ValueError"
             except ValueError as e:
                 assert "does not exist" in str(e)
-        import tempfile, os
+        import tempfile
         try:
             eng.ReferenceDB(tempfile.mkdtemp())
             assert False, "expected FileNotFoundError"
@@ -4700,7 +4678,7 @@ def test_dedupe_loci_tolerates_bad_shapes():
         """flaw 537: a paste box value that is not a string is not paste
         text; it falls through to the empty-box path (the upload, or the
         honest no-sequence card) instead of an AttributeError on .strip."""
-        import os, tempfile, importlib
+        import os, importlib
         appmod = importlib.import_module("app")
         os.makedirs("/tmp/pr_probe_537", exist_ok=True)
         for ft in (3, 2.5, [], {}, True, None, b"ACGT"):
@@ -5142,7 +5120,7 @@ def test_dedupe_loci_tolerates_bad_shapes():
         # flaw 550: a mutation-table entry that is not a dict, or a row without
         # a usable integer codon and gene key, cannot crash the point scan with
         # TypeError/KeyError; it reads as no row and the scan completes
-        import copy, importlib, os, shutil, sys, tempfile
+        import copy, os, tempfile
         with tempfile.TemporaryDirectory() as td:
             for cls, phenos in [("Beta-lactam", ["ampicillin"])]:
                 with open(os.path.join(td, cls + ".pheno"), "w", encoding="utf-8") as fh:
@@ -5257,10 +5235,44 @@ def test_dedupe_loci_tolerates_bad_shapes():
             self.assertEqual(pstats, baseline_pstats)
     def test_allele_cap_reads_non_int_as_default(self):
         """flaw 553: a non-integer max_alleles_per_family reads as the default."""
-        refdb = ReferenceDB(DB, "pfdb", pointfinder_species=["escherichia_coli"])
+        refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
         genome = GenomeIndex([("chr", "T" * 50 + refdb.alleles[0]["seq"] + "T" * 50)])
         base_hits, base_stats = detect_alleles(genome, refdb)
         for bad in (None, "3", -1, 0, 1.5, [3], True):
             hits, stats = detect_alleles(genome, refdb, max_alleles_per_family=bad)
             self.assertEqual(hits, base_hits)
             self.assertEqual(stats, base_stats)
+    def test_genome_index_skips_non_pair_entries(self):
+        """flaw 554: a contigs entry that is not a (str, str) pair reads as no contig."""
+        for bad in ([("chr", None)], [("chr", 9)], [("chr", ["A"])],
+                    [("chr", b"ACGT")], [(None, "A")], ["ACGT"], [5], [None]):
+            gi = GenomeIndex(bad)
+            self.assertEqual(len(gi.contigs), 0)
+        mixed = GenomeIndex([("good", "ACGTACGTACGT"), None, 7, ("bad", 5)])
+        self.assertEqual(len(mixed.contigs), 1)
+        self.assertEqual(mixed.contigs[0], ("good", "ACGTACGTACGT"))
+
+if __name__ == "__main__":
+    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
+    """Run EVERY test_* function defined in this module, in definition order.
+    The old runner named tests in a hand-maintained tuple: any test added
+    later silently never ran - 25 of 67 were skipped, including a regression
+    test that FAILS (its fixture lacked a field the readout reads) and the
+    multi-copy readout tests. Discovery here is structural: a test defined in
+    this file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, repr(e)))
+                print(f"  FAIL {name}: {e!r}")
+    print(f"RAN {len(ran)} tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("ALL PASS")

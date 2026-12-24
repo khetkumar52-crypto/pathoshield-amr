@@ -1475,7 +1475,19 @@ class GenomeIndex:
         # instead of a TypeError on the unpacking
         if not isinstance(contigs, (list, tuple)):
             contigs = []
-        contigs = [(name, seq.upper()) for name, seq in contigs]
+        _norm_contigs = []
+        for entry in contigs:
+            # flaw 554: an entry that is not a (name, seq) pair of two strings
+            # reads as no contig instead of an AttributeError or TypeError
+            # mid-build (None/int/list/bytes seq, a bare string, a bare int,
+            # or a None entry)
+            if (not isinstance(entry, (tuple, list)) or len(entry) != 2
+                    or not isinstance(entry[0], str)
+                    or not isinstance(entry[1], str)):
+                continue
+            _name, _seq = entry
+            _norm_contigs.append((_name, _seq.upper()))
+        contigs = _norm_contigs
         self.contigs = contigs
         self.skipped_short_contigs = 0   # contigs shorter than K can hold no seeds
         keys_all, pos_all, cidx_all = [], [], []
