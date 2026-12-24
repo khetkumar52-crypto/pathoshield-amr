@@ -1597,6 +1597,12 @@ _POINT_ALIGNER = PairwiseAligner(mode="global", match_score=2.0, mismatch_score=
 def _align_stats(allele, region, min_block_bp=1):
     """Local alignment allele vs region -> (identity, coverage, aligned_len, t_start, t_end).
     Blocks shorter than min_block_bp are ignored for every stat (default: all count)."""
+    # flaw 529: an allele or region that is not a non-empty string cannot be
+    # aligned, so it reads as no confident call (the same tuple the aligner's
+    # own guard returns), instead of a TypeError from the aligner or a
+    # "sequence has zero length" ValueError
+    if not isinstance(allele, str) or not isinstance(region, str) or not allele or not region:
+        return 0.0, 0.0, 0, 0, 0, 0
     try:
         aln = _ALIGNER.align(allele, region)[0]
     except (OverflowError, IndexError):

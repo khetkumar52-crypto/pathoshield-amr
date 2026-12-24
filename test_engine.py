@@ -4566,3 +4566,13 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert eng._cluster_positions([10, 11, 20, 21, 30], 2) == [(10.0, 11.0, 2), (20.0, 21.0, 2), (30.0, 30.0, 1)]
         assert eng._cluster_positions([], 5) == []
         assert eng._cluster_positions({100, 101}, 2) == [(100.0, 101.0, 2)]
+
+    def test_align_stats_reads_non_string_input_as_no_call(self):
+        """flaw 529: an allele or region that is not a non-empty string
+        cannot be aligned, so _align_stats reads it as no confident call
+        (the zero tuple), instead of a TypeError from the aligner or a
+        "sequence has zero length" ValueError."""
+        import pathoshield_engine as eng
+        for args in ((3, "ACGT"), ("ACGT", 3), ("", "ACGT"), ("ACGT", ""),
+                     (None, None), (2.5, "ACGTACGT"), (b"ACGT", "ACGTACGT")):
+            assert eng._align_stats(*args) == (0.0, 0.0, 0, 0, 0, 0)
