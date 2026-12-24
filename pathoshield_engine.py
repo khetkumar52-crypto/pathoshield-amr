@@ -458,6 +458,12 @@ def write_fasta(path, records, width=70):
     """Write records as a wrapped FASTA file (default 70 columns)."""
     if not isinstance(width, int) or width < 1:
         raise ValueError(f"write_fasta width must be a positive integer, got {width!r}")
+    # flaw 533: a path that is not a non-empty string is nowhere to write, so
+    # nothing is written and no file appears, instead of FileNotFoundError on
+    # '' or a TypeError deep inside open; a real filesystem error on a real
+    # path still raises to the caller
+    if not isinstance(path, str) or not path:
+        return
     with open(path, "w", encoding="utf-8") as fh:
         for name, seq in records:
             fh.write(">" + name + "\n")

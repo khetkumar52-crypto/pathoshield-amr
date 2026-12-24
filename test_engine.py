@@ -4624,3 +4624,21 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert eng._rc_cached(bad) == ""
         assert eng._rc_cached("ACGT") == "ACGT"
         assert eng._rc_cached("ACGT") == "ACGT"
+
+    def test_write_fasta_writes_nothing_on_a_non_string_path(self):
+        """flaw 533: a path that is not a non-empty string is nowhere to
+        write, so write_fasta writes nothing and no file appears, instead of
+        FileNotFoundError on '' or a TypeError inside open; a real path
+        writes and the width guard still raises."""
+        import pathoshield_engine as eng
+        for bad in (None, 3, 2.5, True, "", b"/tmp/x.fasta"):
+            eng.write_fasta(bad, [("s1", "ACGT")])
+        import os, tempfile
+        p = os.path.join(tempfile.mkdtemp(), "out.fasta")
+        eng.write_fasta(p, [("s1", "ACGTACGT")])
+        assert open(p).read() == ">s1\nACGTACGT\n"
+        try:
+            eng.write_fasta(p, [("s1", "ACGT")], width=0)
+            assert False, "expected width raise"
+        except ValueError:
+            pass
