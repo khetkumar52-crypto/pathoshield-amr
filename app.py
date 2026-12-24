@@ -221,7 +221,13 @@ _db_lock = threading.Lock()
 def refdb_cache_has(species):
     """True when this exact species set is already loaded, so the caller can
     report a cache hit from state instead of guessing from timing."""
-    key = tuple(sorted(species))
+    # flaw 526: a species set in a non-container shape (or one holding
+    # non-string names) can never match the cache, so it reads as no species
+    # and reports a miss, never a crash on the sort
+    if not isinstance(species, (list, tuple, set, frozenset)):
+        species = ()
+    names = sorted({s for s in species if isinstance(s, str)})
+    key = tuple(names)
     with _refdb_lock:
         return key in _refdb_cache
 

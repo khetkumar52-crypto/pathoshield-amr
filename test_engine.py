@@ -4517,3 +4517,17 @@ def test_dedupe_loci_tolerates_bad_shapes():
         t = open("/tmp/f525_r.txt").read()
         c = open("/tmp/f525_r.csv", encoding="utf-8-sig").read()
         assert "gyrA" in t and "gyrA" in c and "detected" in c
+
+    def test_refdb_cache_has_tolerates_odd_shapes(self):
+        """flaw 526: a species set in a non-container shape reads as a cache
+        miss (never a crash on the sort), non-string names are dropped from
+        the key so a list with junk in it still matches its string twin, and
+        a real hit/miss stays exact."""
+        import app
+        with app._refdb_lock:
+            app._refdb_cache[tuple(sorted(["E. coli"]))] = "dummy-entry"
+        assert app.refdb_cache_has(["E. coli"]) is True
+        assert app.refdb_cache_has(["E. coli", 3]) is True
+        assert app.refdb_cache_has(["E. coli", "3"]) is False
+        for bad in (None, 3, 2.5, "E. coli", True, {}, 1e18):
+            assert app.refdb_cache_has(bad) is False
