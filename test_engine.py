@@ -5212,3 +5212,46 @@ def test_dedupe_loci_tolerates_bad_shapes():
             self.assertEqual(muts, baseline_muts)
             self.assertEqual(genes, baseline_genes)
             self.assertEqual(pstats, baseline_pstats)
+
+    def test_allele_scan_reads_odd_allele_records_honestly(self):
+        # flaw 552: an allele record that is not a dict, or a dict missing its
+        # sequence, gene, name or accession key, cannot crash the allele scan;
+        # it reads as an empty allele (no seeds, no hit) and the scan completes
+        import copy, os, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "Beta-lactam.pheno"), "w", encoding="utf-8") as fh:
+                for i in range(1, 62):
+                    fh.write(f"blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n")
+            base_seq = "ACGT" * 60
+            with open(os.path.join(td, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
+                for i in range(1, 62):
+                    seq = list(base_seq)
+                    seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
+                    fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
+            refdb = ReferenceDB(td, "pfdb")
+            gi = GenomeIndex([("chr", "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50)])
+            baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
+            baseline_muts, baseline_genes, baseline_pstats = detect_point_mutations(
+                copy.deepcopy(gi), refdb)
+            shapes = [None, "junk", 7, {"seq": "ACGT"}, {"gene": "g", "name": "n"},
+                      {"seq": "ACGT", "gene": "g", "name": "n", "pheno": None},
+                      {"seq": "ACGT", "gene": "g", "name": "n", "pheno": "x"}]
+            for shape in shapes:
+                r2 = copy.deepcopy(refdb)
+                r2.alleles = list(r2.alleles)
+                r2.alleles[0] = shape
+                hits, stats = detect_alleles(gi, r2)
+                self.assertIsInstance(hits, list)
+                self.assertIsInstance(stats, dict)
+            r2 = copy.deepcopy(refdb)
+            r2.alleles = None
+            hits, stats = detect_alleles(gi, r2)
+            self.assertIsInstance(hits, list)
+            self.assertIsInstance(stats, dict)
+            hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
+            self.assertEqual(hits, baseline_hits)
+            self.assertEqual(stats, baseline_stats)
+            muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+            self.assertEqual(muts, baseline_muts)
+            self.assertEqual(genes, baseline_genes)
+            self.assertEqual(pstats, baseline_pstats)

@@ -1778,6 +1778,30 @@ def _usable_contig_pairs(contigs):
                 pairs.append(pair)
     return pairs
 
+
+def _norm_allele(a):
+    # flaw 552: an allele record that is not a dict, or a dict missing its
+    # sequence, gene, name or accession key, reads as an empty allele (no
+    # k-mers, no seeds, no hit) instead of a TypeError/KeyError ending the scan
+    if not isinstance(a, dict):
+        a = {}
+    pheno = a.get("pheno")
+    if not isinstance(pheno, dict):
+        pheno = {}
+    out = {}
+    for key in ("name", "gene", "accession", "seq", "cls"):
+        value = a.get(key)
+        out[key] = value if isinstance(value, str) else ""
+    out["pheno"] = pheno
+    return out
+
+
+def _norm_alleles(rows):
+    # flaw 552: an alleles collection that is not a list reads as no alleles
+    if not isinstance(rows, (list, tuple)):
+        return []
+    return [_norm_allele(a) for a in rows]
+
 def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_FAMILY):
     """Stage A+B: k-mer seeding, then Smith-Waterman confirmation.
     max_alleles_per_family caps how many of a family's alleles (ranked by seed
@@ -1805,7 +1829,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # finds no seeds and is skipped, instead of a TypeError from len(), the
     # loop or the allele lookup, in the seed pass, the masked-rescue pass and
     # the ranking pass alike
-    _n_alleles = len(refdb.alleles)
+    # flaw 552: every allele read below goes through the normalized view
+    _alleles_view = _norm_alleles(getattr(refdb, "alleles", None))
+    _n_alleles = len(_alleles_view)
     families = [
         (fam, [ai for ai in (idxs if isinstance(idxs, (list, tuple)) else ())
                if isinstance(ai, int) and not isinstance(ai, bool)
@@ -1818,7 +1844,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         stride = (STRIDE_SMALL if len(idxs) <= STRIDE_SMALL_MAX else
                   (STRIDE_MEDIUM if len(idxs) <= STRIDE_MEDIUM_MAX else STRIDE_LARGE))
         for ai in idxs:
-            for h in allele_kmers(refdb.alleles[ai]["seq"], stride=stride):
+            for h in allele_kmers(_alleles_view[ai]["seq"], stride=stride):
                 if h:   # belt and braces: allele_kmers drops zero keys, but the
                         # index must never meet one even if that changes
                     seen.add(int(h))
@@ -1914,7 +1940,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
             # nothing. Only stride 1 is safe here.
             seen = set()
             for ai in idxs:
-                for h in allele_kmers(refdb.alleles[ai]["seq"], stride=1,
+                for h in allele_kmers(_alleles_view[ai]["seq"], stride=1,
                                       ignore=SPACED_MASK_IGNORE):
                     if h:   # belt and braces, as in the primary pass above
                         seen.add(int(h))
@@ -1953,7 +1979,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     for fi in sorted(set(fam_positions) | set(fam_positions_masked)):
         fam, idxs = families[fi]
         # flaw 548: a memberless family reads as length 0 here too
-        fam_len = max((len(refdb.alleles[i]["seq"]) for i in idxs), default=0)
+        fam_len = max((len(_alleles_view[i]["seq"]) for i in idxs), default=0)
         plist = (list(fam_positions.get(fi, []))
                  + list(fam_positions_masked.get(fi, [])))
         # cluster the exact seeds first (the tight real-locus clusters the
@@ -1987,7 +2013,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         # not once per seed cluster (the old code re-ran every lookup per cluster)
         scored = []
         for ai in idxs:
-            allele = refdb.alleles[ai]
+            allele = _alleles_view[ai]
             if masked_index is not None:
                 # one ranking metric everywhere, from the seed source that
                 # actually found the clusters: masked distinct k-mers see a
@@ -2005,7 +2031,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
             scored.append((m, ai))
         # rank by seed count, then by allele name so ties are reproducible no
         # matter the order the database happened to load in
-        scored.sort(key=lambda t: (-t[0], refdb.alleles[t[1]]["name"]))
+        scored.sort(key=lambda t: (-t[0], _alleles_view[t[1]]["name"]))
         if len(scored) > max_alleles_per_family:
             # the cap is real and must be visible: alleles ranked past it are
             # silently dropped from the shortlist, so a true allele sitting at
@@ -2049,7 +2075,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     masked = "".join(pieces)
                 best = None
                 for _, ai in shortlist:
-                    allele = refdb.alleles[ai]
+                    allele = _alleles_view[ai]
                     alignments_done += 1
                     st = _align_in_region(allele["seq"], masked,
                                           min_block_bp=(MIN_HOMOLOGY_BLOCK_BP
