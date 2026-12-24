@@ -2253,6 +2253,19 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     returns the first sequence-equivalent one as deleted, and only then the
     aligned answer: a slid tie describes the same sample sequence as the
     published deletion, so the row fires either way."""
+    # flaw 541: a span whose start or length is not a whole number, blocks
+    # that are not a collection, or a reference that is neither a string nor
+    # absent, has no reliable read: the classifier answers "outside" (the
+    # same answer a span outside the alignment gets) instead of a TypeError
+    # on the arithmetic, the unpacking or the slice
+    if not isinstance(start, int) or isinstance(start, bool) \
+            or not isinstance(length, int) or isinstance(length, bool) \
+            or length < 0:
+        return "outside", None
+    if not isinstance(blocks, (list, tuple)):
+        return "outside", None
+    if ref_seq is not None and not isinstance(ref_seq, str):
+        ref_seq = None
     end = start + length
     # flaw 490: a span that does not exist inside the reference must never be
     # classified at all. The loader's post-load verifier skips out-of-range
@@ -2269,6 +2282,10 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
     if ref_seq is not None and (start < 0 or start + length > len(ref_seq)):
         return "outside", None
     for i in range(len(blocks) - 1):
+        if not (isinstance(blocks[i], (list, tuple)) and len(blocks[i]) == 4
+                and isinstance(blocks[i + 1], (list, tuple))
+                and len(blocks[i + 1]) == 4):
+            continue
         qs_p, qe_p, ts_p, te_p = blocks[i]
         qs_n, qe_n, ts_n, te_n = blocks[i + 1]
         if qe_p <= start and end <= qs_n:
@@ -2283,7 +2300,10 @@ def _wt_span_alignment_state(blocks, start, length, ref_seq=None):
         if ref_seq is not None:
             if ref_seq[:qe_p] + ref_seq[qs_n:] == ref_seq[:start] + ref_seq[end:]:
                 return "deleted", (te_p, ts_n)
-    for qs, qe, ts, te in blocks:
+    for block in blocks:
+        if not (isinstance(block, (list, tuple)) and len(block) == 4):
+            continue
+        qs, qe, ts, te = block
         if qs <= start and end <= qe:
             return "aligned", None
     return "outside", None

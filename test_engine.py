@@ -4758,3 +4758,22 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert "No bundled example" in html, (bad, html[:80])
         text, sp, html, paths, secs = appmod.run_example("pmcr1")
         assert len(text) > 100 and sp == "escherichia_coli" and html
+
+    def test_wt_span_state_reads_odd_span_arguments_as_outside(self):
+        """flaw 541: a wild-type span whose start or length is not a whole
+        number, blocks that are not a collection, or a reference that is
+        neither a string nor absent, has no reliable read: the classifier
+        answers "outside" instead of a TypeError on the arithmetic, the
+        unpacking or the slice; malformed block items are skipped; real
+        aligned, deleted and slid classifications are untouched."""
+        import pathoshield_engine as eng
+        B = [(0, 10, 0, 10)]
+        for bad in ("ACGT", 2.5, None, [], True, 1e18):
+            assert eng._wt_span_alignment_state(B, bad, 3, "ACGT" * 5) == ("outside", None)
+            assert eng._wt_span_alignment_state(B, 0, bad, "ACGT" * 5) == ("outside", None)
+        assert eng._wt_span_alignment_state("notblocks", 0, 3, "ACGT" * 5) == ("outside", None)
+        assert eng._wt_span_alignment_state(B, 0, 3, 2.5) == ("aligned", None)
+        assert eng._wt_span_alignment_state(B, 0, 3) == ("aligned", None)
+        assert eng._wt_span_alignment_state([("x", 1), (0, 10, 0, 10)], 2, 3, "ACGT" * 5) == ("aligned", None)
+        assert eng._wt_span_alignment_state(
+            [(0, 2, 0, 2), (5, 12, 5, 12)], 3, 2, "ACGTACGTACGT") == ("deleted", (2, 5))
