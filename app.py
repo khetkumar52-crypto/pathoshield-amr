@@ -1308,12 +1308,19 @@ def render_results(r):
     # renders the clean banner, never a crash
     if not isinstance(r, dict):
         r = {}
-    crit = r.get("critical", [])
-    det = r.get("detected", [])
-    part = r.get("partial", [])
-    low = r.get("low_confidence", [])
-    muts = r.get("mutations", [])
-    crit_genes = {_text(h.get("gene", "")) for h in crit if isinstance(h, dict)}
+    # flaw 563: a group in a non-list shape (an int, a str whose characters
+    # would be iterated) or a row that is not a dict read as no group/row (the
+    # flaw 516 law the TXT export already applies), instead of an AttributeError
+    # on .get ending the whole results page after the exports landed
+    def _html_rows(group):
+        return [h for h in (group if isinstance(group, (list, tuple)) else [])
+                if isinstance(h, dict)]
+    crit = _html_rows(r.get("critical", []))
+    det = _html_rows(r.get("detected", []))
+    part = _html_rows(r.get("partial", []))
+    low = _html_rows(r.get("low_confidence", []))
+    muts = _html_rows(r.get("mutations", []))
+    crit_genes = {_text(h.get("gene", "")) for h in crit}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
     n_classes = len({c.lower() for h in det for c in split_drug_classes(h.get("drug_class")) if c})

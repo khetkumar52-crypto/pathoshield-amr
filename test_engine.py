@@ -4339,6 +4339,36 @@ def test_lookup_reads_non_numeric_query_as_no_hits():
         assert len(c) == 0
     k, p, c = gi.lookup([1, 2, 3])
     assert isinstance(k, np.ndarray)
+def test_render_results_drops_non_dict_rows_instead_of_crashing():
+    """flaw 563: the HTML report's own group reads used to hit .get on every
+    row without the flaw 516 law the TXT export applies: a detected row that
+    is an int crashed the class-count comprehension, a mutations row that is
+    a str crashed the verdict line. A non-list group (an int) or a str group
+    reads as empty; a non-dict row is dropped; a real row still renders."""
+    import app as appmod
+    base = {"detected": [], "partial": [], "low_confidence": [],
+            "mutations": [], "critical": [], "by_class": [],
+            "meta": {"db_line": "x", "thresholds": {}}}
+    odd = [
+        {"detected": [5, "x", None]},
+        {"mutations": ["str"]},
+        {"partial": [3]},
+        {"critical": [1]},
+        {"low_confidence": [2]},
+        {"detected": 5, "mutations": "abc", "critical": 9,
+         "partial": [1, 2], "low_confidence": None},
+    ]
+    for patch in odd:
+        r = dict(base)
+        r.update(patch)
+        html = appmod.render_results(r)
+        assert isinstance(html, str) and html, f"empty html for {patch}"
+    r = dict(base)
+    r.update({"detected": [{"gene": "blaTEM", "drug_class": "Beta-lactam",
+                            "identity_pct": 99.0, "coverage_pct": 100.0}]})
+    html = appmod.render_results(r)
+    assert "blaTEM" in html
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
