@@ -4814,3 +4814,50 @@ def test_dedupe_loci_tolerates_bad_shapes():
 
         db = appmod.load_refdb(True)
         assert appmod.load_refdb("escherichia") is db
+
+    def test_slid_codon_start_reads_odd_arguments_as_none(self):
+        """flaw 543: the slid-codon rescue helper crashed on arguments the
+        real caller never builds - blocks that are not a collection or carry
+        items that are not 4-tuples, a wild-type mapping that is not a dict,
+        sequences that are not strings, or a wild-type start that is not a
+        whole number (TypeError), and out-of-range coordinates inside a
+        malformed block pair (IndexError ending the whole scan). Wrong shapes
+        answer None (the codon read just stays the direct read); malformed
+        pairs and out-of-range coordinates skip their gap; the real rescue
+        still returns the slid query start."""
+        import random
+        import pathoshield_engine as eng
+
+        for bad in ("ACGT", 2.5, None, [], {}, 1e18, True, 1j, b"ACGT"):
+            assert eng._slid_codon_start(bad, {0: 0}, "ACGT", "ACGT", 0) is None
+            assert eng._slid_codon_start(
+                [(0, 2, 0, 2), (2, 5, 4, 7)], bad, "ACGT", "ACGT", 0) is None
+            assert eng._slid_codon_start(
+                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, bad, "ACGT", 0) is None
+            assert eng._slid_codon_start(
+                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, "ACGT", bad, 0) is None
+            assert eng._slid_codon_start(
+                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, "ACGT", "ACGT", bad) is None
+
+        assert eng._slid_codon_start(
+            [(0, 2, 99999, 2), (2, 5, 4, 7)], {1: 0, 2: 1, 3: 4},
+            "ACGTACG", "ACGACGT", 1) is None
+
+        random.seed(7)
+        found = None
+        for _ in range(4000):
+            seq = "".join(random.choice("ACGT") for _ in range(10))
+            seg = "".join(random.choice("ACGT") for _ in range(10))
+            a, b = sorted(random.sample(range(1, 7), 2))
+            blocks = [(0, a, 0, a), (a, a + 3, a + 2, a + 5)]
+            m = {w: random.choice([0, 1, 2, a, a + 1, a + 2, a + 3, None])
+                 for w in range(0, 8)}
+            for ws in range(0, 8):
+                r = eng._slid_codon_start(blocks, m, seq, seg, ws)
+                if isinstance(r, int):
+                    found = (blocks, m, seq, seg, ws, r)
+                    break
+            if found:
+                break
+        assert found is not None, "the seeded sweep lost the real slid rescue"
+        assert eng._slid_codon_start(*found[:5]) == found[5]

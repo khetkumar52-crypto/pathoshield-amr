@@ -2317,64 +2317,85 @@ def _slid_codon_start(blocks, wt_pos_to_seg, seq, seg, wt_start):
     gap and return the query start of the first window that reads the codon
     contiguously, else None. A slid window is score-equivalent to the one the
     aligner picked, so reading the codon there is as justified as the original
-    read; the resistance-codon checks downstream stay the gate either way."""
+    read; the resistance-codon checks downstream stay the gate either way.
+
+    flaw 543: arguments in shapes the real caller never builds - blocks that
+    are not a collection or carry items that are not 4-tuples, a wild-type
+    mapping that is not a dict, sequences that are not strings, or a wild-type
+    start that is not a whole number - have no slid window to find, so the
+    helper answers None (the codon read just stays the direct read) instead
+    of a TypeError or IndexError; an out-of-range coordinate pair inside
+    malformed blocks skips that gap rather than ending the scan."""
+    if not (isinstance(blocks, (list, tuple)) and isinstance(wt_pos_to_seg, dict)
+            and isinstance(seq, str) and isinstance(seg, str)
+            and isinstance(wt_start, int) and not isinstance(wt_start, bool)):
+        return None
     for _i in range(len(blocks) - 1):
+        if not (isinstance(blocks[_i], (list, tuple)) and len(blocks[_i]) == 4
+                and isinstance(blocks[_i + 1], (list, tuple))
+                and len(blocks[_i + 1]) == 4):
+            continue
         _qe_p, _te_p = blocks[_i][1], blocks[_i][3]
         _qs_n, _ts_n = blocks[_i + 1][0], blocks[_i + 1][2]
         if _qs_n != _qe_p or _ts_n - _te_p <= 0:
             continue                      # not a query gap
         if not (wt_start < _qe_p <= wt_start + 2):
             continue                      # the codon does not straddle this gap
-        for _dir in (1, -1):
-            _k = 0
-            while True:
-                _d = _dir * _k
-                if _d > 0:
-                    if _ts_n + _d > blocks[_i + 1][3]:
-                        break
-                    if (seq[_qe_p + _k - 1] == seg[_te_p + _k - 1]) != (
-                            seq[_qe_p + _k - 1] == seg[_ts_n + _k - 1]):
-                        break
-                elif _d < 0:
-                    if _te_p + _d < blocks[_i][2]:
-                        break
-                    if (seq[_qs_n - _k] == seg[_te_p - _k]) != (
-                            seq[_qs_n - _k] == seg[_ts_n - _k]):
-                        break
-                # mapping under the slid window: block 1 keeps its own
-                # mapping (extended on a right slide by pairing the gap's
-                # front bases with the wt bases past the boundary), block 2
-                # keeps its own mapping (extended on a left slide by pairing
-                # its front bases with the wt bases the slide moved in); only
-                # the boundary-straddling wt bases change hands
-                _qpos = {}
-                _ok = True
-                for _w in range(wt_start, wt_start + 3):
+        try:
+            for _dir in (1, -1):
+                _k = 0
+                while True:
+                    _d = _dir * _k
                     if _d > 0:
-                        if _w < _qe_p:
-                            _q0 = wt_pos_to_seg.get(_w)
-                        elif _w < _qe_p + _d:
-                            _q0 = _te_p + (_w - _qe_p)
+                        if _ts_n + _d > blocks[_i + 1][3]:
+                            break
+                        if (seq[_qe_p + _k - 1] == seg[_te_p + _k - 1]) != (
+                                seq[_qe_p + _k - 1] == seg[_ts_n + _k - 1]):
+                            break
+                    elif _d < 0:
+                        if _te_p + _d < blocks[_i][2]:
+                            break
+                        if (seq[_qs_n - _k] == seg[_te_p - _k]) != (
+                                seq[_qs_n - _k] == seg[_ts_n - _k]):
+                            break
+                    # mapping under the slid window: block 1 keeps its own
+                    # mapping (extended on a right slide by pairing the gap's
+                    # front bases with the wt bases past the boundary), block 2
+                    # keeps its own mapping (extended on a left slide by pairing
+                    # its front bases with the wt bases the slide moved in); only
+                    # the boundary-straddling wt bases change hands
+                    _qpos = {}
+                    _ok = True
+                    for _w in range(wt_start, wt_start + 3):
+                        if _d > 0:
+                            if _w < _qe_p:
+                                _q0 = wt_pos_to_seg.get(_w)
+                            elif _w < _qe_p + _d:
+                                _q0 = _te_p + (_w - _qe_p)
+                            else:
+                                _q0 = wt_pos_to_seg.get(_w)
                         else:
-                            _q0 = wt_pos_to_seg.get(_w)
-                    else:
-                        if _w < _qe_p + _d:
-                            _q0 = wt_pos_to_seg.get(_w)
-                        elif _w < _qe_p:
-                            _q0 = _ts_n + (_w - _qs_n)
-                        else:
-                            _q0 = wt_pos_to_seg.get(_w)
-                    if _q0 is None:
-                        _ok = False
-                        break
-                    _qpos[_w] = _q0
-                if _ok:
-                    _s0 = _qpos[wt_start]
-                    if (_qpos[wt_start + 1] == _s0 + 1
-                            and _qpos[wt_start + 2] == _s0 + 2
-                            and _s0 + 3 <= len(seg)):
-                        return _s0
-                _k += 1
+                            if _w < _qe_p + _d:
+                                _q0 = wt_pos_to_seg.get(_w)
+                            elif _w < _qe_p:
+                                _q0 = _ts_n + (_w - _qs_n)
+                            else:
+                                _q0 = wt_pos_to_seg.get(_w)
+                        if _q0 is None:
+                            _ok = False
+                            break
+                        _qpos[_w] = _q0
+                    if _ok:
+                        _s0 = _qpos[wt_start]
+                        if (_qpos[wt_start + 1] == _s0 + 1
+                                and _qpos[wt_start + 2] == _s0 + 2
+                                and _s0 + 3 <= len(seg)):
+                                return _s0
+                    _k += 1
+        except IndexError:
+            # flaw 543: coordinates inside a malformed block pair can point
+            # past the sequence they name; that gap has no slid window
+            continue
     return None
 
 def detect_point_mutations(genome_index, refdb):
