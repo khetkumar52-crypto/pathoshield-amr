@@ -5022,3 +5022,60 @@ def test_dedupe_loci_tolerates_bad_shapes():
         appmod._write_txt(copy.deepcopy(R), meta2, "/tmp/ps546b.txt")
         txt2 = open("/tmp/ps546b.txt").read()
         assert ">=90% identity" in txt2 and "(0 wild-type gene(s) mapped)" in txt2
+
+    def test_renderers_read_non_list_by_class_and_scan_honestly(self):
+        """flaw 547: a report whose by-class summary or scan block arrived in
+        a non-dict/non-list shape crashed both renderers: iterating a float,
+        int, None, bool or complex by_class raised "'X' object is not
+        iterable", a dict item without drug_class raised KeyError in the
+        chips row, and a truthy scan that is not a dict raised "'X' object
+        has no attribute 'get'" in both the index-mismatch note and the
+        machinery note. Non-list by_class reads as no rows, a missing
+        drug_class reads as "unknown class", and a non-dict scan reads as no
+        scan; a real scan dict still shows its index-mismatch number."""
+        import copy
+        import app as appmod
+
+        ROW = {"call": "detected", "gene": "geneX", "allele": "alleleX",
+               "accession": "ACC1", "identity_pct": 95.5, "coverage_pct": 88.0,
+               "drug_class": "Aminoglycoside", "phenotype": "R",
+               "mechanism": "efflux", "pmids": "PMID:12345", "contig": "c1",
+               "start": 10, "end": 12, "codon_start": 1, "codon_end": 2,
+               "strand": "+", "species_ref": "eco", "notes": "note",
+               "display": "geneX", "critical": ""}
+        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
+             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
+             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
+                            "start": 10, "end": 12, "drug_class": "Rifampicin",
+                            "phenotype": "R", "notes": ""}],
+             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
+             "contigs": 2, "thresholds": {"min_identity": 0.9,
+                                          "min_coverage": 0.9},
+             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
+             "seconds_index": None, "db_cached": False,
+             "ambiguous_bases_pct": 0.1,
+             "point_stats": {"genes_attempted": 50, "genes_mapped": 40,
+                             "wildtype_genes_loaded": 10, "tables_missing": [],
+                             "codons_read_stop": 0, "codons_read_other": 2},
+             "point_mode": "full", "point_mode_note": "", "mapped_genes": 40}
+        bad = [None, 3, -1, 2.5, "", "ACGT", 1e18, float("nan"), float("inf"),
+               ["x"], {"a": 1}, True, (), 1j, b"ACGT", [{"a": 1}]]
+        for key in ("by_class", "scan"):
+            for v in bad:
+                r = copy.deepcopy(R)
+                r[key] = v
+                html = appmod.render_results(r)
+                assert isinstance(html, str) and len(html) > 100, (key, v)
+                appmod._write_txt(r, {"source": "x", "thresholds": {},
+                                      "point_scan_mode": "none"}, "/tmp/ps547.txt")
+        r = copy.deepcopy(R)
+        r["by_class"] = [{"drug_class": "Aminoglycoside",
+                          "drugs": ["gentamicin"], "genes": ["geneX"]}]
+        html = appmod.render_results(r)
+        assert "Drug classes found" in html and "gentamicin" in html
+        r2 = copy.deepcopy(R)
+        r2["by_class"] = [{"a": 1}]
+        assert "unknown class" in appmod.render_results(r2)
+        r3 = copy.deepcopy(R)
+        r3["scan"] = {"genome_bp_indexed": 999}
+        assert "999" in appmod.render_results(r3)

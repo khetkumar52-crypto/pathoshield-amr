@@ -622,7 +622,10 @@ def _write_txt(report, meta, path):
         L.append("Highest-identity call: %s at %s%% identity, %s%% allele coverage"
                  % (best["allele"], _fmt_pct(best.get("identity_pct")),
                     _fmt_pct(best.get("coverage_pct"))))
-    for c in report.get("by_class", []):
+    # flaw 547: a by-class summary that is not a list reads as no rows
+    # instead of "'float' object is not iterable" from the loop
+    _bc = report.get("by_class", [])
+    for c in (_bc if isinstance(_bc, (list, tuple)) else []):
         if isinstance(c, dict):
             L.append("  %s: %s" % (_text(c.get("drug_class", "")) or "unknown class",
                                     ", ".join(_text(g) for g in c.get("genes", []) or [])))
@@ -1334,7 +1337,10 @@ def render_results(r):
     # ---- plain-language summary
     plain = []
     if det:
-        by_class = [c for c in r.get("by_class", []) if isinstance(c, dict)]
+        # flaw 547: a non-list by-class summary reads as no rows
+        _bc_raw = r.get("by_class", [])
+        by_class = [c for c in (_bc_raw if isinstance(_bc_raw, (list, tuple)) else [])
+                    if isinstance(c, dict)]
         for c in by_class:
             plain.append(f'- Looks resistant to <b>{_esc(", ".join(_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
                          f'because of <b>{_esc(", ".join(_text(g) for g in (c.get("genes", []) or [])))}</b> '
@@ -1439,9 +1445,10 @@ def render_results(r):
     # ---- chips (only when genes were found)
     chips = ""
     if det:
-        chips = '<span class="ps-note" style="display:block;margin-bottom:2px">Drug classes found:</span>' + "".join(f'<span class="ps-chip" style="background:{_class_color(c["drug_class"])}">'
-                        f'{_esc(c["drug_class"])}</span>'
-                        for c in r.get("by_class", []) if isinstance(c, dict))
+        chips = '<span class="ps-note" style="display:block;margin-bottom:2px">Drug classes found:</span>' + "".join(f'<span class="ps-chip" style="background:{_class_color(c.get("drug_class", ""))}">'
+                        f'{_esc(c.get("drug_class", "") or "unknown class")}</span>'
+                        for c in (_bc_raw if isinstance(_bc_raw, (list, tuple)) else [])
+                        if isinstance(c, dict))
 
     # ---- detected table
     if det:
@@ -1580,7 +1587,10 @@ def render_results(r):
             '<tr><th scope="col">Gene</th><th scope="col">Allele</th><th scope="col">Identity</th><th scope="col">Coverage</th>'
             '<th scope="col">Location</th></tr>'
             + "".join(lrows) + "</table></div></div></details>")
-    scan = r.get("scan", {}) or {}
+    # flaw 547: a truthy scan block that is not a dict reads as no scan in
+    # the machinery note too, not just the index-mismatch note
+    _scan_raw = r.get("scan", {})
+    scan = _scan_raw if isinstance(_scan_raw, dict) else {}
     machinery = (f"Seeded {scan.get('families_with_seeds', '?')} of {scan.get('families_total', '?')} "
                  f"gene families; aligned {scan.get('alignments_done', '?')} allele-vs-region pairs "
                  f"(each scored forward and reverse, {scan.get('alignments_run', '?')} alignments total) "
@@ -1636,7 +1646,9 @@ def render_results(r):
                     f"carries {r.get('genome_bp', 0):,} bp."
                     # r['scan'] and r['genome_bp'] direct indexing crashed the
                     # whole render when a hand-built report lacked either key
-                    if (indexed := (r.get("scan") or {}).get("genome_bp_indexed"))
+                    # flaw 547: a truthy scan that is not a dict reads as
+                    # no scan instead of "X object has no attribute 'get'"
+                    if (indexed := (r.get("scan") if isinstance(r.get("scan"), dict) else {}).get("genome_bp_indexed"))
                     not in (None, r.get("genome_bp"))
                     else ""))
     pst = r.get("point_stats", {}) or {}
@@ -1726,7 +1738,9 @@ def render_results(r):
     txt_lines = ["PathoShield AMR screening summary",
                  f"Genes detected: {len(det)}; point mutations: {len(muts)}; "
                  f"partial: {len(part)}; low-confidence: {len(low)}"]
-    for c in r.get("by_class", []):
+    # flaw 547: a non-list by-class summary reads as no rows here too
+    _bc2 = r.get("by_class", [])
+    for c in (_bc2 if isinstance(_bc2, (list, tuple)) else []):
         if isinstance(c, dict):
             txt_lines.append("  %s: %s" % (_text(c.get("drug_class", "")),
                                             ", ".join(_text(g) for g in (c.get("genes", []) or []))))
