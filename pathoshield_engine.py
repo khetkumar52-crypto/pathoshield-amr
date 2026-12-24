@@ -235,9 +235,19 @@ def revcomp(s):
         return ""
     return s.translate(REVCMP)[::-1]
 
-@functools.lru_cache(maxsize=4096)
 def _rc_cached(seq):
     """revcomp with a cache: re-alignment keeps asking for the same allele's reverse complement."""
+    # flaw 532: the lru_cache hashes its argument before revcomp's own guard
+    # can run, so an unhashable value (a list, a dict) crashed on the cache
+    # wrapper itself. A non-string reads as an empty reverse complement
+    # without ever touching the cache, which is what revcomp answers for it
+    # anyway; only real strings reach the cached helper.
+    if not isinstance(seq, str):
+        return ""
+    return _rc_cached_str(seq)
+
+@functools.lru_cache(maxsize=4096)
+def _rc_cached_str(seq):
     return revcomp(seq)
 
 # gaps (FASTA "-" and the legacy "." filler) are removed, digits are formatting

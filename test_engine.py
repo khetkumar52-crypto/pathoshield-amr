@@ -4612,3 +4612,15 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert "BEFORE the first" in str(e)
         assert eng._reject_lost_orphan([]) == 0
         assert eng._reject_lost_orphan(["junk prose here"]) == 0
+
+    def test_rc_cached_reads_unhashable_input_as_empty(self):
+        """flaw 532: the lru_cache on the reverse-complement helper hashes its
+        argument before any guard runs, so an unhashable value (a list, a
+        dict) crashed on the cache wrapper itself. A non-string now reads as
+        an empty reverse complement without touching the cache; real strings
+        still cache and still reverse-complement."""
+        import pathoshield_engine as eng
+        for bad in (["x"], {}, {"a": 1}, [1, 2], (), None, 3, b"ACGT", 2.5, True):
+            assert eng._rc_cached(bad) == ""
+        assert eng._rc_cached("ACGT") == "ACGT"
+        assert eng._rc_cached("ACGT") == "ACGT"
