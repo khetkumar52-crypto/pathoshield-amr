@@ -1732,7 +1732,7 @@ def _align_in_region(allele, region, min_block_bp=1):
 # The detector
 # -----------------------------------------------------------------------------
 def _empty_refdb():
-    """flaw 536: a database argument that is not a ReferenceDB screens
+    """flaw 536: a database argument with no family_index attribute screens
     nothing; this shell carries the empty tables the two detector stages
     read, so the scan walks zero families and zero species exactly as it
     would with an allele-free database, instead of an AttributeError."""
@@ -1757,9 +1757,9 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # same empty scan an allele-free database gets), and a genome index that
     # is not a GenomeIndex has no genome to search: both return zeroed stats
     # instead of an AttributeError on their attributes
-    if not isinstance(refdb, ReferenceDB):
+    if not hasattr(refdb, "family_index"):
         refdb = _empty_refdb()
-    if not isinstance(genome_index, GenomeIndex):
+    if not (hasattr(genome_index, "lookup") and hasattr(genome_index, "contigs")):
         return [], {"families_total": len(refdb.family_index),
                     "families_with_seeds": 0, "families_rescued": 0,
                     "masked_rescue_built": False,
@@ -2407,8 +2407,9 @@ def detect_point_mutations(genome_index, refdb):
     # against; both read as nothing to screen, so the loop walks zero
     # species and the zeroed point stats build themselves
     _species_view = (refdb.species_tables
-                     if isinstance(refdb, ReferenceDB)
-                     and isinstance(genome_index, GenomeIndex)
+                     if hasattr(refdb, "species_tables")
+                     and hasattr(genome_index, "lookup")
+                     and hasattr(genome_index, "contigs")
                      else {})
     for sp, wts in _species_view.items():
         for gene, seq in wts.items():
