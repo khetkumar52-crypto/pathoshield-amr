@@ -4417,3 +4417,23 @@ def test_dedupe_loci_tolerates_bad_shapes():
         for bad in (None, 3, 2.5, [], ["A"], {}, True, False, b"ACGT"):
             assert E.revcomp(bad) == ""
         assert E._rc_cached("ACGT") == E.revcomp("ACGT")
+
+    def test_allele_kmers_tolerates_odd_shapes(self):
+        """flaw 522: a non-string sequence reads as no k-mers (the flaw 514
+        rule) and a stride that is not a positive integer reads as the
+        default 1, instead of a crash on .upper() or the slice step. Real
+        sequences still pack canonical k-mers: the fwd and revcomp passes
+        give the same multiset in reversed order, lowercase soft-masking
+        still matches the upper form, and striding thins the list."""
+        import pathoshield_engine as E
+        seq = "ACGTACGTAAACGTACGTAAGGTTCCACGTACGTAACGTACGTAA"
+        f = E.allele_kmers(seq)
+        assert len(f) == 31 and (f != 0).all()
+        r = E.allele_kmers(E.revcomp(seq))
+        assert (f == r[::-1]).all()
+        assert (E.allele_kmers(seq.lower()) == f).all()
+        assert len(E.allele_kmers(seq, stride=2)) == 16
+        for bad in (None, 3, 2.5, [], {}, True, b"ACGT"):
+            assert E.allele_kmers(bad).shape == (0,)
+        assert len(E.allele_kmers(seq, stride=0)) == len(f)
+        assert len(E.allele_kmers(seq, stride="2")) == len(f)

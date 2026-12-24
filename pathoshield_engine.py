@@ -1512,6 +1512,14 @@ class GenomeIndex:
 def allele_kmers(seq, stride=1, ignore=None):
     # flaw 472: lowercase (soft-masked) input carried the "bad" code for
     # every base, so the query produced zero keys and matched nothing
+    # flaw 522: a non-string sequence (None, a number, a consumer-supplied
+    # value where a sequence belongs) reads as no k-mers, the same rule
+    # flaw 514 applied to read_fasta, and a stride that is not a positive
+    # integer reads as the default 1, instead of a crash on .upper() or the
+    # slice step
+    if not isinstance(seq, str):
+        return np.zeros(0, dtype=np.uint64)
+    stride = stride if isinstance(stride, int) and not isinstance(stride, bool) and stride >= 1 else 1
     seq = seq.upper()
     codes = _LUT[np.frombuffer(seq.encode(), dtype=np.uint8)]
     packed, bad = (_pack_kmers_masked(codes, ignore) if ignore is not None
