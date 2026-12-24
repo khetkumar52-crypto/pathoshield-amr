@@ -3376,12 +3376,12 @@ def test_dedupe_mutations_tolerates_bad_shapes():
         only with rows carrying the exact same empty key, never with a real
         mutation, and one odd row cannot crash the merge."""
     import pathoshield_engine as E
-    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Nalidixic acid'}
-    b = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Ciprofloxacin'}
+    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug_class': 'Nalidixic acid'}
+    b = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug_class': 'Ciprofloxacin'}
     out = E.dedupe_mutations([a, b])
-    assert len(out) == 1 and 'Ciprofloxacin' in list(out.values())[0]['drug']
+    assert len(out) == 1 and 'Ciprofloxacin' in out[0]['drug_class']
     for bad in (None, 3, 'ACGT', True, {}, [None, 5, 'x']):
-        assert E.dedupe_mutations(bad) == {}
+        assert E.dedupe_mutations(bad) == []
     out = E.dedupe_mutations([a, {'gene': 'x'}, {'gene': 'x'}, {'change': 'S83L'}])
     assert len(out) == 3
 
@@ -3394,13 +3394,13 @@ def test_dedupe_mutations_folds_casing_only_twin_keys():
         The first casing a reader saw is kept, exactly like the union
         fields' own rule, and genuinely different biology stays distinct."""
     import pathoshield_engine as E
-    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Nalidixic acid', 'species': 'E. coli'}
-    b = {'gene': 'GYRA', 'codon': 83, 'change': 's83l', 'drug': 'Ciprofloxacin', 'species': 'K. pneumoniae'}
+    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug_class': 'Nalidixic acid', 'species': 'E. coli'}
+    b = {'gene': 'GYRA', 'codon': 83, 'change': 's83l', 'drug_class': 'Ciprofloxacin', 'species': 'K. pneumoniae'}
     out = E.dedupe_mutations([a, b])
     assert len(out) == 1, len(out)
     row = out[0]
     assert row['gene'] == 'gyrA' and row['change'] == 'S83L'
-    assert 'Nalidixic acid' in row['drug'] and 'Ciprofloxacin' in row['drug']
+    assert 'Nalidixic acid' in row['drug_class'] and 'Ciprofloxacin' in row['drug_class']
     assert len(E.dedupe_mutations([a, dict(a, change='I83L')])) == 2
     assert len(E.dedupe_mutations([a, dict(a, codon=84)])) == 2
     assert len(E.dedupe_mutations([a, dict(a, gene='parC')])) == 2
@@ -3441,7 +3441,7 @@ def test_revcomp_non_string_reads_as_empty():
         included."""
     import pathoshield_engine as E
     assert E.revcomp('ACGTN') == 'NACGT'
-    assert E.revcomp('ACGTRYKM') == 'MKRYCGT'
+    assert E.revcomp('ACGTRYKM') == 'KMRYACGT'
     for bad in (None, 3, 2.5, [], ['A'], {}, True, False, b'ACGT'):
         assert E.revcomp(bad) == ''
     assert E._rc_cached('ACGT') == E.revcomp('ACGT')
@@ -3547,6 +3547,15 @@ def test_refdb_cache_has_tolerates_odd_shapes():
     assert app.refdb_cache_has(['E. coli', '3']) is False
     for bad in (None, 3, 2.5, 'E. coli', True, {}, 1e+18):
         assert app.refdb_cache_has(bad) is False
+    # flaw 556: even with the EMPTY species key itself cached (a state a
+    # real caller can create by loading with no species), a non-container
+    # input still reads as a miss, while a genuinely empty container hits
+    with app._refdb_lock:
+        app._refdb_cache[()] = 'dummy-empty-key-entry'
+    assert app.refdb_cache_has(None) is False
+    assert app.refdb_cache_has([]) is True
+    with app._refdb_lock:
+        app._refdb_cache.clear()
 
 def test_filesystem_helpers_reject_non_string_paths():
     """flaw 527: the filesystem-boundary helpers read a path that is not
@@ -4060,6 +4069,8 @@ def test_point_scan_reads_non_dict_mutation_table_rows_honestly():
                 seq = list(base_seq)
                 seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
                 fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        with open(os.path.join(td, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
         refdb = ReferenceDB(td, 'pfdb')
         gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
         odd = [[None, 'junk', 7, {'codon': '5', 'gene': 'g'}], [{'codon': None, 'gene': 'g'}, {'gene': 'g'}, {'codon': 3}], [{'codon': True, 'gene': 'g'}, {'codon': 3.5, 'wt_key': 'g'}, {'wt_key': '', 'codon': 2}], {'not': 'a list'}]
@@ -4070,9 +4081,9 @@ def test_point_scan_reads_non_dict_mutation_table_rows_honestly():
             sp = 'escherichia_coli'
             r2.mutation_tables[sp] = shape
             muts, genes, stats = detect_point_mutations(gi, r2)
-            self.assertEqual(muts, baseline_muts)
-            self.assertEqual(genes, baseline_genes)
-            self.assertEqual(stats, baseline_stats)
+            assert muts == baseline_muts
+            assert genes == baseline_genes
+            assert stats == baseline_stats
 
 def test_scan_reads_non_pair_contig_entries_honestly():
     import copy, os, tempfile
@@ -4086,6 +4097,8 @@ def test_scan_reads_non_pair_contig_entries_honestly():
                 seq = list(base_seq)
                 seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
                 fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        with open(os.path.join(td, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
         refdb = ReferenceDB(td, 'pfdb')
         gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
         baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
@@ -4095,19 +4108,19 @@ def test_scan_reads_non_pair_contig_entries_honestly():
             g2.contigs = list(g2.contigs)
             g2.contigs[0] = shape
             hits, stats = detect_alleles(g2, refdb)
-            self.assertIsInstance(hits, list)
-            self.assertIsInstance(stats, dict)
+            assert isinstance(hits, list)
+            assert isinstance(stats, dict)
             muts, genes, pstats = detect_point_mutations(g2, refdb)
-            self.assertIsInstance(muts, list)
-            self.assertIsInstance(genes, list)
-            self.assertIsInstance(pstats, dict)
+            assert isinstance(muts, list)
+            assert isinstance(genes, list)
+            assert isinstance(pstats, dict)
         hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
-        self.assertEqual(hits, baseline_hits)
-        self.assertEqual(stats, baseline_stats)
+        assert hits == baseline_hits
+        assert stats == baseline_stats
         muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
-        self.assertEqual(muts, baseline_muts)
-        self.assertEqual(genes, baseline_genes)
-        self.assertEqual(pstats, baseline_pstats)
+        assert muts == baseline_muts
+        assert genes == baseline_genes
+        assert pstats == baseline_pstats
 
 def test_allele_scan_reads_odd_allele_records_honestly():
     import copy, os, tempfile
@@ -4121,6 +4134,8 @@ def test_allele_scan_reads_odd_allele_records_honestly():
                 seq = list(base_seq)
                 seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
                 fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        with open(os.path.join(td, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
         refdb = ReferenceDB(td, 'pfdb')
         gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
         baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
@@ -4131,20 +4146,20 @@ def test_allele_scan_reads_odd_allele_records_honestly():
             r2.alleles = list(r2.alleles)
             r2.alleles[0] = shape
             hits, stats = detect_alleles(gi, r2)
-            self.assertIsInstance(hits, list)
-            self.assertIsInstance(stats, dict)
+            assert isinstance(hits, list)
+            assert isinstance(stats, dict)
         r2 = copy.deepcopy(refdb)
         r2.alleles = None
         hits, stats = detect_alleles(gi, r2)
-        self.assertIsInstance(hits, list)
-        self.assertIsInstance(stats, dict)
+        assert isinstance(hits, list)
+        assert isinstance(stats, dict)
         hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
-        self.assertEqual(hits, baseline_hits)
-        self.assertEqual(stats, baseline_stats)
+        assert hits == baseline_hits
+        assert stats == baseline_stats
         muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
-        self.assertEqual(muts, baseline_muts)
-        self.assertEqual(genes, baseline_genes)
-        self.assertEqual(pstats, baseline_pstats)
+        assert muts == baseline_muts
+        assert genes == baseline_genes
+        assert pstats == baseline_pstats
 
 def test_allele_cap_reads_non_int_as_default():
     """flaw 553: a non-integer max_alleles_per_family reads as the default."""
@@ -4153,14 +4168,14 @@ def test_allele_cap_reads_non_int_as_default():
     base_hits, base_stats = detect_alleles(genome, refdb)
     for bad in (None, '3', -1, 0, 1.5, [3], True):
         hits, stats = detect_alleles(genome, refdb, max_alleles_per_family=bad)
-        self.assertEqual(hits, base_hits)
-        self.assertEqual(stats, base_stats)
+        assert hits == base_hits
+        assert stats == base_stats
 
 def test_genome_index_skips_non_pair_entries():
     """flaw 554: a contigs entry that is not a (str, str) pair reads as no contig."""
     for bad in ([('chr', None)], [('chr', 9)], [('chr', ['A'])], [('chr', b'ACGT')], [(None, 'A')], ['ACGT'], [5], [None]):
         gi = GenomeIndex(bad)
-        self.assertEqual(len(gi.contigs), 0)
+        assert len(gi.contigs) == 0
     mixed = GenomeIndex([('good', 'ACGTACGTACGT'), None, 7, ('bad', 5)])
     assert len(mixed.contigs) == 1
     assert mixed.contigs[0] == ('good', 'ACGTACGTACGT')

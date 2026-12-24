@@ -255,8 +255,16 @@ def refdb_cache_has(species):
     # flaw 526: a species set in a non-container shape (or one holding
     # non-string names) can never match the cache, so it reads as no species
     # and reports a miss, never a crash on the sort
+    # flaw 556: garbage input must never read as a cache HIT. Routing a
+    # non-container through the empty-species key made every None/number/
+    # string input report "already loaded" the moment the empty species set
+    # itself was ever loaded (a real caller can create that key), so a
+    # garbage call could skip building the database it actually needed.
+    # A non-container reads as a miss outright; a genuinely empty LIST,
+    # TUPLE or SET still matches the empty key, because that caller asked
+    # for exactly that.
     if not isinstance(species, (list, tuple, set, frozenset)):
-        species = ()
+        return False
     names = sorted({s for s in species if isinstance(s, str)})
     key = tuple(names)
     with _refdb_lock:
