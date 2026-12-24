@@ -1672,6 +1672,13 @@ def _align_stats(allele, region, min_block_bp=1):
     # "sequence has zero length" ValueError
     if not isinstance(allele, str) or not isinstance(region, str) or not allele or not region:
         return 0.0, 0.0, 0, 0, 0, 0
+    # flaw 557: a min_block_bp that is not a real positive int (None, a
+    # string, a list, a float, a bool) crashed the block loop with a
+    # TypeError on the `<` comparison, or silently filtered on a float
+    # threshold no caller asked for; it reads as the built-in default (every
+    # block counts), the same contract flaw 553 set for the allele cap
+    if not isinstance(min_block_bp, int) or isinstance(min_block_bp, bool) or min_block_bp < 1:
+        min_block_bp = 1
     try:
         aln = _ALIGNER.align(allele, region)[0]
     except (OverflowError, IndexError):

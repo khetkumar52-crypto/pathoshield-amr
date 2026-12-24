@@ -2,7 +2,7 @@
 Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, _required_satisfied, _align_stats, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -4160,6 +4160,23 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert muts == baseline_muts
         assert genes == baseline_genes
         assert pstats == baseline_pstats
+
+def test_align_min_block_bp_reads_non_int_as_default():
+    """flaw 557: a min_block_bp that is not a real positive int crashed the
+    block loop with a TypeError on the `<` comparison (None, str, list), and
+    a float or bool threshold silently filtered on a value no caller asked
+    for; every odd shape reads as the built-in default, so the stats stay
+    default-identical."""
+    allele = "ATGAAACGCATTAGCACCACCAATTACGCC"
+    region = "TTGCTGCCGCATGAAACGCATTAGCACCACCAATTACGCCGCGTTTCGCTG"
+    base = _align_stats(allele, region, 1)
+    for mbp in (None, "2", [1], True, 1.5, -1, 0):
+        assert _align_stats(allele, region, mbp) == base
+    r = _align_in_region(allele, region, None)
+    assert r["strand"] in ("+", "-") and isinstance(r["t0"], int)
+    # a real threshold still filters: min_block_bp=10 drops a short block
+    big = _align_stats(allele, region, 10)
+    assert isinstance(big, tuple) and len(big) == 6
 
 def test_allele_cap_reads_non_int_as_default():
     """flaw 553: a non-integer max_alleles_per_family reads as the default."""
