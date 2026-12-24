@@ -1528,6 +1528,13 @@ class GenomeIndex:
         MAX_POS_PER_KMER positions are dropped as low-complexity noise, and
         a k-mer repeated thousands of times inside the query itself is
         dropped too."""
+        # flaw 555: a query that is not a numeric array (None, a list holding
+        # None, a plain python list, or any object without a length) reads as
+        # no hits instead of a TypeError mid-lookup
+        query_hashes = np.asarray(query_hashes)
+        if query_hashes.dtype.kind not in "iuf":
+            return (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64),
+                    np.zeros(0, dtype=np.int32))
         if len(query_hashes) == 0 or len(self.keys) == 0:
             return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int32)
         qi = np.searchsorted(self.keys, query_hashes)

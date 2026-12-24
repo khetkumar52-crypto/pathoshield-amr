@@ -281,7 +281,12 @@ def test_verdict_admits_when_the_scan_could_not_read_the_sample():
     assert "1 of 103 wild-type gene(s) mapped" in h, h[h.find("read almost none"):h.find("read almost none") + 200]
     # plasmid-sized input keeps the old wording
     h2 = app.render_results(report_for(33287, 0))
-    assert "looks like a susceptible profile" in h2, "plasmid-sized inputs keep the old wording"
+    # flaw 463 later narrowed flaw 440: ZERO mapped genes reads as unread on
+    # any sample size, plasmid included, so the plasmid case now carries the
+    # stronger wording instead of the old susceptibility line
+    assert "could not read this sample at all" in h2
+    assert "not evidence of a susceptible profile" in h2
+    assert "looks like a susceptible profile" not in h2, "zero-mapped plasmid must not claim susceptibility"
     # a genome that actually maps its genes keeps the old wording too
     h3 = app.render_results(report_for(2_400_000, 95))
     assert "looks like a susceptible profile" in h3, "a well-read genome keeps the old wording"
@@ -1355,7 +1360,12 @@ def test_critical_marker_named_once_per_gene():
     txt_path = os.path.join(tf.mkdtemp(), "r.txt")
     _write_txt(report, meta, txt_path)
     text = open(txt_path, encoding="utf-8").read()
-    assert text.count("blaOXA-48") == 1, text
+    # the marker LINE names each marker once (the flaw-456 dedupe); the gene
+    # still appears where it legitimately does: its own hit row and the
+    # highest-identity line name the allele, so a whole-file count is not the
+    # surface. What must never appear is the per-copy repetition.
+    assert "CRITICAL PRIORITY MARKERS: blaOXA-48" in text, text
+    assert "blaOXA-48, blaOXA-48" not in text, text
     html = render_results(report)
     assert html.count("blaOXA-48") >= 2  # badge + banner + summary carry it
     assert "blaOXA-48, blaOXA-48" not in html
@@ -1437,68 +1447,6 @@ def test_read_fasta_unknown_chars_counted_and_noted():
     assert app._cleanup_note({}) == "", app._cleanup_note({})
 
 
-if __name__ == "__main__":
-    for fn in (test_csv_row_alignment, test_csv_formula_injection_guard,
-               test_csv_pmid_list_joined, test_txt_carries_point_scan_line,
-               test_txt_carries_thresholds_names_and_timestamp,
-               # these two were written but never wired in, so they could rot
-               test_fmt_loc_and_shorten, test_csv_tab_guard,
-               test_pmid_links_no_inner_digits, test_pmid_links_still_links,
-               test_ambiguous_count_fast_matches_loop, test_render_singular_partial,
-               test_read_gzip_capped_refuses_bomb,
-               test_gzip_cap_counts_bytes_not_chars, test_locate_payload_tolerates_stray_files,
-               test_prune_report_files_keeps_newest, test_point_section_reports_the_real_reason,
-               test_ensure_dbs_degrades_when_pfdb_corrupt,
-               test_ensure_dbs_keeps_old_db_when_swap_fails,
-               test_csv_species_ref_injection_guarded,
-               test_example_species_choice_wiring,
-               test_benchmark_fails_loudly_on_record_error,
-               test_refdb_cache_reorder_shares_one_db,
-               test_csv_low_confidence_exported,
-               test_mutation_set_changed_flags_both_directions, test_benchmark_truth_shape_guards,
-               test_readme_audit_links_resolve,
-               test_rebuild_dbs_deterministic,
-               test_locate_payload_ambiguity_is_honest,
-               test_txt_unknown_class_named,
-               test_verdict_headline_escapes_mutations,
-               test_render_smoke, test_error_card_title, test_app_screen_smoke,
-               test_csv_strand_not_corrupted, test_csv_contig_name_still_guarded,
-               test_cite_html_escapes_before_separator,
-               test_shorten_ellipsis_survives_escaping,
-               test_machinery_survives_missing_scan_key,
-               test_read_fasta_unknown_chars_counted_and_noted,
-               test_rebuild_dbs_skips_dotfiles,
-               test_dedupe_loci_same_family_any_overlap_merges,
-               test_dedupe_loci_different_families_half_overlap_rule,
-               test_dedupe_loci_promoted_hit_replaces_lower_ranked,
-               test_dedupe_loci_promoted_hit_dropped_when_kept_outranks,
-               test_txt_partial_threshold_line_matches_engine_rule,
-               test_html_partial_explainer_uses_reporting_floor,
-               test_reference_db_reads_bom_phenotype_table,
-               test_finish_screen_survives_renderer_crash,
-               test_finish_screen_writer_crash_cleans_written_files,
-               test_finish_screen_success_writes_three_files,
-               test_json_export_pins_utf8_regardless_of_locale,
-               test_dedupe_loci_doomed_shield_does_not_swallow_survivor,
-               test_dedupe_loci_order_independent,
-               test_db_load_failure_returns_clean_error_card,
-               test_db_load_memory_error_returns_memory_card,
-               test_read_upload_normalizes_non_path_payloads,
-               test_upload_accepts_legacy_comment_fasta,
-               test_class_colors_cover_bundled_classes,
-               test_unindexable_input_fails_loudly,
-               test_upload_name_tolerates_payload_shapes,
-               test_ensure_dbs_concurrent_swap_is_serialized,
-               test_identical_multicopy_loci_both_reported,
-               test_strand_column_neutralized_only_when_not_the_enum,
-               test_bar_survives_nan_and_nonnumeric_pct,
-               test_unused_pf_species_named_in_all_note,
-               test_point_rows_keep_empty_strand_cell,
-               test_json_export_survives_nan_and_infinity,
-               test_txt_highest_identity_survives_nan_and_strings):
-        fn()
-        print(f"  PASS {fn.__name__}")
-    print("EXPORTS PASS")
 
 
 def test_prune_never_deletes_a_fresh_report_someone_may_download():
@@ -1603,3 +1551,25 @@ def test_csv_critical_flag():
     assert flag["partial"] == "Yes", flag
     assert flag["point_mutation"] == "Yes", flag
     assert flag["low-confidence"] == "", flag
+
+if __name__ == "__main__":
+    """Run EVERY test_* function defined in this module. The old runner named
+    tests in a hand-maintained tuple placed mid-file: any test added later
+    silently never ran. Discovery here is structural: a test defined in this
+    file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, e))
+                print(f"  FAIL {name}: {e}")
+    print(f"RAN {len(ran)} export tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("EXPORTS PASS")

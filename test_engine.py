@@ -4221,9 +4221,19 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
 def test_required_gate_accepts_non_string_required():
     """flaw 511: a consumer-supplied required row with a non-string value
     must read as text that names no companion, not crash the fixpoint."""
-    for bad in (None, "", 0, 1.5, [], {}, True, 3):
+    for bad in (None, "", 0, [], {}):
+        # falsy values read as an empty requirement: the claim is unconditional
         assert _required_satisfied(bad, set()) is True
         assert _required_satisfied(bad, {("gyrA", "D82G")}) is True
+    for bad in (1.5, True, 3):
+        # truthy non-strings read as text ("1.5", "True", "3") that names no
+        # real companion, so the conditional claim is dropped, per the engine's
+        # flaw-511 docstring (a junk row must not grant an unconditional claim)
+        assert _required_satisfied(bad, set()) is False
+        assert _required_satisfied(bad, {("gyrA", "D82G")}) is False
+    # flaw 520 interplay: a non-collection fired set with junk required reads
+    # as no fired companions and no crash
+    assert _required_satisfied("1.5", None) is False
 
 
 def test_interpret_bucket_args_in_non_list_shape():
@@ -4268,9 +4278,12 @@ def test_interpret_scalar_rows_and_non_string_class():
     for bad in (None, 3, "ACGT", [], True, 1.5):
         assert _report_coords(bad) == {}
     import app as appmod
-    for v in (None, 0, 1.5, [], {}, True, float("nan")):
+    for v in (None, 0, 1.5, [], True, float("nan")):
+        # a row that is not a dict carries no locus at all and reads as "?"
         assert isinstance(appmod._class_color(v), str)
         assert appmod.fmt_loc(v) == "?"
+    # a dict row (even empty) renders from its fields, not as a non-dict
+    assert appmod.fmt_loc({}) == "?:? (?)"
 
 
 def test_dedupe_loci_tolerates_bad_shapes():
@@ -5276,3 +5289,14 @@ if __name__ == "__main__":
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
         raise SystemExit(1)
     print("ALL PASS")
+    def test_lookup_reads_non_numeric_query_as_no_hits(self):
+        """flaw 555: a lookup query that is not a numeric array reads as no hits."""
+        gi = GenomeIndex([("chr", "T" * 40 + "ACGTACGTACGTACGT" + "T" * 40)])
+        for bad in (None, np.array(["ACGT"]), [None], ["ACGT"], {"a": 1},
+                    np.array([1.5]), np.array([], dtype=np.uint64)):
+            k, p, c = gi.lookup(bad)
+            self.assertEqual(len(k), 0)
+            self.assertEqual(len(p), 0)
+            self.assertEqual(len(c), 0)
+        k, p, c = gi.lookup([1, 2, 3])  # a real int list is a legit query, no crash
+        self.assertIsInstance(k, np.ndarray)

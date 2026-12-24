@@ -529,3 +529,49 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
 552 | **engine allele-record reads (`detect_alleles`)** | an allele record that is not a dict, or a dict missing its sequence, gene, name or accession key (or a pheno field that is not a dict, or an alleles collection that is not a list) crashed the allele scan with TypeError/KeyError instead of reading as an empty allele | `_norm_alleles` builds a normalized view (string keys defaulted, dict pheno) once per scan and every allele read goes through it: damaged records find no seeds and no hits, the scan always completes
 553 | **engine** `detect_alleles` cap | a `max_alleles_per_family` that is None/str/float/list crashed (`TypeError` at the `>` comparison, `slice indices` error for floats); non-positive ints silently capped the shortlist to zero | non-int, bool, or <=0 cap reads as the built-in default; probe: None/'3'/-1/0/1.5/[3]/True all give default-identical results | test_allele_cap_reads_non_int_as_default
 554 | **engine** `GenomeIndex.__init__` | a contigs entry that is not a (str, str) pair crashed at build time (`AttributeError` on .upper for None/int/list/bytes seq, `ValueError`/`TypeError` unpacking bare strings/ints/None); caught a self-inflicted regression where the normalizer clobbered the input list and indexed zero contigs, fixed before commit | non-pair/non-str entries read as no contig; valid entries still build and index; probe: 13 shapes OK, valid entry kept | test_genome_index_skips_non_pair_entries
+
+## flaw 553-B [lane B] - CI red since flaw 498's commit: pyflakes undefined names + dead test runners (2026-12-24 ~11:12 PM PKT)
+- FOUND: pyflakes (freshly installed for the audit) reported 18 errors on a tree where CI's
+  Lint step has been failing on every push since flaw 498 (verified on gh run 51630398424 and
+  the run list: "flaw 552" commit = completed/failure). Every failure is in test files:
+  * test_engine.py: 7 uses of E._required_satisfied with no module-level E (flaw 511's test and
+    the 511/520 interplay block), 1 use of _report_coords (flaw 515's test) and 2 of
+    _dedupe_loci (flaw 516's test) - both private engine helpers never imported at the top, 1
+    ReferenceDB(DB, ...) with no DB defined (flaw 553's nested cap test), plus 6 unused local
+    imports (types / os / tempfile / importlib / shutil / sys) and one nested test using np
+    with no numpy import.
+  * AND the bigger rot: test_engine.py's if __name__ == "__main__" structural runner sat
+    MID-FILE (line 4168 of 5275). Python executes top-to-bottom, so the runner's globals()
+    loop ran before a single test defined after it existed: every test appended after flaw
+    498-B's (499-B's own test, 511, 512, 515, 516, 517, 530, 537, 546, 553...) silently never
+    ran in CI or via python test_engine.py. Same disease in test_exports.py: a hand-maintained
+    tuple runner at line 1440 of 1605, which its own comment admitted had "two tests written
+    but never wired in, so they could rot".
+- PROOF THE ROT WAS REAL: after moving the engine runner to the file end, the suite jumped
+  152 -> 167 tests and 2 of the never-run tests FAILED on first execution:
+  * test_verdict_admits_when_the_scan_could_not_read_the_sample (flaw 440 regression) still
+    asserted the pre-flaw-463 wording for a zero-mapped plasmid: flaw 463 deliberately
+    narrowed it (0 of 103 genes mapped = unread on ANY size, plasmid included), and the app
+    now says "could not read this sample at all ... not evidence of a susceptible profile".
+    Test updated to the shipped, safer wording (the flaw-440 genome-size asserts kept, pass).
+  * test_critical_marker_named_once_per_gene (flaw 456 regression) asserted
+    text.count("blaOXA-48") == 1 over the WHOLE TXT, which the hit table and the
+    highest-identity line legitimately break; the docstring's own surface (the CRITICAL
+    PRIORITY MARKERS line) already dedupes. Assert now: the marker line names it once and
+    "blaOXA-48, blaOXA-48" appears nowhere.
+  * test_required_gate_accepts_non_string_required (flaw 511) asserted ALL non-string required
+    values read as an EMPTY requirement, but the engine's flaw-511 docstring chose the
+    stricter read: truthy junk ("1.5", "True", "3") reads as text that names no real
+    companion, so the CONDITIONAL claim is dropped (False), not granted (True); falsy values
+    (None, "", 0, [], {}) still read as empty. Test corrected to the documented semantics and
+    the flaw-520 interplay (junk required + non-collection fired -> False, no crash) asserted.
+- FIXED: E.* -> _required_satisfied (already imported at the top); added _dedupe_loci and
+  _report_coords to the top import; DB -> "refdb"; dropped the 6 unused local imports; added
+  import numpy as np to the nested _pack_kmers test; moved the engine's structural runner to
+  the true file end; replaced test_exports.py's mid-file tuple runner with the same structural
+  runner (every test_* function runs, a failure fails the exit code).
+- VERIFY: pyflakes clean on all 6 files; python test_engine.py -> RAN 167 ALL PASS (was 152
+  with 15 tests silently dead); python test_exports.py -> RAN 87 EXPORTS PASS (the 2 rotting
+  tests now run and pass); benchmark.py -> 18/18 matched, 0 missed, 0 extra, wall 187s.
+- LESSON for both lanes: a runner that is not the last thing in the file is a trap; append
+  tests ABOVE the __main__ block or the block eats them. CI green now depends on it.
