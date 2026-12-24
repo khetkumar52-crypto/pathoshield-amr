@@ -2466,7 +2466,15 @@ def detect_point_mutations(genome_index, refdb):
                      and hasattr(genome_index, "lookup")
                      and hasattr(genome_index, "contigs")
                      else {})
+    # flaw 549: a species view that is not a dict reads as no species (the
+    # loop walks zero species and the zeroed stats build themselves), and a
+    # species table that is not a dict reads as no wild-type genes, instead
+    # of "'X' object has no attribute 'items'" ending the point scan
+    if not isinstance(_species_view, dict):
+        _species_view = {}
     for sp, wts in _species_view.items():
+        if not isinstance(wts, dict):
+            continue
         for gene, seq in wts.items():
             # promoter pseudo-genes carry gene-relative numbering over a WT
             # with the promoter segment prepended: every codon/base position

@@ -5111,3 +5111,29 @@ def test_dedupe_loci_tolerates_bad_shapes():
         hits, stats = eng.detect_alleles(idx, refdb)
         assert isinstance(hits, list) and isinstance(stats, dict)
         assert stats["families_total"] == len(base.family_index)
+
+    def test_point_scan_reads_non_dict_species_tables_honestly(self):
+        """flaw 549: detect_point_mutations crashed with "'X' object has no
+        attribute 'items'" when the species view or one species table
+        arrived in a non-dict shape (a None, a list, a string, a number, a
+        bool) from a damaged database load. A non-dict species view reads as
+        no species (the loop walks zero species and the zeroed stats build
+        themselves) and a non-dict table reads as a species with no
+        wild-type genes."""
+        import copy
+        import pathoshield_engine as eng
+
+        seq = ("ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA" * 30)
+        base = eng.ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
+        for v in (None, [], {}, "ACGT", 3, 2.5, True, 1e18, float("nan")):
+            refdb = copy.copy(base)
+            refdb.species_tables = copy.copy(base.species_tables)
+            refdb.species_tables["escherichia_coli"] = copy.copy(v)
+            idx = eng.GenomeIndex([(">contig1", seq)])
+            results, mapped, stats = eng.detect_point_mutations(idx, refdb)
+            assert isinstance(results, list) and isinstance(stats, dict), (v, type(results))
+        refdb = copy.copy(base)
+        refdb.species_tables = "notadict"
+        idx = eng.GenomeIndex([(">contig1", seq)])
+        results, mapped, stats = eng.detect_point_mutations(idx, refdb)
+        assert isinstance(results, list) and isinstance(stats, dict)
