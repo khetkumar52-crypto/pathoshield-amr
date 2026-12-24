@@ -4642,3 +4642,13 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert False, "expected width raise"
         except ValueError:
             pass
+
+    def test_hit_rank_reads_a_non_dict_row_at_the_lowest_tier(self):
+        """flaw 534: a hit row that is not a dict at all (a bool, a list, a
+        tuple, a bare number) has no ranking fields to read, so it ranks at
+        the lowest tier instead of an AttributeError on .get."""
+        import pathoshield_engine as eng
+        for bad in (True, False, ["x"], (), None, 3, "x", b"ACGT"):
+            assert eng._hit_rank(bad) == (0, 0.0, 0.0)
+        assert eng._hit_rank({"call": "detected", "identity_pct": 95.5, "coverage_pct": 88}) == (2, 95.5, 88.0)
+        assert eng._hit_rank({"call": "partial"}) == (1, 0.0, 0.0)

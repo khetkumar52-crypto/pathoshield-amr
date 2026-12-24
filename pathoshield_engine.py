@@ -87,7 +87,12 @@ def _hit_rank(h):
     coverage. Callers compare with > so a strictly better call replaces an
     earlier one and equal calls keep their first position. flaw 517: a row
     missing a ranking field reads as the lowest tier and no numbers, and a
-    non-numeric field reads as 0, so one odd row cannot crash the sort."""
+    non-numeric field reads as 0, so one odd row cannot crash the sort.
+    flaw 534: a row that is not a dict at all (a bool, a list, a tuple) has
+    no ranking fields to read, so it ranks at the lowest tier too, instead
+    of an AttributeError on .get."""
+    if not isinstance(h, dict):
+        return (0, 0.0, 0.0)
     try:
         ident = float(h.get("identity_pct") or 0)
     except (TypeError, ValueError):
