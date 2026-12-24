@@ -679,14 +679,22 @@ def _write_txt(report, meta, path):
         # the internal mode word ("one"/"all") meant nothing to a reader of the
         # TXT: name the species table(s) the scan actually used, like the HTML
         # species pill does
+        # flaw 562: a species-table list that is not a list crashed the join
+        # (an int -> TypeError 'can only join an iterable') and a point_stats
+        # that is not a dict crashed the stat reads (a str -> AttributeError
+        # on .get); both read as empty, matching the flaw 516 law
         _tables = meta.get("species_tables", []) or []
+        if not isinstance(_tables, (list, tuple, set)):
+            _tables = []
+        _pst = (meta.get("point_stats", {}) or {})
+        if not isinstance(_pst, dict):
+            _pst = {}
         if psm == "one":
             _scan_desc = ", ".join(_tables) or "one species table"
         elif psm == "all":
             _scan_desc = ("all %d species tables" % len(_tables)) if _tables else "all species tables"
         else:
             _scan_desc = str(psm)
-        _pst = (meta.get("point_stats", {}) or {})
         # flaw 546: a point-scan stat that is not a number reads as 0
         _gm = _num_or(_pst.get("genes_mapped"), 0)
         _gd = _num_or(_pst.get("genes_distinct", _gm), _gm)
@@ -697,7 +705,7 @@ def _write_txt(report, meta, path):
             # copies are not genes: say both numbers when they differ
             L.append("Point-mutation scan: %s (%d mapped copies across %d wild-type gene(s))"
                      % (_scan_desc, _gm, _gd))
-        _missing_tables = ((meta.get("point_stats", {}) or {}).get("tables_missing") or [])
+        _missing_tables = (_pst.get("tables_missing") or [])
         if not isinstance(_missing_tables, (list, tuple, set)):
             _missing_tables = []
         if _missing_tables:

@@ -4161,6 +4161,37 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert genes == baseline_genes
         assert pstats == baseline_pstats
 
+def test_write_txt_tolerates_odd_point_scan_meta():
+    """flaw 562: odd point-scan meta crashed the TXT summary: a
+    species_tables that is not a list (an int -> TypeError on the join), a
+    point_stats that is not a dict (a str -> AttributeError on .get, both
+    for the mapped-gene stats and the tables_missing read); every odd shape
+    reads as empty and good meta still renders its real scan line."""
+    import app, tempfile, os
+    tmp = tempfile.mkdtemp()
+    out = os.path.join(tmp, "out.txt")
+    for label, meta in [
+        ("species_tables an int", {"point_scan_mode": "one", "species_tables": 5}),
+        ("species_tables a str", {"point_scan_mode": "one", "species_tables": "oops"}),
+        ("point_stats a str", {"point_scan_mode": "all", "point_stats": "oops"}),
+        ("point_stats an int", {"point_scan_mode": "all", "point_stats": 5}),
+        ("point_stats None", {"point_scan_mode": "one", "point_stats": None}),
+        ("missing_tables an int", {"point_scan_mode": "all",
+                                   "point_stats": {"genes_mapped": 3, "tables_missing": 5}}),
+        ("missing_tables a str", {"point_scan_mode": "all",
+                                  "point_stats": {"genes_mapped": 3, "tables_missing": "oops"}}),
+    ]:
+        app._write_txt({}, meta, out)
+    app._write_txt({}, {"point_scan_mode": "one", "species_tables": ["E. coli"],
+                        "point_stats": {"genes_mapped": 70, "genes_distinct": 13}}, out)
+    txt = open(out).read()
+    assert "E. coli (70 mapped copies across 13 wild-type gene(s))" in txt
+    app._write_txt({}, {"point_scan_mode": "all", "species_tables": ["E. coli", "S. aureus"],
+                        "point_stats": {"genes_mapped": 70, "genes_distinct": 13,
+                                        "tables_missing": ["S. aureus"]}}, out)
+    txt2 = open(out).read()
+    assert "all 2 species tables" in txt2 and "MISSING" in txt2
+
 def test_cleanup_note_formats_odd_counts():
     """flaw 561: a cleanup count that is not a real number crashed the TXT
     note's format strings (the string 'many' -> ValueError from the ','
