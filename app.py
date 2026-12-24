@@ -1820,7 +1820,15 @@ def run_example(key):
     the run used: it used to stay on whatever the visitor had picked, so a
     second Run press re-screened the loaded demo under a different species
     than the result on screen."""
-    meta = EXAMPLES[key]
+    # flaw 540: an example key that is unknown or not a string loads no
+    # example; it comes back as the honest error card (with an empty text box
+    # and no files), instead of a KeyError on 2.5 or a TypeError on an
+    # unhashable value
+    meta = EXAMPLES.get(key) if isinstance(key, str) else None
+    if meta is None:
+        html, paths, secs = _error_card(
+            "No bundled example carries that name. Pick one of the example buttons.")
+        return "", "", html, paths, secs
     if not os.path.exists(meta["file"]):
         html, paths, secs = _error_card(
             f'The bundled example file {meta["file"]} is missing from the Space.')

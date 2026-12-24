@@ -4744,3 +4744,17 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert appmod._pf_dirs_with_tables(d) == ["klebsiella"]
         assert appmod._unused_pf_note(5, 3) == ""
         assert appmod._unused_pf_note(5, d) == ""
+
+    def test_run_example_reads_an_unknown_or_odd_key_as_an_error_card(self):
+        """flaw 540: an example key that is unknown or not a string loads no
+        example; it comes back as the honest error card with an empty text
+        box and no files, instead of a KeyError on 2.5 or a TypeError on an
+        unhashable value; the real bundled example still loads and screens."""
+        import importlib
+        appmod = importlib.import_module("app")
+        for bad in (2.5, [], {}, 3, None, True, "no_such_key"):
+            text, sp, html, paths, secs = appmod.run_example(bad)
+            assert text == "" and isinstance(html, str)
+            assert "No bundled example" in html, (bad, html[:80])
+        text, sp, html, paths, secs = appmod.run_example("pmcr1")
+        assert len(text) > 100 and sp == "escherichia_coli" and html
