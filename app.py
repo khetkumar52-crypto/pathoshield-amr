@@ -562,17 +562,24 @@ def _cleanup_note(cleanup):
     if not isinstance(cleanup, dict):
         return ""
     parts = []
+    # flaw 561: a cleanup count that is not a real number crashed the note
+    # (the string 'many' -> ValueError from the ',' format spec, a list ->
+    # TypeError); the flaw 516 law reads it as the default 0
+    def _fmt_count(v):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            return f"{v:,}"
+        return "0"
     if cleanup.get("total_removed"):
         parts.append("This file carried %s character(s) inside its sequence lines that were "
                      "removed before screening (gap/dot/star: %s, digits: %s, spaces: %s) "
                      "across %s record(s). Coordinates in this report count the cleaned "
                      "sequence, so a position after a removed character sits earlier than "
                      "in the original file."
-                     % (f"{cleanup.get('total_removed', 0):,}",
-                        f"{cleanup.get('gap_chars_removed', 0):,}",
-                        f"{cleanup.get('digits_removed', 0):,}",
-                        f"{cleanup.get('spaces_removed', 0):,}",
-                        f"{cleanup.get('records_affected', 0):,}"))
+                     % (_fmt_count(cleanup.get('total_removed', 0)),
+                        _fmt_count(cleanup.get('gap_chars_removed', 0)),
+                        _fmt_count(cleanup.get('digits_removed', 0)),
+                        _fmt_count(cleanup.get('spaces_removed', 0)),
+                        _fmt_count(cleanup.get('records_affected', 0))))
     # flaw 499: non-IUPAC junk (binary garbage from a corrupt download, the
     # UTF-8 replacement character from a wrongly-decoded file) folds into N.
     # That does NOT shift coordinates (replaced, not removed), but N breaks
@@ -584,8 +591,8 @@ def _cleanup_note(cleanup):
                      "(corrupt bytes or symbols); they were read as N (unknown) across %s "
                      "record(s). N bases cannot seed or align, so genes inside those runs "
                      "cannot be detected."
-                     % (f"{cleanup.get('unknown_chars_replaced', 0):,}",
-                        f"{cleanup.get('records_with_unknown', 0):,}"))
+                     % (_fmt_count(cleanup.get('unknown_chars_replaced', 0)),
+                        _fmt_count(cleanup.get('records_with_unknown', 0))))
     # flaw 501: sequence found before the first '>' header line that was too
     # short to raise (under 200 bp) was dropped with no record anywhere. If it
     # looked like real DNA the reader deserves to know it was never screened.
@@ -594,7 +601,7 @@ def _cleanup_note(cleanup):
                      "line. It belongs to no record, so it was NOT screened; if that block "
                      "is part of your sample, add a '>' header line above it (like >contig_1) "
                      "and run again."
-                     % f"{cleanup.get('orphan_bp_dropped', 0):,}")
+                     % _fmt_count(cleanup.get('orphan_bp_dropped', 0)))
     return " ".join(parts)
 
 

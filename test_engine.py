@@ -4161,6 +4161,25 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert genes == baseline_genes
         assert pstats == baseline_pstats
 
+def test_cleanup_note_formats_odd_counts():
+    """flaw 561: a cleanup count that is not a real number crashed the TXT
+    note's format strings (the string 'many' -> ValueError from the ','
+    format spec, a list -> TypeError); every odd count reads as the default
+    0 and good counts still format with thousands separators."""
+    import app
+    assert app._cleanup_note({"total_removed": "many", "gap_chars_removed": None,
+                              "digits_removed": [1], "records_affected": {"a": 1}}) != ""
+    assert app._cleanup_note({"total_removed": 5, "gap_chars_removed": float("nan"),
+                              "digits_removed": 2, "spaces_removed": 3,
+                              "records_affected": 1}) != ""
+    assert app._cleanup_note({"total_removed": True}) != ""
+    assert app._cleanup_note({"orphan_bp_dropped": "12"}) != ""
+    assert app._cleanup_note({"unknown_chars_replaced": "lots", "records_with_unknown": [1]}) != ""
+    good = app._cleanup_note({"total_removed": 1200, "gap_chars_removed": 10,
+                              "digits_removed": 20, "spaces_removed": 30,
+                              "records_affected": 2})
+    assert "1,200 character(s)" in good
+
 def test_write_txt_tolerates_odd_hit_groups():
     """flaw 560: the TXT summary has the same group-shape law the CSV got in
     flaw 559: a group that is not a list of dicts (a string, None), a row
