@@ -386,6 +386,13 @@ def _finite_report(obj):
 
 
 def _write_csv(report, meta, path):
+    # flaw 525: a report or meta value in a non-dict shape reads as empty
+    # (the flaw 516 law), so the export writes a header-only CSV instead of
+    # crashing the run's export step
+    if not isinstance(report, dict):
+        report = {}
+    if not isinstance(meta, dict):
+        meta = {}
     # utf-8-sig: the BOM makes Excel read the file as UTF-8 instead of mojibake
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
@@ -436,10 +443,11 @@ def _write_csv(report, meta, path):
                             # low-confidence clusters, so the CSV must carry them
                             ("low-confidence", report.get("low_confidence", []))):
             for h in group:
-                row = [call, h["gene"], h["allele"], h.get("accession", ""),
-                       h["identity_pct"], h["coverage_pct"], h["drug_class"],
-                       h["phenotype"], h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
-                       h["contig"], h["start"], h["end"], "", "", h["strand"], "",
+                row = [call, h.get("gene", ""), h.get("allele", ""), h.get("accession", ""),
+                       h.get("identity_pct", ""), h.get("coverage_pct", ""),
+                       h.get("drug_class", ""),
+                       h.get("phenotype", ""), h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
+                       h.get("contig", ""), h.get("start", ""), h.get("end", ""), "", "", h.get("strand", ""), "",
                        h.get("notes", ""),
                        _crit_flag(h) if call in ("detected", "partial") else ""]
                 w.writerow(guarded(row))
@@ -504,6 +512,13 @@ def _cleanup_note(cleanup):
 
 
 def _write_txt(report, meta, path):
+    # flaw 525: a report or meta value in a non-dict shape reads as empty
+    # (the flaw 516 law), so the export writes a valid empty summary
+    # instead of crashing the run's export step
+    if not isinstance(report, dict):
+        report = {}
+    if not isinstance(meta, dict):
+        meta = {}
     L = []
     L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
     src_name = str(meta.get("source", "pasted sequence")).replace("\n", " ").replace("\r", " ")
@@ -521,7 +536,8 @@ def _write_txt(report, meta, path):
         # named once per marker, sorted: two copies of one gene fired two
         # rows, and the line used to read "blaOXA-48, blaOXA-48"
         L.append("CRITICAL PRIORITY MARKERS: "
-                 + ", ".join(sorted({h.get("display") or h["gene"] for h in crit})))
+                 + ", ".join(sorted({(h.get("display") or h.get("gene", ""))
+                                     for h in crit if isinstance(h, dict)})))
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
         # flaw 448: max() over identity_pct picks the FIRST row whenever a NaN
@@ -1129,12 +1145,16 @@ def _gene_rows(hits, critical_genes):
     return rows
 
 def render_results(r):
+    # flaw 525: a report in a non-dict shape reads as an empty report and
+    # renders the clean banner, never a crash
+    if not isinstance(r, dict):
+        r = {}
     crit = r.get("critical", [])
     det = r.get("detected", [])
     part = r.get("partial", [])
     low = r.get("low_confidence", [])
     muts = r.get("mutations", [])
-    crit_genes = {h["gene"] for h in crit}
+    crit_genes = {h.get("gene", "") for h in crit if isinstance(h, dict)}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
     n_classes = len({c.lower() for h in det for c in split_drug_classes(h.get("drug_class")) if c})
@@ -1144,7 +1164,7 @@ def render_results(r):
         # a multi-copy gene fires one row per locus, so the raw rows read
         # "blaOXA-48, blaOXA-48" and called one marker "markers": name each
         # MARKER once, sorted, and count the distinct names for the plural
-        crit_names = sorted({h.get("display") or h["gene"] for h in crit})
+        crit_names = sorted({(h.get("display") or h.get("gene", "")) for h in crit if isinstance(h, dict)})
         names = ", ".join(crit_names)
         verdict = (f'<div class="ps-card ps-verdict-crit"><h2>&#9888; Critical resistance marker'
                    f'{"s" if len(crit_names) > 1 else ""} detected</h2>'
@@ -1186,16 +1206,16 @@ def render_results(r):
     if len(r.get("species_tables", [])) > 3:
         species_str += f" +{len(r['species_tables']) - 3} more"
     pills = (f'<div class="ps-pills">'
-             f'<span class="ps-pill">Genome <b>{r["genome_bp"]:,} bp</b> &middot; '
-             f'{r["contigs"]} contig{"s" if r["contigs"] != 1 else ""}</span>'
+             f'<span class="ps-pill">Genome <b>{r.get("genome_bp", 0):,} bp</b> &middot; '
+             f'{r.get("contigs", 0)} contig{"s" if r.get("contigs", 0) != 1 else ""}</span>'
              f'<span class="ps-pill">Genes <b>{len(det)}</b></span>'
              f'<span class="ps-pill">Classes <b>{n_classes}</b></span>'
              f'<span class="ps-pill">Point mutations <b>{len(muts)}</b></span>'
              f'<span class="ps-pill">Partial hits <b>{len(part)}</b></span>'
              + (f'<span class="ps-pill">Low-confidence <b>{len(low)}</b></span>' if low else "")
-             + f'<span class="ps-pill">Gene scan <b>{r["seconds_alleles"]}s</b> + point scan '
-             f'<b>{r["seconds_point"]}s</b> + db load <b>{r["seconds_db"]}s</b>'
-             + (f' + index <b>{r["seconds_index"]}s</b>' if r.get("seconds_index") is not None else "")
+             + f'<span class="ps-pill">Gene scan <b>{r.get("seconds_alleles", 0)}s</b> + point scan '
+             f'<b>{r.get("seconds_point", 0)}s</b> + db load <b>{r.get("seconds_db", 0)}s</b>'
+             + (f' + index <b>{r.get("seconds_index")}s</b>' if r.get("seconds_index") is not None else "")
              + (" (cached)" if r.get("db_cached") else "") + '</span>'
              f'<span class="ps-pill" title="N plus other IUPAC ambiguity codes (R, Y, K, M, ...)">Ambiguous bases <b>{r.get("ambiguous_bases_pct", 0)}%</b></span>'
              f'<span class="ps-pill" title="{_esc(", ".join(r.get("species_tables", [])))}">Species tables <b>{_esc(species_str)}</b></span>'
@@ -1224,7 +1244,7 @@ def render_results(r):
         # "(partial)" display name and hoists them into the red banner. The
         # old copy called EVERY partial "usually a harmless relative", so the
         # same page reassured about a locus its own banner called critical.
-        _crit_part = sorted({h.get("display") or h["gene"] for h in part if h.get("display")})
+        _crit_part = sorted({(h.get("display") or h.get("gene", "")) for h in part if isinstance(h, dict) and h.get("display")})
         _harm_n = len(part) - len(_crit_part)
         if _crit_part:
             _cn = ", ".join(_crit_part)
@@ -1361,7 +1381,7 @@ def render_results(r):
         # the visitor already chose all species (the dropdown default) and
         # when the database, not the selection, is the problem; the honest
         # cause then only lived in the collapsed machinery note
-        mut_tbl = f'<p class="ps-note">{_esc(r["point_mode_note"])}</p>'
+        mut_tbl = f'<p class="ps-note">{_esc(r.get("point_mode_note", ""))}</p>'
     elif r.get("point_stats") and ((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded", 0) > 0
                                    or (r.get("mapped_genes", 0) or 0) > 0
                                    or ((r.get("point_stats", {}) or {}).get("tables_missing") or [])):
@@ -1433,8 +1453,8 @@ def render_results(r):
         lrows = []
         for h in low:
             lrows.append("<tr>"
-                         f'<td><span class="ps-gene">{_esc(h["gene"])}</span></td>'
-                         f'<td><span class="ps-allele">{_esc(h["allele"])}</span></td>'
+                         f'<td><span class="ps-gene">{_esc(h.get("gene", ""))}</span></td>'
+                         f'<td><span class="ps-allele">{_esc(h.get("allele", ""))}</span></td>'
                          f'<td>{_bar(h.get("identity_pct", 0), "#64748b")}</td>'
                          f'<td>{_bar(h.get("coverage_pct", 0), "#64748b")}</td>'
                          f'<td><span class="ps-loc">{_esc(fmt_loc(h))}</span></td>'
@@ -1605,7 +1625,7 @@ def render_results(r):
         # the qualifier that tells the reader it is a truncated copy, not a
         # whole-gene call, was silently dropped on copy
         txt_lines.insert(2, "CRITICAL: "
-                      + ", ".join(sorted({h.get("display") or h["gene"] for h in crit})))
+                      + ", ".join(sorted({(h.get("display") or h.get("gene", "")) for h in crit if isinstance(h, dict)})))
     txt_lines.append("Generated by %s on %s" % (r.get("tool", "PathoShield"),
                                                 r.get("generated_human", r.get("generated", ""))))
     extras.append('<details class="ps-d"><summary>Copy-paste text summary</summary><div>'

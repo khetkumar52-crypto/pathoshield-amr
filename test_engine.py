@@ -4482,3 +4482,38 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert app._cleanup_note(bad) == ""
         assert "bad fasta" in app._error_card("bad fasta")[0]
         assert "my_sample.fasta" in app._ignored_upload_note("my_sample.fasta")
+
+    def test_report_writers_tolerate_odd_shapes(self):
+        """flaw 525: render_results, _write_txt and _write_csv read a report
+        or meta value in a non-dict shape as empty (the flaw 516 law), read
+        missing report fields (genome_bp, contigs, timings, point_mode_note)
+        through .get defaults, and read every export row field through .get,
+        so a partial report or row still renders and exports instead of a
+        KeyError stopping the run's output step."""
+        import app
+        for bad in (None, 3, 2.5, "x", True, []):
+            assert isinstance(app.render_results(bad), str)
+        for bad in (None, 3, "x", True, []):
+            app._write_txt(bad, {}, "/tmp/f525_t.txt")
+            app._write_csv({}, bad, "/tmp/f525_t.csv")
+            t = open("/tmp/f525_t.txt").read()
+            c = open("/tmp/f525_t.csv", encoding="utf-8-sig").read()
+            assert "PathoShield" in t and "Input: pasted sequence" in t
+            assert c.startswith("call,gene,allele")
+        report = {"critical": [], "detected": [
+            {"gene": "gyrA", "allele": "gyrA_1", "accession": "X",
+             "identity_pct": 91, "coverage_pct": 96, "drug_class": "Quinolone",
+             "phenotype": "resistant", "mechanism": "DNA gyrase", "pmids": "123",
+             "contig": "c1", "start": 0, "end": 99}],
+            "partial": [], "low_confidence": [], "mutations": [], "by_class": [],
+            "genome_bp": 4800000, "contigs": 1, "point_mode_note": "off"}
+        meta = {"source": "paste", "point_scan_mode": "none", "species_tables": []}
+        html = app.render_results(report)
+        assert "gyrA" in html and "Quinolone" in html and "4,800,000 bp" in html
+        html2 = app.render_results({"critical": [{"display": "mcr-1.1", "gene": "mcr-1"}]})
+        assert "mcr-1.1" in html2 and "ritical" in html2
+        app._write_txt(report, meta, "/tmp/f525_r.txt")
+        app._write_csv(report, meta, "/tmp/f525_r.csv")
+        t = open("/tmp/f525_r.txt").read()
+        c = open("/tmp/f525_r.csv", encoding="utf-8-sig").read()
+        assert "gyrA" in t and "gyrA" in c and "detected" in c
