@@ -4161,6 +4161,40 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert genes == baseline_genes
         assert pstats == baseline_pstats
 
+def test_write_txt_tolerates_odd_hit_groups():
+    """flaw 560: the TXT summary has the same group-shape law the CSV got in
+    flaw 559: a group that is not a list of dicts (a string, None), a row
+    that is not a dict, a mutation missing its gene, or a tables_missing
+    that is not a list crashed the run's export step; bad shapes read as
+    skipped/empty and good rows still render their real calls."""
+    import app, tempfile, os
+    tmp = tempfile.mkdtemp()
+    out = os.path.join(tmp, "out.txt")
+    for label, report in [
+        ("det rows not dict", {"detected": ["oops"]}),
+        ("det group a str", {"detected": "oops"}),
+        ("muts row missing gene", {"mutations": [{"change": "S83L"}]}),
+        ("muts row not dict", {"mutations": ["oops"]}),
+        ("muts group None", {"mutations": None}),
+        ("part row not dict", {"partial": ["oops"]}),
+        ("part group a str", {"partial": "oops"}),
+        ("low row not dict", {"low_confidence": ["oops"]}),
+        ("all empty", {}),
+    ]:
+        app._write_txt(report, {}, out)
+    app._write_txt({}, {"point_scan_mode": "all",
+                        "point_stats": {"genes_mapped": 3, "tables_missing": 5}}, out)
+    app._write_txt({}, {"point_scan_mode": "all",
+                        "point_stats": {"genes_mapped": 3, "tables_missing": "oops"}}, out)
+    good = {"detected": [{"allele": "gyrA_1", "identity_pct": 99.9, "coverage_pct": 100.0, "gene": "gyrA"}],
+            "mutations": [{"gene": "gyrA", "change": "S83L", "drug_class": "Quinolone"}],
+            "partial": [{"allele": "parC_1", "identity_pct": 80.0, "coverage_pct": 85.0}],
+            "low_confidence": [{"allele": "bad_1", "identity_pct": 60.0, "coverage_pct": 60.0}]}
+    app._write_txt(good, {}, out)
+    txt = open(out).read()
+    assert "Highest-identity call: gyrA_1" in txt
+    assert "gyrA S83L (Quinolone)" in txt
+
 def test_write_csv_tolerates_odd_hit_groups():
     """flaw 559: a hit or mutation group inside an otherwise accepted report
     that is not a list of dicts (a string, None, a row that is not a dict,

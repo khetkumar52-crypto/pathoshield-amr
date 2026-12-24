@@ -619,10 +619,17 @@ def _write_txt(report, meta, path):
         L.append("Note: " + _cl_note)
     L.append("Generated: %s" % meta.get("generated_human", ""))
     L.append("")
-    det = report.get("detected", [])
+    # flaw 560: the TXT has the same group-shape law the CSV got in flaw 559:
+    # a group that is not a list of dicts, a row that is not a dict, a
+    # mutation missing its gene, or a tables_missing that is not a list reads
+    # as skipped/empty, never crash the run's export step
+    def _rows(group):
+        return [h for h in (group if isinstance(group, (list, tuple)) else [])
+                if isinstance(h, dict)]
+    det = _rows(report.get("detected", []))
     crit = report.get("critical", [])
-    muts = report.get("mutations", [])
-    part = report.get("partial", [])
+    muts = _rows(report.get("mutations", []))
+    part = _rows(report.get("partial", []))
     if crit:
         # named once per marker, sorted: two copies of one gene fired two
         # rows, and the line used to read "blaOXA-48, blaOXA-48"
@@ -645,7 +652,7 @@ def _write_txt(report, meta, path):
         def _fmt_pct(v):
             return ("%.2f" % float(v)) if _num_pct(v) else str(v)
         L.append("Highest-identity call: %s at %s%% identity, %s%% allele coverage"
-                 % (best["allele"], _fmt_pct(best.get("identity_pct")),
+                 % (best.get("allele", ""), _fmt_pct(best.get("identity_pct")),
                     _fmt_pct(best.get("coverage_pct"))))
     # flaw 547: a by-class summary that is not a list reads as no rows
     # instead of "'float' object is not iterable" from the loop
@@ -659,7 +666,7 @@ def _write_txt(report, meta, path):
     if muts:
         L.append("Resistance point mutations: %d" % len(muts))
         for m in muts:
-            L.append("  %s %s (%s)" % (m["gene"], m.get("change", ""), m.get("drug_class", "")))
+            L.append("  %s %s (%s)" % (m.get("gene", ""), m.get("change", ""), m.get("drug_class", "")))
     psm = meta.get("point_scan_mode", "none")
     if psm and psm != "none":
         # the internal mode word ("one"/"all") meant nothing to a reader of the
@@ -684,20 +691,22 @@ def _write_txt(report, meta, path):
             L.append("Point-mutation scan: %s (%d mapped copies across %d wild-type gene(s))"
                      % (_scan_desc, _gm, _gd))
         _missing_tables = ((meta.get("point_stats", {}) or {}).get("tables_missing") or [])
+        if not isinstance(_missing_tables, (list, tuple, set)):
+            _missing_tables = []
         if _missing_tables:
             L.append("Point-mutation tables MISSING from the bundled database (scan skipped "
                      "for them): %s" % ", ".join(sorted(_missing_tables)))
     if part:
         L.append("Partial hits (not calls): %d" % len(part))
         for h in part[:10]:
-            L.append("  %s (%s%% id, %s%% cov)" % (h["allele"], h["identity_pct"], h["coverage_pct"]))
+            L.append("  %s (%s%% id, %s%% cov)" % (h.get("allele", ""), h.get("identity_pct", ""), h.get("coverage_pct", "")))
         if len(part) > 10:
             L.append("  ...and %d more (see the full JSON/CSV report)" % (len(part) - 10))
-    low = report.get("low_confidence", [])
+    low = _rows(report.get("low_confidence", []))
     if low:
         L.append("Low-confidence clusters (hidden from calls): %d" % len(low))
         for h in low[:10]:
-            L.append("  %s (%s%% id, %s%% cov)" % (h["allele"], h["identity_pct"], h["coverage_pct"]))
+            L.append("  %s (%s%% id, %s%% cov)" % (h.get("allele", ""), h.get("identity_pct", ""), h.get("coverage_pct", "")))
         if len(low) > 10:
             L.append("  ...and %d more (see the full JSON/CSV report)" % (len(low) - 10))
     L.append("")
