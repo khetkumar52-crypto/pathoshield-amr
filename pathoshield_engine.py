@@ -1352,6 +1352,10 @@ def _pack_kmers(codes):
     packed value itself still carries a digit-5 code, it is not zeroed);
     callers drop bad windows before using the packed key.
     """
+    # flaw 530: codes that are not a numpy array cannot be packed, so the
+    # sequence reads as too short (None, None), instead of a TypeError on len
+    if not isinstance(codes, np.ndarray):
+        return None, None
     n = len(codes)
     if n < K:
         return None, None
@@ -1372,6 +1376,13 @@ def _pack_kmers_masked(codes, ignore):
     hashes to the allele's key. The bad flag keeps the whole-window rule: a
     window with any non-ACGT base never enters the index, on either side, so a
     masked seed can only match where every base of the window is ACGT."""
+    # flaw 530: an ignore mask that is not a collection reads as no ignored
+    # positions, so every window position is kept, instead of a TypeError on
+    # the membership test; and codes that are not a numpy array pack nothing
+    if not isinstance(ignore, (list, tuple, set, frozenset, np.ndarray)):
+        ignore = ()
+    if not isinstance(codes, np.ndarray):
+        return None, None
     keep = [j for j in range(K) if j not in ignore]
     if not keep:
         raise ValueError("spaced-seed mask must keep at least one position")

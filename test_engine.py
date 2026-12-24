@@ -4576,3 +4576,22 @@ def test_dedupe_loci_tolerates_bad_shapes():
         for args in ((3, "ACGT"), ("ACGT", 3), ("", "ACGT"), ("ACGT", ""),
                      (None, None), (2.5, "ACGTACGT"), (b"ACGT", "ACGTACGT")):
             assert eng._align_stats(*args) == (0.0, 0.0, 0, 0, 0, 0)
+
+    def test_pack_kmers_reads_non_array_input_as_too_short(self):
+        """flaw 530: codes that are not a numpy array cannot be packed, so
+        _pack_kmers reads them as too short (None, None); an ignore mask that
+        is not a collection reads as no ignored positions, and a non-array
+        codes side packs nothing there either."""
+        import pathoshield_engine as eng
+        for bad in (None, 3, 2.5, True, False, "", "ACGT", {}, b"ACGT"):
+            assert eng._pack_kmers(bad) == (None, None)
+            assert eng._pack_kmers_masked(bad, []) == (None, None)
+            assert eng._pack_kmers_masked(bad, "") == (None, None)
+        codes = np.array([0, 1, 2, 3] * 8, dtype=np.uint8)
+        p, b = eng._pack_kmers(codes)
+        assert p is not None and b is not None
+        p2, b2 = eng._pack_kmers_masked(codes, "ACGT")
+        assert np.array_equal(p, p2) and np.array_equal(b, b2)
+        p3, b3 = eng._pack_kmers_masked(codes, None)
+        assert np.array_equal(p, p3) and np.array_equal(b, b3)
+        assert eng._pack_kmers_masked(codes, [2])[0] is not None
