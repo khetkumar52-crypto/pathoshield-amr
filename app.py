@@ -6,8 +6,18 @@ Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 import functools
 import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid
 from datetime import datetime, timezone
-from html import escape as _esc
+from html import escape as _escape
 import gradio as gr
+
+
+def _esc(v):
+    """flaw 524: the HTML escape wrapper. html.escape crashes on a non-string
+    ('float' object has no attribute 'replace'), and a display value such as a
+    message, a file name or a class came from a caller or a record that can
+    hold anything, so a non-string reads as its str() form and None reads as
+    an empty string (the flaw 513 law)."""
+    return _escape(str(v) if v is not None else "")
+
 
 try:
     import spaces  # ZeroGPU runtime on Hugging Face; not installed locally
@@ -74,9 +84,13 @@ CGE_CITE = ("CGE ResFinder: Zankari et al. 2012, J Antimicrob Chemother, "
 
 def _cite_html(text):
     """Escape a plain-text citation list and show '; ' separators as middots.
+    flaw 524: a non-string citation list reads as its str() form (None reads
+    as empty), so one odd value cannot stop the citations row.
     Splitting FIRST, then escaping each part, keeps the replace from landing
     inside an escaped entity: _esc('x "y" z; tail') ends '&quot; ', whose '; '
     the old single replace mangled into a broken '&quot' plus a stray middot."""
+    if not isinstance(text, str):
+        text = str(text) if text is not None else ""
     return " &middot; ".join(_esc(part) for part in text.split("; "))
 
 def _db_complete_at(root, target):
@@ -448,7 +462,9 @@ def _cleanup_note(cleanup):
     genome browser would land on the wrong base and never learn why, so the
     report carries this note whenever anything was removed. Empty (nothing
     removed) returns "", so clean files render nothing new."""
-    if not cleanup:
+    # flaw 524: a cleanup summary that is not a dict (None covered by the
+    # falsy guard above) reads as nothing removed, never a crash
+    if not isinstance(cleanup, dict):
         return ""
     parts = []
     if cleanup.get("total_removed"):

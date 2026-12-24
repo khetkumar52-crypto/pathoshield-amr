@@ -4458,3 +4458,27 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert len(partial) == 3 and "gyrA" in partial[0] and "a" in partial[1]
         for bad in (None, 3, "ACGT", True, {}):
             assert app._gene_rows(bad, set()) == []
+
+    def test_display_helpers_accept_non_strings(self):
+        """flaw 524: the escape wrapper, citation formatter and cleanup-note
+        builder read a non-string value as its display form (None as empty,
+        the flaw 513 law) instead of crashing the error card, the skipped
+        upload note, the citations row or the cleanup note."""
+        import app
+        assert app._esc("<b>&\"'</script>") == "&lt;b&gt;&amp;&quot;&#x27;&lt;/script&gt;"
+        for bad in (None, 3, 2.5, True, [], {}, 1e18):
+            assert isinstance(app._esc(bad), str)
+        assert app._esc(None) == ""
+        c = app._cite_html("PMID 123; PMID 456")
+        assert "&middot;" in c and "PMID 123" in c and "PMID 456" in c
+        for bad in (None, 3, True, [], {}):
+            assert isinstance(app._cite_html(bad), str)
+        assert app._cite_html(None) == ""
+        note = app._cleanup_note({"total_removed": 3, "gap_chars_removed": 1,
+                                  "digits_removed": 1, "spaces_removed": 1,
+                                  "records_affected": 1, "unknown_chars_replaced": 0})
+        assert "3 character(s)" in note and "removed before screening" in note
+        for bad in (None, 3, "x", [], True):
+            assert app._cleanup_note(bad) == ""
+        assert "bad fasta" in app._error_card("bad fasta")[0]
+        assert "my_sample.fasta" in app._ignored_upload_note("my_sample.fasta")
