@@ -227,6 +227,12 @@ REVCMP = str.maketrans("ACGTUacgtuMRWSYKVHDBmrwsykvhdb",
                        "TGCAAtgcaaKYWSRMBDHVkywsrmbdhv")
 
 def revcomp(s):
+    """Reverse complement. flaw 521: a non-string input (None, a number, a
+    consumer-supplied value where a sequence belongs) reads as an empty
+    sequence, the same rule flaw 514 applied to read_fasta, instead of an
+    AttributeError on .translate."""
+    if not isinstance(s, str):
+        return ""
     return s.translate(REVCMP)[::-1]
 
 @functools.lru_cache(maxsize=4096)

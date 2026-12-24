@@ -4404,3 +4404,16 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert E._required_satisfied("gyrA_D82G", {("parC", "D82G")}) is False
         for bad in (None, 3, "gyrA_D82G", True, {}):
             E._required_satisfied("gyrA_D82G", bad)
+
+    def test_revcomp_non_string_reads_as_empty(self):
+        """flaw 521: a non-string input (None, a number, a consumer-supplied
+        value where a sequence belongs) reads as an empty sequence, the same
+        rule flaw 514 applied to read_fasta, instead of an AttributeError on
+        .translate. Real sequences still reverse complement, ambiguity codes
+        included."""
+        import pathoshield_engine as E
+        assert E.revcomp("ACGTN") == "NACGT"
+        assert E.revcomp("ACGTRYKM") == "MKRYCGT"
+        for bad in (None, 3, 2.5, [], ["A"], {}, True, False, b"ACGT"):
+            assert E.revcomp(bad) == ""
+        assert E._rc_cached("ACGT") == E.revcomp("ACGT")
