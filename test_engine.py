@@ -4595,3 +4595,20 @@ def test_dedupe_loci_tolerates_bad_shapes():
         p3, b3 = eng._pack_kmers_masked(codes, None)
         assert np.array_equal(p, p3) and np.array_equal(b, b3)
         assert eng._pack_kmers_masked(codes, [2])[0] is not None
+
+    def test_reject_lost_orphan_reads_non_list_orphan_as_zero(self):
+        """flaw 531: an orphan block that is not a list/tuple of lines is not
+        sequence data and drops as nothing (0 bp), never a TypeError on the
+        join; non-string lines inside a real list are skipped like junk prose,
+        and the real pure-ACGT orphan raise still fires at 200+ bp."""
+        import pathoshield_engine as eng
+        for bad in (None, 3, 2.5, True, "ACGT", {}, b"ACGT", 1e18):
+            assert eng._reject_lost_orphan(bad) == 0
+        assert eng._reject_lost_orphan([b"ACGT", 3, None]) == 0
+        try:
+            eng._reject_lost_orphan(["A" * 250])
+            assert False, "expected the orphan raise"
+        except ValueError as e:
+            assert "BEFORE the first" in str(e)
+        assert eng._reject_lost_orphan([]) == 0
+        assert eng._reject_lost_orphan(["junk prose here"]) == 0

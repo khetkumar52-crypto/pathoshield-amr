@@ -271,7 +271,12 @@ def _reject_lost_orphan(orphan):
 
     Returns the number of bp dropped as LOOKING like real DNA (0 for junk
     prose or empty), so the caller can note it without re-testing purity."""
-    seq = "".join(orphan)
+    # flaw 531: an orphan block that is not a list/tuple of lines is not
+    # sequence data and drops as nothing (0 bp), never a TypeError on the join;
+    # non-string lines inside a real list are skipped the same way junk prose is
+    if not isinstance(orphan, (list, tuple)):
+        return 0
+    seq = "".join(s for s in orphan if isinstance(s, str))
     if not seq:
         return 0
     acgt = sum(seq.count(c) for c in "ACGT")
