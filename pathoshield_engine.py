@@ -1748,6 +1748,36 @@ def _empty_refdb():
     shell.pf_gene_counts = {}
     return shell
 
+
+def _contig_pair(contigs, ci):
+    # flaw 551: a contig entry that is not a (name, sequence) pair (a None, a
+    # bare name, a three-tuple a damaged index file carries) cannot back a hit,
+    # a report row or a masked-rescue rebuild; read it as no contig instead of
+    # an unpacking TypeError/ValueError ending the scan
+    if not isinstance(contigs, (list, tuple)):
+        return None
+    if isinstance(ci, bool) or not isinstance(ci, int) or not 0 <= ci < len(contigs):
+        return None
+    entry = contigs[ci]
+    if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+        return None
+    name, seq = entry
+    if not isinstance(name, str) or not isinstance(seq, str):
+        return None
+    return name, seq
+
+
+def _usable_contig_pairs(contigs):
+    # flaw 551: the masked-rescue rebuild only ever sees usable (name, seq)
+    # pairs; damaged entries read as contigs that are not there
+    pairs = []
+    if isinstance(contigs, (list, tuple)):
+        for ci in range(len(contigs)):
+            pair = _contig_pair(contigs, ci)
+            if pair is not None:
+                pairs.append(pair)
+    return pairs
+
 def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_FAMILY):
     """Stage A+B: k-mer seeding, then Smith-Waterman confirmation.
     max_alleles_per_family caps how many of a family's alleles (ranked by seed
@@ -1873,7 +1903,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     rescued = set()
     masked_index = None
     if genome_index.total_bp <= MASKED_INDEX_MAX_BP:
-        masked_index = GenomeIndex(genome_index.contigs, mask=SPACED_MASK_IGNORE)
+        masked_index = GenomeIndex(_usable_contig_pairs(genome_index.contigs), mask=SPACED_MASK_IGNORE)
         m_fids, m_hashes = [], []
         for fi, (fam, idxs) in enumerate(families):
             # full density, deliberately NOT the family's usual sampling stride:
@@ -1986,7 +2016,11 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         shortlisted_ids.update(ai for _, ai in shortlist)
         def process_cluster(ci, c0, c1, cnt):
             nonlocal alignments_done, regions_below_identity, regions_skipped, copies_capped
-            seq = genome_index.contigs[ci][1]
+            _pair = _contig_pair(genome_index.contigs, ci)
+            if _pair is None:
+                regions_skipped += 1
+                return
+            seq = _pair[1]
             lo = max(0, c0 - REGION_FLANK_GENE)
             hi = min(len(seq), c1 + fam_len + REGION_FLANK_GENE)
             region = seq[lo:hi]
@@ -2071,7 +2105,7 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     "required_gene": a["pheno"].get("required", ""),
                     "identity_pct": round(100 * best["identity"], 1),
                     "coverage_pct": round(100 * best["coverage"], 1),
-                    "contig": genome_index.contigs[ci][0],
+                    "contig": _pair[0],
                     "start": int(lo + best["t0"]),
                     "end": int(lo + best["t1"]),
                     "strand": best["strand"],
@@ -2579,7 +2613,11 @@ def detect_point_mutations(genome_index, refdb):
                     p_weak_clusters_skipped += 1
                     continue
                 lo = max(0, c0 - REGION_FLANK_POINT)
-                hi = min(len(genome_index.contigs[ci][1]), c1 + len(seq) + REGION_FLANK_POINT)
+                _pair_c = _contig_pair(genome_index.contigs, ci)
+                if _pair_c is None:
+                    p_regions_skipped += 1
+                    continue
+                hi = min(len(_pair_c[1]), c1 + len(seq) + REGION_FLANK_POINT)
                 if hi - lo > MAX_REGION_BP:   # span check before the slice: no copy on a skip
                     p_regions_skipped += 1
                     continue
@@ -2595,7 +2633,7 @@ def detect_point_mutations(genome_index, refdb):
                 # long-block bar and a span-level identity bar, the same
                 # standard the allele scan applies (flaws 406/407).
                 excluded = []
-                contig_seq = genome_index.contigs[ci][1]
+                contig_seq = _pair_c[1]
                 while True:
                     region = contig_seq[lo:hi]
                     masked = region
@@ -2627,7 +2665,7 @@ def detect_point_mutations(genome_index, refdb):
                         break
                     excluded.append((st["t0"], st["t1"]))
                     loci.append({"identity": st["identity"], "coverage": st["coverage"],
-                                 "contig": genome_index.contigs[ci][0], "ci": ci,
+"contig": (_contig_pair(genome_index.contigs, ci) or ("", ""))[0], "ci": ci,
                                  "start": int(lo + st["t0"]), "end": int(lo + st["t1"]),
                                  "strand": st["strand"]})
                     if len(excluded) >= MAX_CLUSTER_COPIES:
@@ -2668,7 +2706,10 @@ def detect_point_mutations(genome_index, refdb):
                 continue
             for mapped in call_loci:
                 # extract aligned genome stretch in reference orientation
-                contig_seq = genome_index.contigs[mapped["ci"]][1]
+                _pair_m = _contig_pair(genome_index.contigs, mapped["ci"])
+                if _pair_m is None:
+                    continue
+                contig_seq = _pair_m[1]
                 # flaw 483: extract a few flank bases past the mapped region
                 # on each side. The mapped region can end a codon short of
                 # the gene's true end (the klebsiella ramR stop codon at 195
