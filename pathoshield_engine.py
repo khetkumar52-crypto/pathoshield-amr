@@ -1767,6 +1767,19 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
                     "alignments_done": 0, "regions_skipped_too_large": 0,
                     "seeds_looked_up": 0}
     families = sorted(refdb.family_index.items())  # deterministic order across runs
+    # flaw 548: a family record that is not a collection of allele positions
+    # (a None, a number, a bare string a damaged index file carries) reads as
+    # a family with NO members, and members that are not valid allele
+    # positions (a bool, an out-of-range index) are dropped: the family then
+    # finds no seeds and is skipped, instead of a TypeError from len(), the
+    # loop or the allele lookup, in the seed pass, the masked-rescue pass and
+    # the ranking pass alike
+    _n_alleles = len(refdb.alleles)
+    families = [
+        (fam, [ai for ai in (idxs if isinstance(idxs, (list, tuple)) else ())
+               if isinstance(ai, int) and not isinstance(ai, bool)
+               and 0 <= ai < _n_alleles])
+        for fam, idxs in families]
     # 1. gather family k-mer queries
     fam_ids, hashes = [], []
     for fi, (fam, idxs) in enumerate(families):
@@ -1908,7 +1921,8 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     loci_deduped = 0
     for fi in sorted(set(fam_positions) | set(fam_positions_masked)):
         fam, idxs = families[fi]
-        fam_len = max(len(refdb.alleles[i]["seq"]) for i in idxs)
+        # flaw 548: a memberless family reads as length 0 here too
+        fam_len = max((len(refdb.alleles[i]["seq"]) for i in idxs), default=0)
         plist = (list(fam_positions.get(fi, []))
                  + list(fam_positions_masked.get(fi, [])))
         # cluster the exact seeds first (the tight real-locus clusters the

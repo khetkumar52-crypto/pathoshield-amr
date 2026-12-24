@@ -5079,3 +5079,35 @@ def test_dedupe_loci_tolerates_bad_shapes():
         r3 = copy.deepcopy(R)
         r3["scan"] = {"genome_bp_indexed": 999}
         assert "999" in appmod.render_results(r3)
+
+    def test_detect_alleles_reads_damaged_family_records_honestly(self):
+        """flaw 548: a family record that is not a collection of allele
+        positions (a None, a number, a bare string a damaged index file
+        carries) crashed detect_alleles - len() on None/int, iterating a
+        bare string, and list-index lookups on string positions - and an
+        out-of-range or non-integer member crashed the allele lookup. The
+        family index is now sanitized once at the source: non-collection
+        records read as no members, non-integer and out-of-range members are
+        dropped, and a memberless family reads as length 0 in the ranking
+        pass; the seed pass, the masked-rescue pass and the ranking pass all
+        see the same sanitized list."""
+        import copy
+        import pathoshield_engine as eng
+
+        seq = ("ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA" * 30)
+        base = eng.ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
+        for v in (None, 3, 2.5, "notalist", True, {"a": 1}, float("nan"), 1e18,
+                  [0.5], ["x"], [99999], [-1]):
+            refdb = copy.copy(base)
+            refdb.family_index = copy.copy(base.family_index)
+            refdb.family_index["aac(6')-Ib"] = copy.copy(v)
+            idx = eng.GenomeIndex([(">contig1", seq)])
+            hits, stats = eng.detect_alleles(idx, refdb)
+            assert isinstance(hits, list) and isinstance(stats, dict), (v, type(hits))
+        refdb = copy.copy(base)
+        refdb.family_index = copy.copy(base.family_index)
+        refdb.family_index["aac(6')-Ib"] = [0, "x", 99999, None, 1]
+        idx = eng.GenomeIndex([(">contig1", seq)])
+        hits, stats = eng.detect_alleles(idx, refdb)
+        assert isinstance(hits, list) and isinstance(stats, dict)
+        assert stats["families_total"] == len(base.family_index)
