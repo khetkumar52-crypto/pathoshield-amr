@@ -333,6 +333,13 @@ def _read_gzip_capped(path, cap_bytes):
     # maps to a friendly message, instead of a raw TypeError
     if not isinstance(path, str):
         return None
+    # flaw 558: a cap that is not a positive int (None, a string, a bool,
+    # a list) crashed the size check with a TypeError on the `>` comparison,
+    # and a tiny or negative cap would silently refuse every file. It reads
+    # as the built-in default cap, so the decompression-bomb guard can never
+    # be accidentally disabled by a caller passing garbage
+    if not isinstance(cap_bytes, int) or isinstance(cap_bytes, bool) or cap_bytes < 1:
+        cap_bytes = MAX_DECOMPRESSED_MB * 1_000_000
     chunks, total = [], 0
     # flaw 542: a real file whose content is not gzip at all used to raise
     # BadGzipFile out of the helper; read_upload only calls it after its

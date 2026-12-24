@@ -4161,6 +4161,22 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert genes == baseline_genes
         assert pstats == baseline_pstats
 
+def test_read_gzip_capped_reads_non_int_cap_as_default():
+    """flaw 558: a decompression cap that is not a positive int crashed the
+    size check with a TypeError (None, str), and a tiny/negative cap would
+    silently refuse every file; every odd cap reads as the built-in default
+    so the bomb guard can never be accidentally disabled."""
+    import app, gzip, tempfile, os
+    tmp = tempfile.mkdtemp()
+    gp = os.path.join(tmp, "t.gz")
+    with gzip.open(gp, "wb") as f:
+        f.write(b"A" * 500)
+    base = app._read_gzip_capped(gp, app.MAX_DECOMPRESSED_MB * 1_000_000)
+    for cap in (None, "100", [1], True, 1.5, -1, 0):
+        assert app._read_gzip_capped(gp, cap) == base
+    # a real small cap still refuses the file
+    assert app._read_gzip_capped(gp, 10) is None
+
 def test_align_min_block_bp_reads_non_int_as_default():
     """flaw 557: a min_block_bp that is not a real positive int crashed the
     block loop with a TypeError on the `<` comparison (None, str, list), and
