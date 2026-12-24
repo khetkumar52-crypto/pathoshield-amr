@@ -123,7 +123,7 @@ def _locate_payload(tmp, target):
     payload folder used to fail validation on the stray-file count alone."""
     # flaw 527: an extraction root that is not a string is not a directory,
     # so no payload is found there, instead of a TypeError from os.listdir
-    if not isinstance(tmp, str):
+    if not isinstance(tmp, str) or not os.path.isdir(tmp):
         return None, ""
     if _db_complete_at(tmp, target):
         return tmp, ""
@@ -274,6 +274,11 @@ def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     except OSError:
         return 0
 def load_refdb(species):
+    # flaw 542: a species request that is not a list/tuple/set (a bool, a
+    # string, a dict) is not iterable, so it reads as an empty request and
+    # the cache keys the empty tuple instead of a TypeError from sorted()
+    if not isinstance(species, (list, tuple, set, frozenset)):
+        species = []
     key = tuple(sorted(species))
     with _refdb_lock:
         if key not in _refdb_cache:
@@ -296,15 +301,22 @@ def _read_gzip_capped(path, cap_bytes):
     if not isinstance(path, str):
         return None
     chunks, total = [], 0
-    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
-        while True:
-            chunk = fh.read(1 << 20)
-            if not chunk:
-                break
-            total += len(chunk.encode("utf-8"))
-            if total > cap_bytes:
-                return None
-            chunks.append(chunk)
+    # flaw 542: a real file whose content is not gzip at all used to raise
+    # BadGzipFile out of the helper; read_upload only calls it after its
+    # magic-byte check, but a direct call on a plain file now reads as
+    # refused (None), the same answer the size cap already returns
+    try:
+        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
+            while True:
+                chunk = fh.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk.encode("utf-8"))
+                if total > cap_bytes:
+                    return None
+                chunks.append(chunk)
+    except (gzip.BadGzipFile, EOFError):
+        return None
     return "".join(chunks)
 
 def read_upload(path):
@@ -414,6 +426,10 @@ def _write_csv(report, meta, path):
         report = {}
     if not isinstance(meta, dict):
         meta = {}
+    # flaw 542: a path that is not a string names no destination, so the
+    # export writes nothing instead of a TypeError from open()
+    if not isinstance(path, str):
+        return
     # utf-8-sig: the BOM makes Excel read the file as UTF-8 instead of mojibake
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
@@ -540,6 +556,10 @@ def _write_txt(report, meta, path):
         report = {}
     if not isinstance(meta, dict):
         meta = {}
+    # flaw 542: a path that is not a string names no destination, so the
+    # export writes nothing instead of a TypeError from open()
+    if not isinstance(path, str):
+        return
     L = []
     L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
     src_name = str(meta.get("source", "pasted sequence")).replace("\n", " ").replace("\r", " ")

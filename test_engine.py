@@ -4777,3 +4777,40 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert eng._wt_span_alignment_state([("x", 1), (0, 10, 0, 10)], 2, 3, "ACGT" * 5) == ("aligned", None)
         assert eng._wt_span_alignment_state(
             [(0, 2, 0, 2), (5, 12, 5, 12)], 3, 2, "ACGTACGTACGT") == ("deleted", (2, 5))
+
+    def test_app_helpers_read_odd_arguments_honestly(self):
+        """flaw 542: four app helpers crashed on odd direct-call arguments -
+        _locate_payload raised NotADirectoryError on a string path that is
+        not a directory, _read_gzip_capped raised BadGzipFile on a real file
+        whose content is not gzip, _write_csv and _write_txt raised TypeError
+        from open() on a non-string path, and load_refdb raised 'bool' object
+        is not iterable on a species request that is not a collection. Each
+        now reads an honest result: no payload, refused, nothing written,
+        and an empty cache key."""
+        import gzip as gzmod
+        import os
+        import tempfile
+        import app as appmod
+
+        assert appmod._locate_payload("ACGT", "refdb") == (None, "")
+        assert appmod._locate_payload(2.5, "refdb") == (None, "")
+
+        with tempfile.TemporaryDirectory() as d:
+            plain = os.path.join(d, "plain.txt")
+            with open(plain, "w") as fh:
+                fh.write("ACGT" * 10)
+            assert appmod._read_gzip_capped(plain, 1000) is None
+            good = os.path.join(d, "good.txt.gz")
+            with gzmod.open(good, "wt", encoding="utf-8") as fh:
+                fh.write("ACGT" * 4)
+            assert appmod._read_gzip_capped(good, 1000) == "ACGT" * 4
+            assert appmod._read_gzip_capped(good, 4) is None
+
+            appmod._write_csv({}, {"source": "x"}, 2.5)
+            appmod._write_txt({}, {"source": "x"}, None)
+            csvp = os.path.join(d, "out.csv")
+            appmod._write_csv({"detected": []}, {"source": "x"}, csvp)
+            assert os.path.exists(csvp)
+
+        db = appmod.load_refdb(True)
+        assert appmod.load_refdb("escherichia") is db

@@ -1,1 +1,10 @@
-﻿call,gene,allele,accession,identity_pct,coverage_pct,drug_class,phenotype,mechanism,pmids,contig,start,end,codon_start,codon_end,strand,species_ref,notes,critical
+PathoShield 3.0.0 - AMR screening summary
+Input: pasted sequence
+Generated: 
+
+
+Call thresholds: >=90% identity AND >=90% allele coverage (CGE ResFinder convention).
+Partial: 60-90% coverage at >=90% identity, or >=90% coverage at 70-90% identity (reporting floor).
+Ambiguous bases (N and IUPAC codes): 0%
+Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.
+Screened against CGE ResFinder + PointFinder
