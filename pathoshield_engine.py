@@ -1829,6 +1829,14 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # finds no seeds and is skipped, instead of a TypeError from len(), the
     # loop or the allele lookup, in the seed pass, the masked-rescue pass and
     # the ranking pass alike
+    # flaw 553: a cap that is not a positive integer (None, a string, a
+    # float, a list, zero or negative) reads as the built-in default instead
+    # of a TypeError at the cap comparison or a slice error in the shortlist
+    if (not isinstance(max_alleles_per_family, int)
+            or isinstance(max_alleles_per_family, bool)
+            or max_alleles_per_family <= 0):
+        max_alleles_per_family = MAX_ALLELES_PER_FAMILY
+
     # flaw 552: every allele read below goes through the normalized view
     _alleles_view = _norm_alleles(getattr(refdb, "alleles", None))
     _n_alleles = len(_alleles_view)

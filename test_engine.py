@@ -5255,3 +5255,12 @@ def test_dedupe_loci_tolerates_bad_shapes():
             self.assertEqual(muts, baseline_muts)
             self.assertEqual(genes, baseline_genes)
             self.assertEqual(pstats, baseline_pstats)
+    def test_allele_cap_reads_non_int_as_default(self):
+        """flaw 553: a non-integer max_alleles_per_family reads as the default."""
+        refdb = ReferenceDB(DB, "pfdb", pointfinder_species=["escherichia_coli"])
+        genome = GenomeIndex([("chr", "T" * 50 + refdb.alleles[0]["seq"] + "T" * 50)])
+        base_hits, base_stats = detect_alleles(genome, refdb)
+        for bad in (None, "3", -1, 0, 1.5, [3], True):
+            hits, stats = detect_alleles(genome, refdb, max_alleles_per_family=bad)
+            self.assertEqual(hits, base_hits)
+            self.assertEqual(stats, base_stats)
