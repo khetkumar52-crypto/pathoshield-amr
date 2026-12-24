@@ -1082,6 +1082,12 @@ def _pmid_links(pmids, cap=4):
 def _gene_rows(hits, critical_genes):
     """One <tr> per hit: gene (+CRITICAL badge), allele with accession and
     mechanism, identity and coverage bars, class chip, drug chips."""
+    # flaw 523: a hits list in a non-list shape reads as no rows (the flaw
+    # 512 rule) and a row that is not a dict asserts nothing and is dropped
+    # (the flaw 515/516 law), so one odd row cannot crash the report table
+    if not isinstance(hits, (list, tuple)):
+        hits = []
+    hits = [h for h in hits if isinstance(h, dict)]
     rows = []
     for h in hits:
         crit = h.get("gene", "") in critical_genes
@@ -1089,13 +1095,13 @@ def _gene_rows(hits, critical_genes):
         color = _class_color(h.get("drug_class", ""))
         sub_plain = _esc(h.get("accession", ""))
         if h.get("mechanism"):
-            sub_plain += (("<br>" if sub_plain else "") + _esc(h["mechanism"]))
+            sub_plain += (("<br>" if sub_plain else "") + _esc(h.get("mechanism", "")))
         if h.get("notes"):
-            sub_plain += (("<br>" if sub_plain else "") + _esc(_shorten(h["notes"])))
+            sub_plain += (("<br>" if sub_plain else "") + _esc(_shorten(h.get("notes", ""))))
         rows.append(
             "<tr>"
-            f'<td>{badge}<span class="ps-gene">{_esc(h["gene"])}</span></td>'
-            f'<td><span class="ps-allele">{_esc(h["allele"])}</span>'
+            f'<td>{badge}<span class="ps-gene">{_esc(h.get("gene", ""))}</span></td>'
+            f'<td><span class="ps-allele">{_esc(h.get("allele", ""))}</span>'
             + (f'<br><span class="ps-note">{sub_plain}</span>' if sub_plain else "") + '</td>'
             f'<td>{_bar(h.get("identity_pct", 0), color)}</td>'
             f'<td>{_bar(h.get("coverage_pct", 0), "#34d399")}</td>'

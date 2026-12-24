@@ -4437,3 +4437,24 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert E.allele_kmers(bad).shape == (0,)
         assert len(E.allele_kmers(seq, stride=0)) == len(f)
         assert len(E.allele_kmers(seq, stride="2")) == len(f)
+
+    def test_gene_rows_tolerates_odd_shapes(self):
+        """flaw 523: _gene_rows renders nothing for a hits list in a
+        non-list shape (the flaw 512 rule), drops rows that are not dicts
+        (the flaw 515/516 law), and reads every per-row field through .get
+        so a real dict row missing gene, allele, mechanism or notes still
+        renders that row's columns instead of a KeyError stopping the
+        report table."""
+        import app
+        real = {"gene": "gyrA", "allele": "gyrA_1_X", "accession": "X",
+                "mechanism": "DNA gyrase", "notes": "note",
+                "drug_class": "Quinolone", "phenotype": "resistant",
+                "pmids": "123", "identity_pct": 90, "coverage_pct": 95,
+                "contig": "c1", "start": 0, "end": 100}
+        rows = app._gene_rows([real], {"gyrA"})
+        assert len(rows) == 1 and "gyrA" in rows[0] and "CRITICAL" in rows[0]
+        assert "Quinolone" in rows[0]
+        partial = app._gene_rows([{"gene": "gyrA"}, {"allele": "a"}, {}], set())
+        assert len(partial) == 3 and "gyrA" in partial[0] and "a" in partial[1]
+        for bad in (None, 3, "ACGT", True, {}):
+            assert app._gene_rows(bad, set()) == []
