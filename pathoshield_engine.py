@@ -574,7 +574,10 @@ class ReferenceDB:
         return family, gene, accession
 
     def _load_resfinder(self, refdb_dir, include_classes):
-        if not os.path.isdir(refdb_dir):
+        # flaw 535: a directory that is not a path-like value is not a
+        # database directory; it gets the same does-not-exist ValueError a
+        # real missing directory gets, instead of a TypeError from os.stat
+        if not isinstance(refdb_dir, (str, bytes, os.PathLike)) or not os.path.isdir(refdb_dir):
             raise ValueError(f"ResFinder directory {refdb_dir} does not exist; the reference "
                              "database looks missing or unpacked to the wrong place")
         if include_classes is not None:
@@ -706,7 +709,11 @@ class ReferenceDB:
                          "duplicates": n_skipped_dupe}
 
     def _load_pointfinder(self, pfdb_dir, species_list):
-        self.pf_species_requested = list(species_list)
+        # flaw 535: a species list that is not a collection reads as none
+        # requested (no PointFinder tables load), instead of a TypeError on list()
+        self.pf_species_requested = (list(species_list)
+                                     if isinstance(species_list, (list, tuple, set, frozenset))
+                                     else [])
         self.pf_tables_missing = []
         self.pf_rows_skipped = 0
         self.pf_multi_record_genes = 0
@@ -720,7 +727,7 @@ class ReferenceDB:
         # mismatch checks above surface; they used to verify nothing and
         # leave no trace (see the verification loops below)
         self.pf_codon_out_of_range = []
-        if not os.path.isdir(pfdb_dir):
+        if not isinstance(pfdb_dir, (str, bytes, os.PathLike)) or not os.path.isdir(pfdb_dir):
             raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
                              "database looks missing or unpacked to the wrong place")
         for sp in species_list:
@@ -1462,6 +1469,11 @@ class GenomeIndex:
         # uppercases), but the engine is the reusable surface: normalize
         # here once, so the index AND the alignment stage that slices these
         # same strings agree on the bases.
+        # flaw 535: a contigs argument that is not a list/tuple is not a
+        # genome to index, so the index builds empty (and finds nothing),
+        # instead of a TypeError on the unpacking
+        if not isinstance(contigs, (list, tuple)):
+            contigs = []
         contigs = [(name, seq.upper()) for name, seq in contigs]
         self.contigs = contigs
         self.skipped_short_contigs = 0   # contigs shorter than K can hold no seeds

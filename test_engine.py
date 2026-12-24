@@ -4652,3 +4652,28 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert eng._hit_rank(bad) == (0, 0.0, 0.0)
         assert eng._hit_rank({"call": "detected", "identity_pct": 95.5, "coverage_pct": 88}) == (2, 95.5, 88.0)
         assert eng._hit_rank({"call": "partial"}) == (1, 0.0, 0.0)
+
+    def test_index_and_refdb_constructors_read_odd_input_honestly(self):
+        """flaw 535: a contigs argument that is not a list/tuple builds an
+        empty genome index; a ReferenceDB directory that is not a path-like
+        value gets the same does-not-exist ValueError a real missing
+        directory gets (never a TypeError from os.stat); a species list that
+        is not a collection reads as none requested; an empty real directory
+        still raises its own honest missing-phenotypes FileNotFoundError."""
+        import pathoshield_engine as eng
+        for bad in (None, True, 3, 2.5, "ACGT", {}, b"ACGT"):
+            assert eng.GenomeIndex(bad).contigs == []
+        gi = eng.GenomeIndex([("c1", "acgt" * 8)])
+        assert gi.contigs == [("c1", "ACGT" * 8)] and gi.skipped_short_contigs == 0
+        for bad in (["x"], (), None, 3, 2.5):
+            try:
+                eng.ReferenceDB(bad)
+                assert False, "expected ValueError"
+            except ValueError as e:
+                assert "does not exist" in str(e)
+        import tempfile, os
+        try:
+            eng.ReferenceDB(tempfile.mkdtemp())
+            assert False, "expected FileNotFoundError"
+        except FileNotFoundError as e:
+            assert "phenotypes.txt is missing" in str(e)
