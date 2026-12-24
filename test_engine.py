@@ -1,75 +1,65 @@
-#!/usr/bin/env python3
 """Minimal regression tests for the PathoShield engine (run: python3 test_engine.py).
 Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import (read_fasta, GenomeIndex, ReferenceDB, detect_alleles,
-                                detect_point_mutations, dedupe_mutations, interpret,
-                                revcomp, is_critical, phenotype_names_carbapenem,
-                                _required_satisfied, _align_stats,
-                                _dedupe_loci, _report_coords,
-                                PATHOSHIELD_VERSION)
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, _required_satisfied, _align_stats, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
 
 def test_revcomp():
-    assert revcomp("ACGTN") == "NACGT"
-    assert revcomp("AACG") == "CGTT"    # non-palindromic example, case preserved
+    assert revcomp('ACGTN') == 'NACGT'
+    assert revcomp('AACG') == 'CGTT'
 
 def test_read_fasta_whitespace():
-    recs = read_fasta(">a\nAC GT\nACGT\n>b\nACGT", is_path=False)
-    assert recs[0][1] == "ACGTACGT", recs[0]   # internal whitespace removed, not N-filled
+    recs = read_fasta('>a\nAC GT\nACGT\n>b\nACGT', is_path=False)
+    assert recs[0][1] == 'ACGTACGT', recs[0]
 
 def test_read_fasta_unique_names():
-    recs = read_fasta(">dup\nACGTACGTACGTACGT\n>dup\nACGTACGTACGTACGT", is_path=False)
+    recs = read_fasta('>dup\nACGTACGTACGTACGT\n>dup\nACGTACGTACGTACGT', is_path=False)
     assert recs[0][0] != recs[1][0]
 
 def test_read_fasta_fastq_guard():
     try:
-        read_fasta("@read1\nACGT\n+\nIIII\n", is_path=False)
-        raise AssertionError("FASTQ accepted")
+        read_fasta('@read1\nACGT\n+\nIIII\n', is_path=False)
+        raise AssertionError('FASTQ accepted')
     except ValueError:
         pass
 
 def test_read_fasta_empty_record_dropped():
-    recs = read_fasta(">empty\n>real\nACGTACGTACGTACGT", is_path=False)
-    assert len(recs) == 1 and recs[0][0] == "real"
+    recs = read_fasta('>empty\n>real\nACGTACGTACGTACGT', is_path=False)
+    assert len(recs) == 1 and recs[0][0] == 'real'
 
 def test_parse_allele_name_two_part():
     """A two-part header (gene_accession, no allele number) must keep the
     accession out of the gene name."""
-    fam, gene, acc = ReferenceDB.parse_allele_name("vanH_XX999999")
-    assert gene == "vanH" and acc == "XX999999", (fam, gene, acc)
-    fam2, gene2, acc2 = ReferenceDB.parse_allele_name("vanH")
-    assert gene2 == "vanH" and acc2 == "", (fam2, gene2, acc2)
+    fam, gene, acc = ReferenceDB.parse_allele_name('vanH_XX999999')
+    assert gene == 'vanH' and acc == 'XX999999', (fam, gene, acc)
+    fam2, gene2, acc2 = ReferenceDB.parse_allele_name('vanH')
+    assert gene2 == 'vanH' and acc2 == '', (fam2, gene2, acc2)
 
 def test_parse_allele_name_digit_two_part():
     """A two-part header whose second part is all digits carries an allele
     number, not an accession (aadD_2 has no accession at all)."""
-    fam, gene, acc = ReferenceDB.parse_allele_name("aadD_2")
-    assert (fam, gene, acc) == ("aadD", "aadD", ""), (fam, gene, acc)
+    fam, gene, acc = ReferenceDB.parse_allele_name('aadD_2')
+    assert (fam, gene, acc) == ('aadD', 'aadD', ''), (fam, gene, acc)
 
 def test_dedupe_substring_notes_kept():
     """A short note must not vanish because its text appears inside a longer
     merged note (the old merge tested substring membership)."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "fluoroquinolone",
-            "pmids": "11111111", "notes": "S83", "species_ref": "escherichia coli"}
-    twin = dict(base, notes="S83 confers full fluoroquinolone resistance",
-                species_ref="klebsiella pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'phenotype': 'fluoroquinolone', 'pmids': '11111111', 'notes': 'S83', 'species_ref': 'escherichia coli'}
+    twin = dict(base, notes='S83 confers full fluoroquinolone resistance', species_ref='klebsiella pneumoniae')
     out = dedupe_mutations([base, twin])
     assert len(out) == 1
-    assert "S83 confers full fluoroquinolone resistance" in out[0]["notes"]
+    assert 'S83 confers full fluoroquinolone resistance' in out[0]['notes']
 
 def test_dedupe_notes_multitoken_cell_not_duplicated():
     """flaw 468: the notes union checked the INCOMING cell as one whole string
     against the stored tokens, so a table whose notes cell carries the " | "
     separator duplicated every token the first row already held ("note one" +
     "note one | note two" merged to "note one | note one | note two")."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "quinolone",
-            "pmids": "", "notes": "note one", "species_ref": "escherichia coli"}
-    twin = dict(base, notes="note one | note two", species_ref="klebsiella pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'phenotype': 'quinolone', 'pmids': '', 'notes': 'note one', 'species_ref': 'escherichia coli'}
+    twin = dict(base, notes='note one | note two', species_ref='klebsiella pneumoniae')
     out = dedupe_mutations([base, twin])
     assert len(out) == 1
-    assert out[0]["notes"] == "note one | note two", out[0]["notes"]
-    # idempotent: re-merging the merged row changes nothing
+    assert out[0]['notes'] == 'note one | note two', out[0]['notes']
     assert dedupe_mutations(out) == out
 
 def test_dedupe_union_splits_nospace_comma_cell():
@@ -77,62 +67,54 @@ def test_dedupe_union_splits_nospace_comma_cell():
     still split into its drugs when merged: union's existing-side split used
     a literal ', ' and left the glued cell as ONE token, so the next merge
     re-added each drug and the row read "Nalidixic acid, Nalidixic acid"."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L",
-            "phenotype": "Nalidixic acid,Ciprofloxacin",
-            "drug_class": "Quinolone", "mechanism": "", "pmids": "1",
-            "species_ref": "E coli"}
-    twin = dict(base, phenotype="Nalidixic acid", species_ref="K pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'phenotype': 'Nalidixic acid,Ciprofloxacin', 'drug_class': 'Quinolone', 'mechanism': '', 'pmids': '1', 'species_ref': 'E coli'}
+    twin = dict(base, phenotype='Nalidixic acid', species_ref='K pneumoniae')
     out = dedupe_mutations([base, twin])
     assert len(out) == 1
-    assert out[0]["phenotype"] == "Nalidixic acid, Ciprofloxacin", out[0]["phenotype"]
+    assert out[0]['phenotype'] == 'Nalidixic acid, Ciprofloxacin', out[0]['phenotype']
     assert dedupe_mutations(out) == out
 
 def test_is_critical_oxa_set():
-    assert is_critical("blaOXA-48") and is_critical("blaOXA-181")
-    assert is_critical("blaOXA-439") and not is_critical("blaOXA-1")
+    assert is_critical('blaOXA-48') and is_critical('blaOXA-181')
+    assert is_critical('blaOXA-439') and (not is_critical('blaOXA-1'))
 
 def test_parse_allele_name():
-    fam, gene, acc = ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127")
-    assert (fam, gene, acc) == ("mcr-1", "mcr-1.1", "KP347127")
-    fam, gene, acc = ReferenceDB.parse_allele_name("oddheader")
-    assert gene == "oddheader" and acc == ""
+    fam, gene, acc = ReferenceDB.parse_allele_name('mcr-1.1_1_KP347127')
+    assert (fam, gene, acc) == ('mcr-1', 'mcr-1.1', 'KP347127')
+    fam, gene, acc = ReferenceDB.parse_allele_name('oddheader')
+    assert gene == 'oddheader' and acc == ''
 
 def test_read_fasta_lowercase_input():
-    recs = read_fasta(">x\nacgtacgtacgtacgt\n", is_path=False)
-    assert recs[0][1] == "ACGTACGTACGTACGT"
+    recs = read_fasta('>x\nacgtacgtacgtacgt\n', is_path=False)
+    assert recs[0][1] == 'ACGTACGTACGTACGT'
 
 def test_read_fasta_oldstyle_comments():
-    raw = ";comment line\n>x\nACGTACGTACGTACGT\n;y mid-file\n>y\nACGTACGTACGTACGT\n"
+    raw = ';comment line\n>x\nACGTACGTACGTACGT\n;y mid-file\n>y\nACGTACGTACGTACGT\n'
     recs = read_fasta(raw, is_path=False)
-    assert [r[0] for r in recs] == ["x", "y"]
-    assert all(r[1] == "ACGTACGTACGTACGT" for r in recs)
+    assert [r[0] for r in recs] == ['x', 'y']
+    assert all((r[1] == 'ACGTACGTACGTACGT' for r in recs))
 
 def test_dedupe_mutations_merges_and_idempotent():
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "quinolone",
-            "drug_class": "quinolone", "pmids": "11111111", "notes": "first",
-            "species_ref": "escherichia coli"}
-    twin = dict(base, phenotype="fluoroquinolone", pmids="22222222", notes="second",
-                species_ref="klebsiella pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'phenotype': 'quinolone', 'drug_class': 'quinolone', 'pmids': '11111111', 'notes': 'first', 'species_ref': 'escherichia coli'}
+    twin = dict(base, phenotype='fluoroquinolone', pmids='22222222', notes='second', species_ref='klebsiella pneumoniae')
     out = dedupe_mutations([base, twin])
     assert len(out) == 1
-    assert "quinolone" in out[0]["phenotype"] and "fluoroquinolone" in out[0]["phenotype"]
-    assert "11111111" in out[0]["pmids"] and "22222222" in out[0]["pmids"]
-    assert "first" in out[0]["notes"] and "second" in out[0]["notes"]
+    assert 'quinolone' in out[0]['phenotype'] and 'fluoroquinolone' in out[0]['phenotype']
+    assert '11111111' in out[0]['pmids'] and '22222222' in out[0]['pmids']
+    assert 'first' in out[0]['notes'] and 'second' in out[0]['notes']
     assert dedupe_mutations(out) == out
 
 def test_is_critical_list():
-    for g in ("blaNDM", "blaKPC", "blaVIM", "blaIMP", "mcr-1", "vanA", "vanB",
-              "mecA", "mecC", "optrA", "poxtA", "cfr", "tet(X4)"):
+    for g in ('blaNDM', 'blaKPC', 'blaVIM', 'blaIMP', 'mcr-1', 'vanA', 'vanB', 'mecA', 'mecC', 'optrA', 'poxtA', 'cfr', 'tet(X4)'):
         assert is_critical(g), g
-    assert not is_critical("blaTEM-1")
-    assert not is_critical("blaCTX-M-15")
+    assert not is_critical('blaTEM-1')
+    assert not is_critical('blaCTX-M-15')
 
 def test_revcomp_iupac():
-    # the full IUPAC table: R->Y, B<->V, H<->D, and U folds to T
-    assert revcomp("RYKM") == "KMRY"
-    assert revcomp("BDHV") == "BDHV"
-    assert revcomp("acgtU") == "Aacgt"  # case preserved; U folds to A (the complement of T)
-    assert revcomp("ACGTUN") == "NAACGT"
+    assert revcomp('RYKM') == 'KMRY'
+    assert revcomp('BDHV') == 'BDHV'
+    assert revcomp('acgtU') == 'Aacgt'
+    assert revcomp('ACGTUN') == 'NAACGT'
 
 def test_family_alleles_cap_is_counted():
     """flaw 459: a family with more than the 60-allele shortlist cap silently
@@ -141,65 +123,55 @@ def test_family_alleles_cap_is_counted():
     import tempfile as tf, shutil as sh
     base = tf.mkdtemp()
     try:
-        with open(os.path.join(base, "phenotypes.txt"), "w", encoding="utf-8") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(base, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
             for i in range(1, 62):
-                fh.write(f"blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n")
-        base_seq = "ACGT" * 60
-        with open(os.path.join(base, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
+                fh.write(f'blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n')
+        base_seq = 'ACGT' * 60
+        with open(os.path.join(base, 'Beta-lactam.fsa'), 'w', encoding='utf-8') as fh:
             for i in range(1, 62):
                 seq = list(base_seq)
-                seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
-                fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
-        refdb = ReferenceDB(base, "pfdb")
+                seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
+                fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        refdb = ReferenceDB(base, 'pfdb')
         assert refdb.n_alleles == 61
-        genome = "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50   # allele rank-5's sequence
-        gi = GenomeIndex([("chr", genome)])
+        genome = 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50
+        gi = GenomeIndex([('chr', genome)])
         hits, stats = detect_alleles(gi, refdb)
-        assert stats["families_alleles_capped"] == 1, stats
-        # alleles_shortlisted counts the 5-per-cluster align list, not the 60-rank cap
-        assert stats["alleles_shortlisted"] == 5, stats
+        assert stats['families_alleles_capped'] == 1, stats
+        assert stats['alleles_shortlisted'] == 5, stats
     finally:
         sh.rmtree(base, ignore_errors=True)
 
 def test_read_fasta_iupac_and_gaps():
-    recs = read_fasta(">x\nAC-GT.12 8nZZ\n", is_path=False)
-    assert recs == [("x", "ACGTNNN")]
+    recs = read_fasta('>x\nAC-GT.12 8nZZ\n', is_path=False)
+    assert recs == [('x', 'ACGTNNN')]
 
 def test_dedupe_codon_key():
-    muts = [
-        {"gene": "gyrA", "change": "S83L", "codon": 83, "phenotype": "fluoroquinolone",
-         "species_ref": "escherichia coli", "pmids": "11111111"},
-        {"gene": "gyrA", "change": "S83L", "codon": 83, "phenotype": "fluoroquinolone",
-         "species_ref": "klebsiella pneumoniae", "pmids": "22222222"},
-        {"gene": "gyrA", "change": "S83L", "codon": 87, "phenotype": "fluoroquinolone",
-         "species_ref": "escherichia coli"},
-    ]
+    muts = [{'gene': 'gyrA', 'change': 'S83L', 'codon': 83, 'phenotype': 'fluoroquinolone', 'species_ref': 'escherichia coli', 'pmids': '11111111'}, {'gene': 'gyrA', 'change': 'S83L', 'codon': 83, 'phenotype': 'fluoroquinolone', 'species_ref': 'klebsiella pneumoniae', 'pmids': '22222222'}, {'gene': 'gyrA', 'change': 'S83L', 'codon': 87, 'phenotype': 'fluoroquinolone', 'species_ref': 'escherichia coli'}]
     out = dedupe_mutations(muts)
-    # codon 83 merges across species; codon 87 stays a separate mutation
     assert len(out) == 2
-    by_codon = {m["codon"]: m for m in out}
-    assert "escherichia coli; klebsiella pneumoniae" in by_codon[83]["species_ref"]
-    assert by_codon[83]["phenotype"].count("fluoroquinolone") == 1
-    assert by_codon[87]["species_ref"] == "escherichia coli"
+    by_codon = {m['codon']: m for m in out}
+    assert 'escherichia coli; klebsiella pneumoniae' in by_codon[83]['species_ref']
+    assert by_codon[83]['phenotype'].count('fluoroquinolone') == 1
+    assert by_codon[87]['species_ref'] == 'escherichia coli'
 
 def test_dedupe_idempotent_codon():
-    muts = [{"gene": "gyrA", "change": "D87N", "codon": 87,
-             "species_ref": "escherichia coli"}]
+    muts = [{'gene': 'gyrA', 'change': 'D87N', 'codon': 87, 'species_ref': 'escherichia coli'}]
     once = dedupe_mutations(muts)
     assert dedupe_mutations(once) == once
 
 def test_is_critical():
-    assert is_critical("blaNDM-1") and is_critical("mcr-1.1") and is_critical("mecA")
-    assert is_critical("blaOXA-23") and is_critical("tet(X4)")
-    assert not is_critical("blaTEM-1")
+    assert is_critical('blaNDM-1') and is_critical('mcr-1.1') and is_critical('mecA')
+    assert is_critical('blaOXA-23') and is_critical('tet(X4)')
+    assert not is_critical('blaTEM-1')
 
 def test_parse_allele_name_multi_digit_family():
-    fam, gene, acc = ReferenceDB.parse_allele_name("blaCTX-M-15_1_AB012345")
-    assert (fam, gene, acc) == ("blaCTX-M", "blaCTX-M-15", "AB012345")
+    fam, gene, acc = ReferenceDB.parse_allele_name('blaCTX-M-15_1_AB012345')
+    assert (fam, gene, acc) == ('blaCTX-M', 'blaCTX-M-15', 'AB012345')
 
 def test_revcomp_empty():
-    assert revcomp("") == ""
+    assert revcomp('') == ''
 
 def test_phenotype_gap_counters():
     """Alleles whose phenotype-table lookup misses must be counted, not left
@@ -207,159 +179,127 @@ def test_phenotype_gap_counters():
     import tempfile as tf, shutil as sh
     base = tf.mkdtemp()
     try:
-        with open(os.path.join(base, "phenotypes.txt"), "w", encoding="utf-8") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-            fh.write("\tBetalactam\tx\ty\t1\n")
-            fh.write("blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t1234567\n")
-            fh.write("blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t7654321\n")
-        with open(os.path.join(base, "Betalactam.fsa"), "w", encoding="utf-8") as fh:
-            fh.write(">blaTEM-1_1_X5\n" + "ACGT" * 60 + "\n")
-            fh.write(">blaTEM-2_1_Y7\n" + "ACGT" * 60 + "\n")
-        ref = ReferenceDB(base, "pfdb")
+        with open(os.path.join(base, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('\tBetalactam\tx\ty\t1\n')
+            fh.write('blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t1234567\n')
+            fh.write('blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t7654321\n')
+        with open(os.path.join(base, 'Betalactam.fsa'), 'w', encoding='utf-8') as fh:
+            fh.write('>blaTEM-1_1_X5\n' + 'ACGT' * 60 + '\n')
+            fh.write('>blaTEM-2_1_Y7\n' + 'ACGT' * 60 + '\n')
+        ref = ReferenceDB(base, 'pfdb')
         assert ref.n_alleles == 2
         assert ref.n_alleles_without_phenotype == 1
         assert ref.pheno_rows_skipped_blank_key == 1
         assert ref.pheno_rows_dup_key == 1
-        matched = [a for a in ref.alleles if a["name"] == "blaTEM-1_1_X5"][0]
-        assert matched["pheno"]["phenotype"] == "ampicillin"
+        matched = [a for a in ref.alleles if a['name'] == 'blaTEM-1_1_X5'][0]
+        assert matched['pheno']['phenotype'] == 'ampicillin'
     finally:
         sh.rmtree(base, ignore_errors=True)
 
 def test_dedupe_empty_phenotype_merge():
     """Merging a second species-table row into one whose phenotype column was
     empty must yield 'p', not a leading ', p'."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "",
-            "pmids": "", "notes": "", "species_ref": "Escherichia coli"}
-    first = dict(base, phenotype="")
-    second = dict(base, phenotype="ciprofloxacin", species_ref="Klebsiella pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug_class': '', 'pmids': '', 'notes': '', 'species_ref': 'Escherichia coli'}
+    first = dict(base, phenotype='')
+    second = dict(base, phenotype='ciprofloxacin', species_ref='Klebsiella pneumoniae')
     out = dedupe_mutations([first, second])
     assert len(out) == 1
-    assert out[0]["phenotype"] == "ciprofloxacin", out[0]["phenotype"]
+    assert out[0]['phenotype'] == 'ciprofloxacin', out[0]['phenotype']
 
 def test_dedupe_empty_list():
     assert dedupe_mutations([]) == []
 
 def test_interpret_empty():
     rep = interpret([], [])
-    for key in ("detected", "partial", "critical", "low_confidence", "by_class", "mutations"):
+    for key in ('detected', 'partial', 'critical', 'low_confidence', 'by_class', 'mutations'):
         assert key in rep and rep[key] == [], key
 
 def test_fmt_loc_string_coords():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    assert appmod.fmt_loc({"contig": "c1", "start": "10", "end": "90"}) == "c1:? (?)"
+    assert appmod.fmt_loc({'contig': 'c1', 'start': '10', 'end': '90'}) == 'c1:? (?)'
 
 def test_pmid_links_dedupes_and_cap_counts_unique():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    html = appmod._pmid_links("19209951,19209951;24731071")
-    assert html.count('href="https://pubmed.ncbi.nlm.nih.gov/19209951/"') == 1, html   # the duplicate never renders
-    assert "24731071" in html
-    # the cap counts unique ids: 6 unique PMIDs -> 4 links + "+2 more", and a
-    # duplicated id must not steal a unique one's slot
-    six = appmod._pmid_links("11111111,11111111,22222222,33333333,44444444,55555555,66666666")
-    assert six.count("<a ") == 4 and "+2 more" in six, six
-    assert "66666666" in six
+    html = appmod._pmid_links('19209951,19209951;24731071')
+    assert html.count('href="https://pubmed.ncbi.nlm.nih.gov/19209951/"') == 1, html
+    assert '24731071' in html
+    six = appmod._pmid_links('11111111,11111111,22222222,33333333,44444444,55555555,66666666')
+    assert six.count('<a ') == 4 and '+2 more' in six, six
+    assert '66666666' in six
 
 def test_run_screen_logs_unexpected_read_errors():
     import sys, io, contextlib
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    # flaw 464: an unexpected exception inside read_fasta must reach the
-    # console log, not vanish behind the generic parse card
     orig = appmod.read_fasta
+
     def boom(*a, **k):
-        raise RuntimeError("kaboom at /tmp/secret/x.py:42")
+        raise RuntimeError('kaboom at /tmp/secret/x.py:42')
     appmod.read_fasta = boom
     try:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            html, paths, secs = appmod.run_screen(">c1\n" + "ATCG" * 200, "")
+            html, paths, secs = appmod.run_screen('>c1\n' + 'ATCG' * 200, '')
     finally:
         appmod.read_fasta = orig
     log = buf.getvalue()
-    assert "sequence parse error" in log, log
-    assert "RuntimeError: kaboom" in log, log
-    assert "<path>" in log            # the workspace path never leaks into the log verbatim
-    assert "/tmp/secret/x.py" not in log, log
-    assert "could not be parsed" in html
+    assert 'sequence parse error' in log, log
+    assert 'RuntimeError: kaboom' in log, log
+    assert '<path>' in log
+    assert '/tmp/secret/x.py' not in log, log
+    assert 'could not be parsed' in html
 
 def test_render_results_zero_mapped_genes_not_susceptible():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    # a plasmid-sized sample where the point scan maps ZERO wild-type genes:
-    # the verdict must not call that a susceptible profile
-    r = {"detected": [], "partial": [], "critical": [], "low_confidence": [],
-         "by_class": [], "mutations": [], "genome_bp": 60000, "contigs": 1,
-         "seconds_alleles": 1.2, "seconds_point": 0.8, "seconds_db": 0.1,
-         "seconds_index": 0.1, "scan": {},
-         "point_mode": "one", "point_mode_note": "",
-         "point_stats": {"genes_attempted": 103, "genes_mapped": 0,
-                         "wildtype_genes_loaded": 103, "tables_missing": []},
-         "mapped_genes": 0}
+    r = {'detected': [], 'partial': [], 'critical': [], 'low_confidence': [], 'by_class': [], 'mutations': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.2, 'seconds_point': 0.8, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'one', 'point_mode_note': '', 'point_stats': {'genes_attempted': 103, 'genes_mapped': 0, 'wildtype_genes_loaded': 103, 'tables_missing': []}, 'mapped_genes': 0}
     html = appmod.render_results(r)
-    assert "0 of 103 wild-type gene(s) mapped" in html, html[:400]
-    assert "not evidence of a susceptible profile" in html
+    assert '0 of 103 wild-type gene(s) mapped' in html, html[:400]
+    assert 'not evidence of a susceptible profile' in html
 
 def test_render_results_skipped_point_scan_not_susceptible():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    # flaw 465: a SKIPPED point scan leaves genes_attempted at 0, so the
-    # flaw-463 zero-mapped branch cannot fire and the verdict fell through to
-    # the plain "susceptible profile" line even though the scan never read
-    # anything at all. The verdict must carry the skip and its reason.
-    r = {"detected": [], "partial": [], "critical": [], "low_confidence": [],
-         "by_class": [], "mutations": [], "genome_bp": 60000, "contigs": 1,
-         "seconds_alleles": 1.2, "seconds_point": 0.0, "seconds_db": 0.1,
-         "seconds_index": 0.1, "scan": {},
-         "point_mode": "skipped",
-         "point_mode_note": ("the organism choice 'martian_planet_x' matched no supported "
-                             "PointFinder species, so the point-mutation scan was skipped"),
-         "point_stats": {"genes_attempted": 0, "genes_mapped": 0,
-                         "wildtype_genes_loaded": 0, "tables_missing": []},
-         "mapped_genes": 0}
+    r = {'detected': [], 'partial': [], 'critical': [], 'low_confidence': [], 'by_class': [], 'mutations': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.2, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'skipped', 'point_mode_note': "the organism choice 'martian_planet_x' matched no supported PointFinder species, so the point-mutation scan was skipped", 'point_stats': {'genes_attempted': 0, 'genes_mapped': 0, 'wildtype_genes_loaded': 0, 'tables_missing': []}, 'mapped_genes': 0}
     html = appmod.render_results(r)
-    assert "looks like a susceptible profile" not in html, html[:400]
-    assert "did NOT run" in html
-    assert "matched no supported PointFinder species" in html
+    assert 'looks like a susceptible profile' not in html, html[:400]
+    assert 'did NOT run' in html
+    assert 'matched no supported PointFinder species' in html
 
 def test_dedupe_mutations_pmids_union_splits_commas():
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "type": "AA",
-            "phenotype": "quinolone", "drug_class": "Quinolone", "mechanism": "",
-            "pmids": "19209951,19209951", "notes": "first", "species_ref": "escherichia coli"}
-    twin = dict(base, phenotype="fluoroquinolone", pmids="19209951 24731071", notes="second")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'type': 'AA', 'phenotype': 'quinolone', 'drug_class': 'Quinolone', 'mechanism': '', 'pmids': '19209951,19209951', 'notes': 'first', 'species_ref': 'escherichia coli'}
+    twin = dict(base, phenotype='fluoroquinolone', pmids='19209951 24731071', notes='second')
     out = dedupe_mutations([base, twin])
     assert len(out) == 1
-    # the comma-separated cell must split like the space/semicolon one: the
-    # same PMID counted twice in one cell must not survive the union
-    assert out[0]["pmids"].count("19209951") == 1, out[0]["pmids"]
-    assert "24731071" in out[0]["pmids"]
+    assert out[0]['pmids'].count('19209951') == 1, out[0]['pmids']
+    assert '24731071' in out[0]['pmids']
 
-def test_db_complete_at_bare_pfdb(tmpdir="/tmp/r3_pftest"):
+def test_db_complete_at_bare_pfdb(tmpdir='/tmp/r3_pftest'):
     import shutil, tempfile
     import app as appmod
     _db_complete_at = appmod._db_complete_at
-    d = tempfile.mkdtemp(prefix="ps_pf_")
+    d = tempfile.mkdtemp(prefix='ps_pf_')
     try:
-        os.makedirs(os.path.join(d, "docs"))
-        assert not _db_complete_at(d, "pfdb")          # bare docs/ is not a pfdb
-        os.makedirs(os.path.join(d, "escherichia_coli"))
-        open(os.path.join(d, "escherichia_coli", "phenotypes.txt"), "w").write("x")
-        # flaw 401: a manifest with no wild-type .fsa is a hollow table, not a
-        # complete pointfinder species: completeness also demands sequence files
-        assert not _db_complete_at(d, "pfdb")
-        open(os.path.join(d, "escherichia_coli", "gyrA.fsa"), "w").write(">gyrA_wt\nACGT\n")
-        assert _db_complete_at(d, "pfdb")
+        os.makedirs(os.path.join(d, 'docs'))
+        assert not _db_complete_at(d, 'pfdb')
+        os.makedirs(os.path.join(d, 'escherichia_coli'))
+        open(os.path.join(d, 'escherichia_coli', 'phenotypes.txt'), 'w').write('x')
+        assert not _db_complete_at(d, 'pfdb')
+        open(os.path.join(d, 'escherichia_coli', 'gyrA.fsa'), 'w').write('>gyrA_wt\nACGT\n')
+        assert _db_complete_at(d, 'pfdb')
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 def test_allele_kmers_short_seq():
     from pathoshield_engine import allele_kmers, K
-    assert allele_kmers("A" * (K - 1)).size == 0    # shorter than k: no seeds
+    assert allele_kmers('A' * (K - 1)).size == 0
 
 def test_pf_negative_codon_reclassified_as_nuc():
     """flaw 455 regression: the shipped gonorrhoeae table labels its mtrC -120
@@ -372,36 +312,22 @@ def test_pf_negative_codon_reclassified_as_nuc():
     model, so the loader now reclassifies such a row into the NUC path
     whatever the TypeGene label says; the promoter files then pass their
     frame verification and the rows become live."""
-    refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["neisseria_gonorrhoeae"])
-    wts = refdb.species_tables["neisseria_gonorrhoeae"]
-    assert "mtrC-promoter-size-174bp" in wts and "macAB-promoter-size-225bp" in wts
-    by_acc = {m.get("acc"): m for m in refdb.mutation_tables["neisseria_gonorrhoeae"]}
-    mtrC = by_acc["mtrC-promoter-size-174bp_1_U14993.1"]
-    macAB = by_acc["macAB-promoter-size-225bp_1_AE004969.1"]
-    assert mtrC.get("type") == "NUC" and mtrC["codon"] == -120
-    assert mtrC["ref_nuc"] == "C" and mtrC["res_nucs"] == ["T"]
-    assert macAB.get("type") == "NUC" and macAB["codon"] == -48
-    assert macAB["ref_nuc"] == "G" and macAB["res_nucs"] == ["T"]
-    # the frames verify: the promoter substitution rows carry no shipped
-    # contradiction. Flaw 481's newly loaded deletion rows DO surface one:
-    # the shipped rpsE 78 del row names GTT where the wild type holds AGT
-    # (the published V27 deletion sits at 79-81, so the table's own position
-    # is off by one) -- flagged like every other shipped contradiction,
-    # while the readout stays evidence-based.
-    assert refdb.pf_nuc_ref_mismatch == [
-        "neisseria_gonorrhoeae/rpsE codon 78: table del GTT vs wild-type AGT"]
-    assert refdb.pf_rows_without_wt["neisseria_gonorrhoeae"] == 0
-    # flaw 482 superseded the old "insertions stay skipped" rule: published
-    # insertion rows now load and fire, including the staph pbp4 -290 36 bp
-    # duplication (a real cefazolin/ceftriaxone/ceftaroline marker, PMID
-    # 28373193), whose promoter wild-type file loads through the indel-only
-    # gate. Unknown-length 'N' tokens still stay skipped (they cannot be
-    # matched against a sample honestly).
-    refdb2 = ReferenceDB("refdb", "pfdb", pointfinder_species=["staphylococcus_aureus"])
-    pbp4_ins = [m for m in refdb2.mutation_tables["staphylococcus_aureus"]
-                if m.get("codon") == -290]
-    assert len(pbp4_ins) == 1 and pbp4_ins[0].get("ins"), pbp4_ins
-    assert "pbp4-promoter-size-304bp" in refdb2.species_tables["staphylococcus_aureus"]
+    refdb = ReferenceDB('refdb', 'pfdb', pointfinder_species=['neisseria_gonorrhoeae'])
+    wts = refdb.species_tables['neisseria_gonorrhoeae']
+    assert 'mtrC-promoter-size-174bp' in wts and 'macAB-promoter-size-225bp' in wts
+    by_acc = {m.get('acc'): m for m in refdb.mutation_tables['neisseria_gonorrhoeae']}
+    mtrC = by_acc['mtrC-promoter-size-174bp_1_U14993.1']
+    macAB = by_acc['macAB-promoter-size-225bp_1_AE004969.1']
+    assert mtrC.get('type') == 'NUC' and mtrC['codon'] == -120
+    assert mtrC['ref_nuc'] == 'C' and mtrC['res_nucs'] == ['T']
+    assert macAB.get('type') == 'NUC' and macAB['codon'] == -48
+    assert macAB['ref_nuc'] == 'G' and macAB['res_nucs'] == ['T']
+    assert refdb.pf_nuc_ref_mismatch == ['neisseria_gonorrhoeae/rpsE codon 78: table del GTT vs wild-type AGT']
+    assert refdb.pf_rows_without_wt['neisseria_gonorrhoeae'] == 0
+    refdb2 = ReferenceDB('refdb', 'pfdb', pointfinder_species=['staphylococcus_aureus'])
+    pbp4_ins = [m for m in refdb2.mutation_tables['staphylococcus_aureus'] if m.get('codon') == -290]
+    assert len(pbp4_ins) == 1 and pbp4_ins[0].get('ins'), pbp4_ins
+    assert 'pbp4-promoter-size-304bp' in refdb2.species_tables['staphylococcus_aureus']
 
 def test_pf_allele_resolved_hyphen_accession():
     """flaw 454 regression: the shipped campylobacter table spells one gyrA_2
@@ -412,13 +338,12 @@ def test_pf_allele_resolved_hyphen_accession():
     built to kill, resurrected by one character. The match now also accepts
     the hyphen/underscore-swapped spelling (records of one gene never differ
     by only that separator)."""
-    refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["campylobacter"])
-    wts = refdb.species_tables["campylobacter"]
-    assert "gyrA@gyrA_2_CP035927.1" in wts
-    keyed = {m.get("acc"): m.get("wt_key") for m in refdb.mutation_tables["campylobacter"]
-             if m.get("acc", "").startswith("gyrA_2")}
-    assert keyed.get("gyrA_2_CP035927.1") == "gyrA@gyrA_2_CP035927.1"
-    assert keyed.get("gyrA_2-CP035927.1") == "gyrA@gyrA_2_CP035927.1"
+    refdb = ReferenceDB('refdb', 'pfdb', pointfinder_species=['campylobacter'])
+    wts = refdb.species_tables['campylobacter']
+    assert 'gyrA@gyrA_2_CP035927.1' in wts
+    keyed = {m.get('acc'): m.get('wt_key') for m in refdb.mutation_tables['campylobacter'] if m.get('acc', '').startswith('gyrA_2')}
+    assert keyed.get('gyrA_2_CP035927.1') == 'gyrA@gyrA_2_CP035927.1'
+    assert keyed.get('gyrA_2-CP035927.1') == 'gyrA@gyrA_2_CP035927.1'
 
 def test_paste_path_size_cap():
     """flaw 453 regression: the upload path caps the file (40 MB) and its
@@ -431,19 +356,14 @@ def test_paste_path_size_cap():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
     real_cap = appmod.MAX_PASTE_CHARS
-    appmod.MAX_PASTE_CHARS = 1000   # shrink so the test stays light
+    appmod.MAX_PASTE_CHARS = 1000
     try:
-        html, paths, secs = appmod.run_screen("A" * 1001, "")
-        assert "too large" in html.lower() and paths is None and secs == ""
-        # under the cap the old parse path still runs (empty text -> no-sequence card)
-        html, paths, secs = appmod.run_screen("", "")
-        assert "No sequence found" in html and paths is None
-        # a non-string paste (API abuse) still degrades to a card, not a crash:
-        # since flaw 514 the engine reads a falsy text as no text, so the honest
-        # card is "No sequence found" (the parse card fired only when the reader
-        # crashed on the value)
-        html, paths, secs = appmod.run_screen(None, "")
-        assert "No sequence found" in html and paths is None
+        html, paths, secs = appmod.run_screen('A' * 1001, '')
+        assert 'too large' in html.lower() and paths is None and (secs == '')
+        html, paths, secs = appmod.run_screen('', '')
+        assert 'No sequence found' in html and paths is None
+        html, paths, secs = appmod.run_screen(None, '')
+        assert 'No sequence found' in html and paths is None
     finally:
         appmod.MAX_PASTE_CHARS = real_cap
 
@@ -458,47 +378,41 @@ def test_point_scan_plan_bad_types():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
     plan = appmod._point_scan_plan
-    sp, mode, note = plan("escherichia_coli")
-    assert sp == ["escherichia_coli"] and mode == "one" and note == ""
-    sp, mode, note = plan("")
-    assert mode == "all" and len(sp) == len(appmod.PF_SPECIES)
-    for bad in (["escherichia_coli"], {"a": 1}, ("klebsiella",), 5, ["klebsiella"]):
+    sp, mode, note = plan('escherichia_coli')
+    assert sp == ['escherichia_coli'] and mode == 'one' and (note == '')
+    sp, mode, note = plan('')
+    assert mode == 'all' and len(sp) == len(appmod.PF_SPECIES)
+    for bad in (['escherichia_coli'], {'a': 1}, ('klebsiella',), 5, ['klebsiella']):
         sp, mode, note = plan(bad)
-        assert sp == [] and mode == "skipped" and "matched no supported" in note
+        assert sp == [] and mode == 'skipped' and ('matched no supported' in note)
 
 def test_is_critical_case_insensitive():
-    assert is_critical("MCR-1") and is_critical("VanA") and is_critical("MECA")
+    assert is_critical('MCR-1') and is_critical('VanA') and is_critical('MECA')
 
 def test_read_fasta_indented_header():
     """An indented FASTA header (leading whitespace before the >) shows up in
     pasted and round-tripped files; the id was parsed from the raw line after
     its first byte, so the contig name became ">contig_1" (or bare ">"), not
     "contig_1". The id must be parsed from after the >."""
-    contigs = read_fasta("  >contig_1 Escherichia coli\nACGTACGT\n"
-                         "\t>contig_2\nACGT\n", is_path=False)
-    assert [n for n, _ in contigs] == ["contig_1", "contig_2"], contigs
-    bare = read_fasta("   >  \nACGT\n", is_path=False)
-    assert [n for n, _ in bare] == ["contig_1"], bare
-
+    contigs = read_fasta('  >contig_1 Escherichia coli\nACGTACGT\n\t>contig_2\nACGT\n', is_path=False)
+    assert [n for n, _ in contigs] == ['contig_1', 'contig_2'], contigs
+    bare = read_fasta('   >  \nACGT\n', is_path=False)
+    assert [n for n, _ in bare] == ['contig_1'], bare
 
 def test_read_fasta_orphan_sequence_before_header_raises():
-    # a paste that lost its first header line used to have its leading block
-    # silently dropped: the contig silently shrank and a screen could flip
-    # from "resistance found" to "none found" with no hint anything was lost
     import random
     random.seed(11)
-    dna = "".join(random.choice("ACGT") for _ in range(600))
+    dna = ''.join((random.choice('ACGT') for _ in range(600)))
     try:
-        read_fasta(dna + "\n>c1\n" + dna, is_path=False)
-        raise AssertionError("orphan DNA before the first header must raise")
+        read_fasta(dna + '\n>c1\n' + dna, is_path=False)
+        raise AssertionError('orphan DNA before the first header must raise')
     except ValueError as e:
         assert "BEFORE the first '>'" in str(e)
     try:
-        read_fasta(dna, is_path=False)   # headerless input, no header at all
-        raise AssertionError("headerless DNA must raise")
+        read_fasta(dna, is_path=False)
+        raise AssertionError('headerless DNA must raise')
     except ValueError as e:
         assert "BEFORE the first '>'" in str(e)
-
 
 def test_read_fasta_short_orphan_dna_threshold_and_notes():
     """flaw 501 regression: the orphan guard used to raise only at >=500 bp,
@@ -509,75 +423,59 @@ def test_read_fasta_short_orphan_dna_threshold_and_notes():
     orphan_bp_dropped instead of vanishing."""
     import random
     random.seed(501)
-    dna400 = "".join(random.choice("ACGT") for _ in range(400))
-    # a 400 bp pure-ACGT orphan now raises loudly, like its 600 bp sibling
+    dna400 = ''.join((random.choice('ACGT') for _ in range(400)))
     try:
-        read_fasta(dna400 + "\n>c1\nACGTACGTACGT", is_path=False)
-        raise AssertionError("a 400 bp pure-DNA orphan must raise")
+        read_fasta(dna400 + '\n>c1\nACGTACGTACGT', is_path=False)
+        raise AssertionError('a 400 bp pure-DNA orphan must raise')
     except ValueError as e:
         assert "BEFORE the first '>'" in str(e)
-    # a 150 bp pure-ACGT orphan stays below the raise threshold but is
-    # recorded in the notes instead of vanishing
     dna150 = dna400[:150]
     notes = {}
-    recs = read_fasta(dna150 + "\n>c1\nACGTACGTACGT", is_path=False, notes=notes)
-    assert recs == [("c1", "ACGT" * 3)], recs
-    assert notes["orphan_bp_dropped"] == 150, notes
-    # without a notes dict the same parse is byte-identical to before
-    recs2 = read_fasta(dna150 + "\n>c1\nACGTACGTACGT", is_path=False)
+    recs = read_fasta(dna150 + '\n>c1\nACGTACGTACGT', is_path=False, notes=notes)
+    assert recs == [('c1', 'ACGT' * 3)], recs
+    assert notes['orphan_bp_dropped'] == 150, notes
+    recs2 = read_fasta(dna150 + '\n>c1\nACGTACGTACGT', is_path=False)
     assert recs2 == recs
-    # prose junk still never trips the guard and never pollutes the note
-    prose = ("the quick brown fox jumps over the lazy dog " * 15).upper()[:600]
+    prose = ('the quick brown fox jumps over the lazy dog ' * 15).upper()[:600]
     notes2 = {}
-    recs3 = read_fasta(prose + "\n>c1\nACGTACGTACGT", is_path=False, notes=notes2)
-    assert recs3 == [("c1", "ACGT" * 3)], recs3
-    assert notes2["orphan_bp_dropped"] == 0, notes2
-    # the note stays at 0 on a completely clean file
+    recs3 = read_fasta(prose + '\n>c1\nACGTACGTACGT', is_path=False, notes=notes2)
+    assert recs3 == [('c1', 'ACGT' * 3)], recs3
+    assert notes2['orphan_bp_dropped'] == 0, notes2
     notes3 = {}
-    read_fasta(">c1\nACGTACGTACGT", is_path=False, notes=notes3)
-    assert notes3["orphan_bp_dropped"] == 0, notes3
-
+    read_fasta('>c1\nACGTACGTACGT', is_path=False, notes=notes3)
+    assert notes3['orphan_bp_dropped'] == 0, notes3
 
 def test_app_cleanup_note_reports_dropped_orphan():
     """flaw 501: the report must say when sequence before the first header
     was dropped, and stay silent when none was."""
     import app
-    assert app._cleanup_note({"orphan_bp_dropped": 150}).startswith(
-        "This file also carried 150 bp of sequence before the first '>' header")
-    assert "NOT screened" in app._cleanup_note({"orphan_bp_dropped": 150})
-    assert app._cleanup_note({"total_removed": 0, "orphan_bp_dropped": 0}) == ""
-
+    assert app._cleanup_note({'orphan_bp_dropped': 150}).startswith("This file also carried 150 bp of sequence before the first '>' header")
+    assert 'NOT screened' in app._cleanup_note({'orphan_bp_dropped': 150})
+    assert app._cleanup_note({'total_removed': 0, 'orphan_bp_dropped': 0}) == ''
 
 def test_read_fasta_small_junk_before_header_still_tolerated():
-    # a tiny metadata line before the header keeps the old tolerance
-    recs = read_fasta("downloaded from ncbi\n>c1\nACGTACGTACGTACGT", is_path=False)
-    assert recs == [("c1", "ACGT" * 4)]
-    # all-N orphan blocks are worthless data, not lost sequence
-    recs = read_fasta("N" * 600 + "\n>c1\nACGTACGTACGTACGT", is_path=False)
-    assert recs == [("c1", "ACGT" * 4)]
-    # long prose junk survives as mostly-N and is still dropped, not raised on
-    prose = ("the quick brown fox jumps over the lazy dog " * 20)[:700].upper()
-    recs = read_fasta(prose + "\n>c1\nACGTACGTACGTACGT", is_path=False)
-    assert recs == [("c1", "ACGT" * 4)]
-
+    recs = read_fasta('downloaded from ncbi\n>c1\nACGTACGTACGTACGT', is_path=False)
+    assert recs == [('c1', 'ACGT' * 4)]
+    recs = read_fasta('N' * 600 + '\n>c1\nACGTACGTACGTACGT', is_path=False)
+    assert recs == [('c1', 'ACGT' * 4)]
+    prose = ('the quick brown fox jumps over the lazy dog ' * 20)[:700].upper()
+    recs = read_fasta(prose + '\n>c1\nACGTACGTACGTACGT', is_path=False)
+    assert recs == [('c1', 'ACGT' * 4)]
 
 def test_read_fasta_crlf():
-    recs = read_fasta(">x\r\nACGTACGTACGTACGT\r\n", is_path=False)
-    assert recs == [("x", "ACGTACGTACGTACGT")]
+    recs = read_fasta('>x\r\nACGTACGTACGTACGT\r\n', is_path=False)
+    assert recs == [('x', 'ACGTACGTACGTACGT')]
 
 def test_cluster_positions_empty():
     from pathoshield_engine import _cluster_positions
     assert _cluster_positions([], gap=100) == []
 
 def test_dedupe_drug_class_merge():
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "phenotype": "ciprofloxacin",
-            "drug_class": "quinolone", "pmids": "11111111", "notes": "",
-            "species_ref": "escherichia coli"}
-    twin = dict(base, drug_class="quinolone, fluoroquinolone",
-                species_ref="klebsiella pneumoniae")
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'phenotype': 'ciprofloxacin', 'drug_class': 'quinolone', 'pmids': '11111111', 'notes': '', 'species_ref': 'escherichia coli'}
+    twin = dict(base, drug_class='quinolone, fluoroquinolone', species_ref='klebsiella pneumoniae')
     out = dedupe_mutations([base, twin])
-    classes = [c.strip() for c in out[0]["drug_class"].split(",")]
-    assert "fluoroquinolone" in classes and classes.count("quinolone") == 1
+    classes = [c.strip() for c in out[0]['drug_class'].split(',')]
+    assert 'fluoroquinolone' in classes and classes.count('quinolone') == 1
 
 def test_allele_notes_negating_phenotype_never_earn_critical():
     """flaw 457 regression: the CRITICAL carbapenemase badge read an allele's
@@ -591,44 +489,33 @@ def test_allele_notes_negating_phenotype_never_earn_critical():
     not contradict the assertion for other hosts."""
     import tempfile, random
     random.seed(457)
-    neg = "".join(random.choice("ACGT") for _ in range(660))
-    plain = "".join(random.choice("ACGT") for _ in range(660))
+    neg = ''.join((random.choice('ACGT') for _ in range(660)))
+    plain = ''.join((random.choice('ACGT') for _ in range(660)))
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\n")
-            fh.write("blaOXA-395_1_AY306133\tBeta-lactam\tAmoxicillin, Ampicillin, Meropenem\t"
-                     "Enzymatic inactivation\t15155197\tThe enzyme has weak activity and confers "
-                     "decreased susceptibility but not resistance to the antimicrobials listed.\n")
-            fh.write("blaOXA-164_1_GU831575\tBeta-lactam\tImipenem, Meropenem\t"
-                     "Enzymatic inactivation\t20921306\t"
-                     "Carbapenemase phenotype not observed in Escherichia coli laboratory clones\n")
-        with open(os.path.join(rd, "beta-lactam.fsa"), "w") as fh:
-            fh.write(">blaOXA-395_1_AY306133\n" + neg + "\n")
-            fh.write(">blaOXA-164_1_GU831575\n" + plain + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-    # the negated row: Meropenem named, but its own Notes withdraw it
-    assert not phenotype_names_carbapenem("Amoxicillin, Ampicillin, Meropenem",
-                                          r.phenotypes["blaOXA-395_1_AY306133"]["notes"])
-    # narrower commentary does not cancel the badge
-    assert phenotype_names_carbapenem("Imipenem, Meropenem",
-                                      r.phenotypes["blaOXA-164_1_GU831575"]["notes"])
-    gi = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + neg + "ACGTACGTACGTACGTACGT"),
-                      ("c2", "ACGTACGTACGTACGTACGT" + plain + "ACGTACGTACGTACGTACGT")])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\n')
+            fh.write('blaOXA-395_1_AY306133\tBeta-lactam\tAmoxicillin, Ampicillin, Meropenem\tEnzymatic inactivation\t15155197\tThe enzyme has weak activity and confers decreased susceptibility but not resistance to the antimicrobials listed.\n')
+            fh.write('blaOXA-164_1_GU831575\tBeta-lactam\tImipenem, Meropenem\tEnzymatic inactivation\t20921306\tCarbapenemase phenotype not observed in Escherichia coli laboratory clones\n')
+        with open(os.path.join(rd, 'beta-lactam.fsa'), 'w') as fh:
+            fh.write('>blaOXA-395_1_AY306133\n' + neg + '\n')
+            fh.write('>blaOXA-164_1_GU831575\n' + plain + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+    assert not phenotype_names_carbapenem('Amoxicillin, Ampicillin, Meropenem', r.phenotypes['blaOXA-395_1_AY306133']['notes'])
+    assert phenotype_names_carbapenem('Imipenem, Meropenem', r.phenotypes['blaOXA-164_1_GU831575']['notes'])
+    gi = GenomeIndex([('c1', 'ACGTACGTACGTACGTACGT' + neg + 'ACGTACGTACGTACGTACGT'), ('c2', 'ACGTACGTACGTACGTACGT' + plain + 'ACGTACGTACGTACGTACGT')])
     hits, _ = detect_alleles(gi, r)
     rep = interpret(hits, [])
-    crit = {h["gene"] for h in rep["critical"]}
-    assert "blaOXA-395" not in crit, crit
-    assert "blaOXA-164" in crit, crit
-    # a no-notes row (rebuilt table) keeps the old badge behavior
-    assert phenotype_names_carbapenem("Meropenem", "")
-
+    crit = {h['gene'] for h in rep['critical']}
+    assert 'blaOXA-395' not in crit, crit
+    assert 'blaOXA-164' in crit, crit
+    assert phenotype_names_carbapenem('Meropenem', '')
 
 def test_pointfinder_negative_codon_pos_keeps_sign():
     """PointFinder promoter rows carry gene-RELATIVE codon positions such as
     -120 (the shipped gonorrhoeae table has mtrC-promoter -120 and
-    macAB-promoter -48). re.findall(r"\d+") dropped the sign and renumbered
+    macAB-promoter -48). re.findall(r"\\d+") dropped the sign and renumbered
     them as codon 120/48, positions that do not exist in the gene's frame:
     had a promoter wild-type file ever been loaded, the scan would read
     codon 120 of that gene and could fabricate a resistance call at a
@@ -636,39 +523,25 @@ def test_pointfinder_negative_codon_pos_keeps_sign():
     skips such rows honestly."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        # the hollow-db guard fails a refdb with zero alleles, so point-only
-        # fixtures keep one >200 nt stub allele; it carries no phenotype and
-        # the point tables under test are unaffected
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-            fh.write("AA\tC\t-120\tmtrC-promoter-size-174bp_1_U14993.1\tT\tMacrolide\tres\t2\tx\t\n")
-            fh.write("AA\tA\t3-5\tgyrA_1_NC_000913\tG\tQuinolone\tres\t3\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    muts = r.mutation_tables["testsp"]
-    # flaw 503 tightened the AA Codon_pos contract: the cell must be a clean
-    # integer (malformed cells skip and count, never salvage a first digit
-    # run), so the "3-5" range row no longer loads as codon 3 - it counts in
-    # pf_rows_skipped instead. The negative promoter position keeps its sign.
-    assert {(m["gene"], m["codon"]) for m in muts} == {
-        ("gyrA", 87), ("mtrC-promoter-size-174bp", -120)}, muts
-    # no .fsa wild-type file exists in this fixture, so every loaded row
-    # (the -120 promoter row included) is honestly counted as without_wt
-    assert r.pf_rows_without_wt["testsp"] == 2, r.pf_rows_without_wt
-    # the "3-5" range row is a malformed AA position under the flaw 503
-    # contract: skipped, and counted as a real row the loader could not use
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('AA\tC\t-120\tmtrC-promoter-size-174bp_1_U14993.1\tT\tMacrolide\tres\t2\tx\t\n')
+            fh.write('AA\tA\t3-5\tgyrA_1_NC_000913\tG\tQuinolone\tres\t3\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert {(m['gene'], m['codon']) for m in muts} == {('gyrA', 87), ('mtrC-promoter-size-174bp', -120)}, muts
+    assert r.pf_rows_without_wt['testsp'] == 2, r.pf_rows_without_wt
     assert r.pf_rows_skipped == 1, r.pf_rows_skipped
-
-
 
 def test_pointfinder_promoter_del_alts_only_file_loads():
     """flaw 489 regression: the promoter-file indel-only fallback gate counted
@@ -681,28 +554,24 @@ def test_pointfinder_promoter_del_alts_only_file_loads():
     promoter silently dropped every row it carried."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            # the ONLY row referencing the promoter is a multi-token del row
-            fh.write("NUC\t-\tdel\t-5\ttestpromoter-size-30bp_1_U1\tATGCG,AT\tMacro\tres\t2\tx\t\n")
-        with open(os.path.join(sp_dir, "testpromoter-size-30bp.fsa"), "w") as fh:
-            fh.write(">testpromoter-size-30bp_1_U1\n" + "AACGT" * 8 + "\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    assert [(m["gene"], m["codon"], m.get("del_alts"))
-            for m in r.mutation_tables["testsp"]] == [("testpromoter-size-30bp", -5, ["ATGCG", "AT"])]
-    assert "testpromoter-size-30bp" in r.species_tables["testsp"]
-    assert r.pf_rows_without_wt["testsp"] == 0
-
-
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\t-\tdel\t-5\ttestpromoter-size-30bp_1_U1\tATGCG,AT\tMacro\tres\t2\tx\t\n')
+        with open(os.path.join(sp_dir, 'testpromoter-size-30bp.fsa'), 'w') as fh:
+            fh.write('>testpromoter-size-30bp_1_U1\n' + 'AACGT' * 8 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    assert [(m['gene'], m['codon'], m.get('del_alts')) for m in r.mutation_tables['testsp']] == [('testpromoter-size-30bp', -5, ['ATGCG', 'AT'])]
+    assert 'testpromoter-size-30bp' in r.species_tables['testsp']
+    assert r.pf_rows_without_wt['testsp'] == 0
 
 def test_pointfinder_negative_codon_on_nonpromoter_gene_flags():
     """flaw 502 regression: a NUC row whose Codon_pos is NEGATIVE
@@ -717,29 +586,25 @@ def test_pointfinder_negative_codon_on_nonpromoter_gene_flags():
     flag loudly."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
-            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            # the contradiction: promoter-relative -48 on a PLAIN gene
-            fh.write("NUC\tA\t\t-48\trpoB_1_X1\tT\tRifamycin\tres\t1\tx\t\n")
-            # in-range positive control: a wrong ref base at a VALID position
-            # keeps landing in the mismatch list, not the out-of-range one
-            fh.write("NUC\tT\t\t5\trpoB_1_X1\tG\tRifamycin\tres\t2\tx\t\n")
-        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
-            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'rifamycin.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_X1\n' + 'ACGT' * 75 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\t\t-48\trpoB_1_X1\tT\tRifamycin\tres\t1\tx\t\n')
+            fh.write('NUC\tT\t\t5\trpoB_1_X1\tG\tRifamycin\tres\t2\tx\t\n')
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_X1\n' + 'ACGT' * 75 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
     assert len(r.pf_codon_out_of_range) == 1, r.pf_codon_out_of_range
     entry = r.pf_codon_out_of_range[0]
-    assert "codon -48" in entry and "no promoter segment" in entry, entry
-
+    assert 'codon -48' in entry and 'no promoter segment' in entry, entry
 
 def test_pointfinder_out_of_range_codon_rows_surface():
     """flaw 495 regression: a mutation row whose codon number points outside
@@ -753,34 +618,29 @@ def test_pointfinder_out_of_range_codon_rows_surface():
     contradiction."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            # AA row: codon 9 lies beyond the 8-aa wild-type below
-            fh.write("AA\t\tS\t9\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-            # NUC row: codon 40 lies beyond the same 24 bp record
-            fh.write("NUC\tT\t\t40\tgyrA_1_NC_000913\tG\tQuinolone\tres\t2\tx\t\n")
-            # in-range control: wrong ref base at a VALID codon must keep
-            # landing in the mismatch list, not the out-of-range one
-            fh.write("AA\t\tL\t2\tgyrA_1_NC_000913\tF\tQuinolone\tres\t3\tx\t\n")
-        # 24 bp wild-type = 8 aa: codon 2 is in frame, codons 9 (aa) and 40 (nuc) are not
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_1_NC_000913\n" + "ACGT" * 6 + "\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\t\tS\t9\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('NUC\tT\t\t40\tgyrA_1_NC_000913\tG\tQuinolone\tres\t2\tx\t\n')
+            fh.write('AA\t\tL\t2\tgyrA_1_NC_000913\tF\tQuinolone\tres\t3\tx\t\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_1_NC_000913\n' + 'ACGT' * 6 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
     assert len(r.pf_codon_out_of_range) == 2, r.pf_codon_out_of_range
-    assert any("codon 9" in s for s in r.pf_codon_out_of_range), r.pf_codon_out_of_range
-    assert any("codon 40" in s for s in r.pf_codon_out_of_range), r.pf_codon_out_of_range
+    assert any(('codon 9' in s for s in r.pf_codon_out_of_range)), r.pf_codon_out_of_range
+    assert any(('codon 40' in s for s in r.pf_codon_out_of_range)), r.pf_codon_out_of_range
     assert r.pf_aa_ref_mismatch, r.pf_aa_ref_mismatch
-    assert all("codon 2" in s for s in r.pf_aa_ref_mismatch), r.pf_aa_ref_mismatch
-    assert not any("codon 9" in s for s in r.pf_aa_ref_mismatch)
+    assert all(('codon 2' in s for s in r.pf_aa_ref_mismatch)), r.pf_aa_ref_mismatch
+    assert not any(('codon 9' in s for s in r.pf_aa_ref_mismatch))
 
 def test_pointfinder_span_classifier_rejects_out_of_range_span():
     """flaw 490 regression: a span that does not exist inside the reference
@@ -793,13 +653,12 @@ def test_pointfinder_span_classifier_rejects_out_of_range_span():
     string: the probe fired 'deleted' on a nonsense span, which the readout
     turns into a fabricated resistance call at the gap's coordinates."""
     from pathoshield_engine import _wt_span_alignment_state
-    ref = "A" * 2000
+    ref = 'A' * 2000
     blocks = [(0, 1000, 0, 1000), (1005, 2000, 1005, 2000)]
-    assert _wt_span_alignment_state(blocks, -93, 5, ref) == ("outside", None)
-    assert _wt_span_alignment_state(blocks, 1998, 5, ref) == ("outside", None)
-    # in-range spans are untouched, including one ending at the last base
-    assert _wt_span_alignment_state(blocks, 500, 5, ref) == ("deleted", (1000, 1005))
-    assert _wt_span_alignment_state(blocks, 1995, 5, ref) == ("deleted", (1000, 1005))
+    assert _wt_span_alignment_state(blocks, -93, 5, ref) == ('outside', None)
+    assert _wt_span_alignment_state(blocks, 1998, 5, ref) == ('outside', None)
+    assert _wt_span_alignment_state(blocks, 500, 5, ref) == ('deleted', (1000, 1005))
+    assert _wt_span_alignment_state(blocks, 1995, 5, ref) == ('deleted', (1000, 1005))
 
 def test_pointfinder_hash_prefixed_accessions_still_match_wt():
     """A '#' prefixed Gene_accession marks an EXTENDED-annotation row in the
@@ -811,34 +670,32 @@ def test_pointfinder_hash_prefixed_accessions_still_match_wt():
     accession stays as gene_ref provenance."""
     import tempfile, random
     random.seed(431)
-    wt = "".join(random.choice("ACGT") for _ in range(600))
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
     p195 = 194 * 3
-    wt = wt[:p195] + "CAT" + wt[p195 + 3:]          # wild-type H at codon 195
-    genome = wt[:p195] + "AAT" + wt[p195 + 3:]      # H195N
+    wt = wt[:p195] + 'CAT' + wt[p195 + 3:]
+    genome = wt[:p195] + 'AAT' + wt[p195 + 3:]
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp8")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        # point-only fixtures keep one >200 nt stub allele (hollow-db guard)
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
-            fh.write(">rpoB_wt\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tH\t195\t#rpoB_1_LR027516.1\tN\tRifampicin\tres\t1\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp8"])
-        assert r.pf_rows_without_wt["testsp8"] == 0, r.pf_rows_without_wt
-        gi = GenomeIndex([("g1", genome)])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp8')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tH\t195\t#rpoB_1_LR027516.1\tN\tRifampicin\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp8'])
+        assert r.pf_rows_without_wt['testsp8'] == 0, r.pf_rows_without_wt
+        gi = GenomeIndex([('g1', genome)])
         muts, mapped, stats = detect_point_mutations(gi, r)
-    fired = [(m["gene"], m["change"]) for m in dedupe_mutations(muts)]
-    assert fired == [("rpoB", "H195N")], fired
-    assert muts[0]["gene_ref"] == "#rpoB_1_LR027516.1", muts[0]["gene_ref"]
-
+    fired = [(m['gene'], m['change']) for m in dedupe_mutations(muts)]
+    assert fired == [('rpoB', 'H195N')], fired
+    assert muts[0]['gene_ref'] == '#rpoB_1_LR027516.1', muts[0]['gene_ref']
 
 def test_pointfinder_negative_position_never_fabricates_a_call():
     """End to end: a mutation row whose table position is negative must never
@@ -847,43 +704,34 @@ def test_pointfinder_negative_position_never_fabricates_a_call():
     C120F resistance call at a position the table never named."""
     import tempfile, random
     random.seed(11)
-    wt = "".join(random.choice("ACGT") for _ in range(600))
-    p87, p120 = 86 * 3, 119 * 3
-    wt = wt[:p87] + "AGT" + wt[p87 + 3:p120] + "TGT" + wt[p120 + 3:]
-    genome = wt[:p87] + "TTC" + wt[p87 + 3:p120] + "TTT" + wt[p120 + 3:]
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
+    p87, p120 = (86 * 3, 119 * 3)
+    wt = wt[:p87] + 'AGT' + wt[p87 + 3:p120] + 'TGT' + wt[p120 + 3:]
+    genome = wt[:p87] + 'TTC' + wt[p87 + 3:p120] + 'TTT' + wt[p120 + 3:]
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp2")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        # the hollow-db guard fails a refdb with zero alleles, so point-only
-        # fixtures keep one >200 nt stub allele; it carries no phenotype and
-        # the point tables under test are unaffected
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_wt\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-            fh.write("AA\tC\t-120\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp2"])
-        gi = GenomeIndex([("g1", genome)])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp2')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('AA\tC\t-120\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp2'])
+        gi = GenomeIndex([('g1', genome)])
         muts, mapped, stats = detect_point_mutations(gi, r)
-    fired = [(m["gene"], m["change"]) for m in muts]
-    assert fired == [("gyrA", "S87F")], fired
-    assert not any("C120" in c for _, c in fired), fired
-    # flaw 455: a negative Codon_pos now reclassifies into the NUC path, where
-    # this fixture's row (Ref_codon "C", Res_codon "F") fails the clean
-    # single-base check -- "F" is not a base -- and is skipped at LOAD,
-    # honestly counted in mutation_rows_skipped, instead of riding into the
-    # scan as a dead AA row counted in codons_zero_codon_rows
-    assert stats["codons_zero_codon_rows"] == 0, stats["codons_zero_codon_rows"]
-    assert stats["mutation_rows_skipped"] == 1, stats["mutation_rows_skipped"]
-
+    fired = [(m['gene'], m['change']) for m in muts]
+    assert fired == [('gyrA', 'S87F')], fired
+    assert not any(('C120' in c for _, c in fired)), fired
+    assert stats['codons_zero_codon_rows'] == 0, stats['codons_zero_codon_rows']
+    assert stats['mutation_rows_skipped'] == 1, stats['mutation_rows_skipped']
 
 def test_point_mutation_rows_carry_strand_and_csv_emits_it():
     """The point-mutation dict was built from mapped['strand'] for the codon
@@ -892,54 +740,45 @@ def test_point_mutation_rows_carry_strand_and_csv_emits_it():
     which way to read a codon_start..codon_end span on a minus-strand gene."""
     import tempfile, random
     random.seed(12)
-    wt = "".join(random.choice("ACGT") for _ in range(600))
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
     p87 = 86 * 3
-    wt = wt[:p87] + "AGT" + wt[p87 + 3:]
-    genome = wt[:p87] + "TTC" + wt[p87 + 3:]
+    wt = wt[:p87] + 'AGT' + wt[p87 + 3:]
+    genome = wt[:p87] + 'TTC' + wt[p87 + 3:]
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp3")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        # the hollow-db guard fails a refdb with zero alleles, so point-only
-        # fixtures keep one >200 nt stub allele; it carries no phenotype and
-        # the point tables under test are unaffected
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_wt\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp3"])
-        gi = GenomeIndex([("g1", genome)])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp3')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp3'])
+        gi = GenomeIndex([('g1', genome)])
         muts, mapped, stats = detect_point_mutations(gi, r)
-    assert muts and muts[0]["change"] == "S87F"
-    assert muts[0]["strand"] == "+", muts[0].get("strand")
+    assert muts and muts[0]['change'] == 'S87F'
+    assert muts[0]['strand'] == '+', muts[0].get('strand')
 
 def test_pointfinder_shipped_promoter_rows_keep_sign():
     """The shipped neisseria_gonorrhoeae table really carries two
     TypeGene=AA rows with negative Codon_pos values; they must keep their
     sign after the load, not be renumbered into fake in-frame codons."""
-    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
-        print("  (refdb/pfdb not extracted; skipping)")
+    if not (os.path.isdir('refdb') and os.path.isdir('pfdb')):
+        print('  (refdb/pfdb not extracted; skipping)')
         return
-    r = ReferenceDB("refdb", "pfdb",
-                    pointfinder_species=["neisseria_gonorrhoeae"])
-    muts = r.mutation_tables["neisseria_gonorrhoeae"]
-    promo = [m for m in muts if "promoter" in m["gene"]]
-    assert promo, "expected the shipped promoter rows to load"
-    got = {(m["gene"], m["codon"]) for m in promo}
-    # the two negative positions keep their sign...
-    assert {("mtrC-promoter-size-174bp", -120),
-            ("macAB-promoter-size-225bp", -48)} <= got, got
-    # ...and were not renumbered into the fake in-frame codons 120 / 48
-    assert not any(m["gene"].startswith(("mtrC-promoter", "macAB-promoter"))
-                   and m["codon"] > 0 for m in promo), got
-
+    r = ReferenceDB('refdb', 'pfdb', pointfinder_species=['neisseria_gonorrhoeae'])
+    muts = r.mutation_tables['neisseria_gonorrhoeae']
+    promo = [m for m in muts if 'promoter' in m['gene']]
+    assert promo, 'expected the shipped promoter rows to load'
+    got = {(m['gene'], m['codon']) for m in promo}
+    assert {('mtrC-promoter-size-174bp', -120), ('macAB-promoter-size-225bp', -48)} <= got, got
+    assert not any((m['gene'].startswith(('mtrC-promoter', 'macAB-promoter')) and m['codon'] > 0 for m in promo)), got
 
 def test_merged_cluster_keeps_both_copies():
     """Two full copies of one allele 300 bp apart sit inside ONE seed cluster
@@ -950,103 +789,82 @@ def test_merged_cluster_keeps_both_copies():
     cluster gets its own call."""
     import random, types
     rng = random.Random(406)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
-    def junk(n):
-        return "".join(rng.choice("ACGT") for _ in range(n))
-    genome = junk(800) + allele_seq + junk(300) + allele_seq + junk(2000)
-    allele = {"name": "dupcopy_1_ABCDEF", "family": "dupcopy", "gene": "dupcopy_1",
-              "accession": "ABCDEF", "seq": allele_seq,
-              "cls": "aminoglycoside",
-              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
-                        "mechanism": "", "pmids": ""}}
-    refdb = types.SimpleNamespace(family_index={"dupcopy": [0]}, alleles=[allele])
-    gi = GenomeIndex([("g1", genome)])
-    hits, _ = detect_alleles(gi, refdb)
-    det = sorted([h for h in hits if h["call"] == "detected"], key=lambda h: h["start"])
-    assert len(det) == 2, [(h["start"], h["end"], h["call"]) for h in hits]
-    assert det[0]["end"] < det[1]["start"]
-    assert det[0]["identity_pct"] == 100.0 and det[1]["identity_pct"] == 100.0
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(360)))
 
+    def junk(n):
+        return ''.join((rng.choice('ACGT') for _ in range(n)))
+    genome = junk(800) + allele_seq + junk(300) + allele_seq + junk(2000)
+    allele = {'name': 'dupcopy_1_ABCDEF', 'family': 'dupcopy', 'gene': 'dupcopy_1', 'accession': 'ABCDEF', 'seq': allele_seq, 'cls': 'aminoglycoside', 'pheno': {'class': 'aminoglycoside', 'phenotype': 'gentamicin', 'mechanism': '', 'pmids': ''}}
+    refdb = types.SimpleNamespace(family_index={'dupcopy': [0]}, alleles=[allele])
+    gi = GenomeIndex([('g1', genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    det = sorted([h for h in hits if h['call'] == 'detected'], key=lambda h: h['start'])
+    assert len(det) == 2, [(h['start'], h['end'], h['call']) for h in hits]
+    assert det[0]['end'] < det[1]['start']
+    assert det[0]['identity_pct'] == 100.0 and det[1]['identity_pct'] == 100.0
 
 def test_single_copy_cluster_yields_no_extra_calls():
     """The masked re-alignment must not invent calls: one copy of one allele
     alone must keep producing exactly one detected call."""
     import random, types
     rng = random.Random(407)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
-    def junk(n):
-        return "".join(rng.choice("ACGT") for _ in range(n))
-    genome = junk(800) + allele_seq + junk(2000)
-    allele = {"name": "solo_1_ABCDEF", "family": "solo", "gene": "solo_1",
-              "accession": "ABCDEF", "seq": allele_seq,
-              "cls": "aminoglycoside",
-              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
-                        "mechanism": "", "pmids": ""}}
-    refdb = types.SimpleNamespace(family_index={"solo": [0]}, alleles=[allele])
-    gi = GenomeIndex([("g1", genome)])
-    hits, _ = detect_alleles(gi, refdb)
-    assert len(hits) == 1, [(h["start"], h["end"], h["call"]) for h in hits]
-    assert hits[0]["call"] == "detected"
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(360)))
 
+    def junk(n):
+        return ''.join((rng.choice('ACGT') for _ in range(n)))
+    genome = junk(800) + allele_seq + junk(2000)
+    allele = {'name': 'solo_1_ABCDEF', 'family': 'solo', 'gene': 'solo_1', 'accession': 'ABCDEF', 'seq': allele_seq, 'cls': 'aminoglycoside', 'pheno': {'class': 'aminoglycoside', 'phenotype': 'gentamicin', 'mechanism': '', 'pmids': ''}}
+    refdb = types.SimpleNamespace(family_index={'solo': [0]}, alleles=[allele])
+    gi = GenomeIndex([('g1', genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    assert len(hits) == 1, [(h['start'], h['end'], h['call']) for h in hits]
+    assert hits[0]['call'] == 'detected'
 
 def test_merged_cluster_keeps_truncated_sibling():
     """A truncated second copy (60% of the allele) beside a full copy must be
     visible too: the old single-pass cluster readout lost it completely."""
     import random, types
     rng = random.Random(408)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(360))
-    def junk(n):
-        return "".join(rng.choice("ACGT") for _ in range(n))
-    genome = junk(800) + allele_seq + junk(300) + allele_seq[:216] + junk(2000)
-    allele = {"name": "truncsib_1_ABCDEF", "family": "truncsib", "gene": "truncsib_1",
-              "accession": "ABCDEF", "seq": allele_seq,
-              "cls": "aminoglycoside",
-              "pheno": {"class": "aminoglycoside", "phenotype": "gentamicin",
-                        "mechanism": "", "pmids": ""}}
-    refdb = types.SimpleNamespace(family_index={"truncsib": [0]}, alleles=[allele])
-    gi = GenomeIndex([("g1", genome)])
-    hits, _ = detect_alleles(gi, refdb)
-    calls = sorted([(h["start"], h["end"], h["call"]) for h in hits])
-    assert len(calls) == 2, calls
-    assert calls[0][2] == "detected", calls
-    assert calls[1][2] in ("partial", "low-confidence"), calls
-    assert calls[0][1] < calls[1][0] < calls[1][1]
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(360)))
 
+    def junk(n):
+        return ''.join((rng.choice('ACGT') for _ in range(n)))
+    genome = junk(800) + allele_seq + junk(300) + allele_seq[:216] + junk(2000)
+    allele = {'name': 'truncsib_1_ABCDEF', 'family': 'truncsib', 'gene': 'truncsib_1', 'accession': 'ABCDEF', 'seq': allele_seq, 'cls': 'aminoglycoside', 'pheno': {'class': 'aminoglycoside', 'phenotype': 'gentamicin', 'mechanism': '', 'pmids': ''}}
+    refdb = types.SimpleNamespace(family_index={'truncsib': [0]}, alleles=[allele])
+    gi = GenomeIndex([('g1', genome)])
+    hits, _ = detect_alleles(gi, refdb)
+    calls = sorted([(h['start'], h['end'], h['call']) for h in hits])
+    assert len(calls) == 2, calls
+    assert calls[0][2] == 'detected', calls
+    assert calls[1][2] in ('partial', 'low-confidence'), calls
+    assert calls[0][1] < calls[1][0] < calls[1][1]
 
 def test_masked_packing_masks_ignored_positions():
     """The rescue mask must do what it says: bases on ignored positions stop
     mattering, bases on kept positions still do."""
     import numpy as np
     from pathoshield_engine import _pack_kmers_masked, _LUT, SPACED_MASK_IGNORE
+
     def codes(s):
         return _LUT[np.frombuffer(s.encode(), dtype=np.uint8)]
-    flip = {"A": "C", "C": "A", "G": "T", "T": "G"}
-    # one window exactly K long: the mask ignores relative positions 6/9/12,
-    # so flips there leave the key untouched; a flip at a kept position moves it
-    a = "ACGTACGTACGTACG"          # K = 15 bases: exactly one window
+    flip = {'A': 'C', 'C': 'A', 'G': 'T', 'T': 'G'}
+    a = 'ACGTACGTACGTACG'
     assert len(a) == 15
-    b = "".join(flip[c] if j in SPACED_MASK_IGNORE else c
-                for j, c in enumerate(a))
+    b = ''.join((flip[c] if j in SPACED_MASK_IGNORE else c for j, c in enumerate(a)))
     pa, _ = _pack_kmers_masked(codes(a), SPACED_MASK_IGNORE)
     pb, _ = _pack_kmers_masked(codes(b), SPACED_MASK_IGNORE)
     assert pa.size == 1 and pb.size == 1
     assert pa[0] == pb[0], (pa[0], pb[0])
     c = list(a)
-    c[0] = "T" if c[0] != "T" else "A"   # position 0 is kept
-    pc, _ = _pack_kmers_masked(codes("".join(c)), SPACED_MASK_IGNORE)
-    assert pc[0] != pa[0], "kept-position change must change the key"
-
+    c[0] = 'T' if c[0] != 'T' else 'A'
+    pc, _ = _pack_kmers_masked(codes(''.join(c)), SPACED_MASK_IGNORE)
+    assert pc[0] != pa[0], 'kept-position change must change the key'
 
 def _spacevar_refdb(allele_seq):
     import types
-    allele = {"name": "spacevar_1_ABCDEF", "family": "spacevar",
-              "gene": "spacevar_1", "accession": "ABCDEF", "seq": allele_seq,
-              "cls": "colistin",
-              "pheno": {"class": "colistin", "phenotype": "colistin",
-                        "mechanism": "", "pmids": ""}}
-    return types.SimpleNamespace(family_index={"spacevar": [0]},
-                                 alleles=[allele])
-
+    allele = {'name': 'spacevar_1_ABCDEF', 'family': 'spacevar', 'gene': 'spacevar_1', 'accession': 'ABCDEF', 'seq': allele_seq, 'cls': 'colistin', 'pheno': {'class': 'colistin', 'phenotype': 'colistin', 'mechanism': '', 'pmids': ''}}
+    return types.SimpleNamespace(family_index={'spacevar': [0]}, alleles=[allele])
 
 def test_spaced_divergent_allele_rescued():
     """flaw 439: an allele with one mismatch every 10 bp (the spacing real
@@ -1056,23 +874,23 @@ def test_spaced_divergent_allele_rescued():
     aligned to a clean call. The spaced-seed rescue pass must find it."""
     import random
     rng = random.Random(439)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(1000))
-    alt = {"A": "G", "C": "T", "G": "A", "T": "C"}
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(1000)))
+    alt = {'A': 'G', 'C': 'T', 'G': 'A', 'T': 'C'}
     spaced = list(allele_seq)
-    for i in range(100):          # one mismatch every 10 bp: 90% identity
+    for i in range(100):
         spaced[i * 10] = alt[spaced[i * 10]]
-    spaced = "".join(spaced)
-    def junk(n):
-        return "".join(rng.choice("ACGT") for _ in range(n))
-    genome = junk(800) + spaced + junk(2000)
-    gi = GenomeIndex([("g1", genome)])
-    hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
-    called = [h for h in hits if h["call"] in ("detected", "partial")]
-    assert called, [(h["start"], h["call"]) for h in hits]
-    assert called[0]["identity_pct"] >= 88.0, called[0]
-    assert stats["families_rescued"] == 1, stats
-    assert stats["masked_rescue_built"] is True, stats
+    spaced = ''.join(spaced)
 
+    def junk(n):
+        return ''.join((rng.choice('ACGT') for _ in range(n)))
+    genome = junk(800) + spaced + junk(2000)
+    gi = GenomeIndex([('g1', genome)])
+    hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
+    called = [h for h in hits if h['call'] in ('detected', 'partial')]
+    assert called, [(h['start'], h['call']) for h in hits]
+    assert called[0]['identity_pct'] >= 88.0, called[0]
+    assert stats['families_rescued'] == 1, stats
+    assert stats['masked_rescue_built'] is True, stats
 
 def test_rescue_does_not_invent_calls_on_junk():
     """The rescue runs on every zero-hit screen, so a junk genome must stay
@@ -1080,13 +898,12 @@ def test_rescue_does_not_invent_calls_on_junk():
     fabricate a call."""
     import random
     rng = random.Random(4390)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(1000))
-    gi = GenomeIndex([("g1", "".join(rng.choice("ACGT") for _ in range(20000)))])
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(1000)))
+    gi = GenomeIndex([('g1', ''.join((rng.choice('ACGT') for _ in range(20000))))])
     hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
-    assert hits == [], [(h["gene"], h["call"]) for h in hits]
-    assert stats["masked_rescue_built"] is True, stats
-    assert stats["families_rescued"] == 0, stats
-
+    assert hits == [], [(h['gene'], h['call']) for h in hits]
+    assert stats['masked_rescue_built'] is True, stats
+    assert stats['families_rescued'] == 0, stats
 
 def test_rescue_skips_huge_genomes_but_stays_honest():
     """Over MASKED_INDEX_MAX_BP the rescue is skipped (memory guard), and the
@@ -1094,44 +911,41 @@ def test_rescue_skips_huge_genomes_but_stays_honest():
     import random
     import pathoshield_engine as eng
     rng = random.Random(4391)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(600))
-    gi = GenomeIndex([("g1", "".join(rng.choice("ACGT") for _ in range(5000)))])
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(600)))
+    gi = GenomeIndex([('g1', ''.join((rng.choice('ACGT') for _ in range(5000))))])
     old = eng.MASKED_INDEX_MAX_BP
     eng.MASKED_INDEX_MAX_BP = 100
     try:
         hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
     finally:
         eng.MASKED_INDEX_MAX_BP = old
-    assert stats["masked_rescue_skipped_genome"] is True, stats
-    assert stats["masked_rescue_built"] is False, stats
-
+    assert stats['masked_rescue_skipped_genome'] is True, stats
+    assert stats['masked_rescue_built'] is False, stats
 
 def test_engine_smoke():
-    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
-        print("  (refdb/pfdb not extracted; skipping engine smoke test)")
+    if not (os.path.isdir('refdb') and os.path.isdir('pfdb')):
+        print('  (refdb/pfdb not extracted; skipping engine smoke test)')
         return
-    if not os.path.exists("assets/demo_pmcr1.fasta"):
-        print("  (assets/demo_pmcr1.fasta missing; skipping engine smoke test)")
+    if not os.path.exists('assets/demo_pmcr1.fasta'):
+        print('  (assets/demo_pmcr1.fasta missing; skipping engine smoke test)')
         return
-    # pmcr1 demo plasmid must call mcr and nothing else
-    recs = read_fasta("assets/demo_pmcr1.fasta", is_path=True)
+    recs = read_fasta('assets/demo_pmcr1.fasta', is_path=True)
     gi = GenomeIndex(recs)
-    refdb = ReferenceDB("refdb", "pfdb")
+    refdb = ReferenceDB('refdb', 'pfdb')
     hits, stats = detect_alleles(gi, refdb)
-    det = [h for h in hits if h["call"] == "detected"]
-    fams = {h["gene_family"] for h in det}
-    assert any(f.startswith("mcr") for f in fams), fams
-    assert stats["families_total"] > 0 and stats["alignments_done"] > 0
-    assert "loci_deduped" in stats
+    det = [h for h in hits if h['call'] == 'detected']
+    fams = {h['gene_family'] for h in det}
+    assert any((f.startswith('mcr') for f in fams)), fams
+    assert stats['families_total'] > 0 and stats['alignments_done'] > 0
+    assert 'loci_deduped' in stats
     muts, _, _ = detect_point_mutations(gi, refdb)
     once = dedupe_mutations(muts)
-    assert dedupe_mutations(once) == once      # dedupe is idempotent
+    assert dedupe_mutations(once) == once
     rep = interpret(hits, muts)
-    for key in ("detected", "partial", "critical", "low_confidence", "by_class", "mutations"):
+    for key in ('detected', 'partial', 'critical', 'low_confidence', 'by_class', 'mutations'):
         assert key in rep
-    for line in rep["by_class"]:
-        assert isinstance(line["drugs"], list) and isinstance(line["genes"], list)
-
+    for line in rep['by_class']:
+        assert isinstance(line['drugs'], list) and isinstance(line['genes'], list)
 
 def test_blank_class_falls_back_to_file_class():
     """A phenotype row whose Class column is present but blank must fall back
@@ -1139,54 +953,31 @@ def test_blank_class_falls_back_to_file_class():
     empty-string value, so the hit used to ship drug_class "" and read as an
     unknown class in every report."""
     import types
-    allele = {"name": "blankcls_1_ABCDEF", "family": "blankcls", "gene": "blankcls_1",
-              "accession": "ABCDEF",
-              "seq": ("ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"
-                      "ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA"),
-              "cls": "aminoglycoside",
-              "pheno": {"class": "", "phenotype": "gentamicin", "mechanism": "",
-                        "pmids": ""}}
-    fam_index = {"blankcls": [0]}
+    allele = {'name': 'blankcls_1_ABCDEF', 'family': 'blankcls', 'gene': 'blankcls_1', 'accession': 'ABCDEF', 'seq': 'ACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCAACGTTGCAAGGCTTACCGATCCATTGCAGGCTTAACGGATCCGTTAACCAGGTCA', 'cls': 'aminoglycoside', 'pheno': {'class': '', 'phenotype': 'gentamicin', 'mechanism': '', 'pmids': ''}}
+    fam_index = {'blankcls': [0]}
     refdb = types.SimpleNamespace(family_index=fam_index, alleles=[allele])
-    genome = ("TTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTT"
-              "TTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTT")
-    recs = [("g1", genome + allele["seq"] + genome)]
+    genome = 'TTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTTTTGACCAGGTTAACGGATCCCTTAAGCCTGCAATGGATCGGTAACCAGCTT'
+    recs = [('g1', genome + allele['seq'] + genome)]
     gi = GenomeIndex(recs)
     hits, _ = detect_alleles(gi, refdb)
-    det = [h for h in hits if h["call"] == "detected"]
+    det = [h for h in hits if h['call'] == 'detected']
     assert det, hits
-    assert all(h["drug_class"] == "aminoglycoside" for h in det), \
-        [h["drug_class"] for h in det]
-
-
+    assert all((h['drug_class'] == 'aminoglycoside' for h in det)), [h['drug_class'] for h in det]
 
 def test_include_classes_empty_list_is_fail_closed():
     """include_classes=[] must load ZERO ResFinder classes (fail-closed), not
     silently fall back to the whole database the way a truthiness check did."""
     import tempfile as tf
     base = tf.mkdtemp()
-    open(os.path.join(base, "phenotypes.txt"), "w").write(
-        "Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-    open(os.path.join(base, "aminoglycoside.fsa"), "w").write(
-        ">aadb_1_XY000001\n" + "ACGTACGTACGT" * 40 + "\n")
-    open(os.path.join(base, "beta_lactam.fsa"), "w").write(
-        ">blaz_1_XY000002\n" + "TTGGAACCGGTT" * 40 + "\n")
-    full = ReferenceDB(base, pfdb_dir="pfdb",
-                       include_classes=None)
+    open(os.path.join(base, 'phenotypes.txt'), 'w').write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+    open(os.path.join(base, 'aminoglycoside.fsa'), 'w').write('>aadb_1_XY000001\n' + 'ACGTACGTACGT' * 40 + '\n')
+    open(os.path.join(base, 'beta_lactam.fsa'), 'w').write('>blaz_1_XY000002\n' + 'TTGGAACCGGTT' * 40 + '\n')
+    full = ReferenceDB(base, pfdb_dir='pfdb', include_classes=None)
     assert full.n_alleles == 2, full.n_alleles
-    empty = ReferenceDB(base, pfdb_dir="pfdb",
-                        include_classes=[])
+    empty = ReferenceDB(base, pfdb_dir='pfdb', include_classes=[])
     assert empty.n_alleles == 0, empty.n_alleles
-    one = ReferenceDB(base, pfdb_dir="pfdb",
-                      include_classes={"aminoglycoside"})
-    assert one.n_alleles == 1 and one.alleles[0]["cls"] == "aminoglycoside"
-
+    one = ReferenceDB(base, pfdb_dir='pfdb', include_classes={'aminoglycoside'})
+    assert one.n_alleles == 1 and one.alleles[0]['cls'] == 'aminoglycoside'
 
 def test_critical_covers_db_operon_spellings():
     """The WHO-critical check compared exact gene spellings, but the bundled
@@ -1197,13 +988,10 @@ def test_critical_covers_db_operon_spellings():
     tigecycline-inactivating tet(X) predates tet(X4) with the same phenotype
     rows. Prefix forms cover the real spellings without pulling in
     intrinsically-resistant genes (vanC stays non-critical)."""
-    for g in ("VanHAX", "VanHBX", "VanHDX", "VanHAX_PT", "cfr(B)", "cfr(C)", "cfr",
-              "mecA", "mecA1", "mecA2", "tet(X)", "tet(X4)", "vanA", "vanb",
-              "mcr-1.1", "blaNDM-5", "blaOXA-48"):
+    for g in ('VanHAX', 'VanHBX', 'VanHDX', 'VanHAX_PT', 'cfr(B)', 'cfr(C)', 'cfr', 'mecA', 'mecA1', 'mecA2', 'tet(X)', 'tet(X4)', 'vanA', 'vanb', 'mcr-1.1', 'blaNDM-5', 'blaOXA-48'):
         assert is_critical(g), g
-    for g in ("vanC", "vanR", "vanS", "tet(M)", "aph(3')-VI", "blaTEM-1"):
+    for g in ('vanC', 'vanR', 'vanS', 'tet(M)', "aph(3')-VI", 'blaTEM-1'):
         assert not is_critical(g), g
-
 
 def test_critical_covers_db_homolog_and_family_spellings():
     """The prefix-form fix covered van/cfr/mecA/tet(X) spellings, but the
@@ -1219,16 +1007,10 @@ def test_critical_covers_db_homolog_and_family_spellings():
     above its own gene table. The mec prefixes stay per-gene so the
     regulatory mecI/mecR genes, if a future database refresh ships them,
     keep their correct non-marker status."""
-    for g in ("mecB", "mecC2", "mecD", "poxtA-Ef",
-              "blaOXA-480", "blaOXA-482", "blaOXA-484", "blaOXA-485",
-              "blaOXA-486", "blaOXA-488", "blaOXA-489",
-              "blaOXA-230", "blaOXA-233", "blaOXA-234", "blaOXA-235",
-              "blaOXA-236", "blaOXA-237", "blaOXA-239"):
+    for g in ('mecB', 'mecC2', 'mecD', 'poxtA-Ef', 'blaOXA-480', 'blaOXA-482', 'blaOXA-484', 'blaOXA-485', 'blaOXA-486', 'blaOXA-488', 'blaOXA-489', 'blaOXA-230', 'blaOXA-233', 'blaOXA-234', 'blaOXA-235', 'blaOXA-236', 'blaOXA-237', 'blaOXA-239'):
         assert is_critical(g), g
-    for g in ("mecI", "mecR1", "blaOXA-1", "vanC", "vanE", "tet(M)",
-              "blaTEM-1", "blaCTX-M-15"):
+    for g in ('mecI', 'mecR1', 'blaOXA-1', 'vanC', 'vanE', 'tet(M)', 'blaTEM-1', 'blaCTX-M-15'):
         assert not is_critical(g), g
-
 
 def test_carbapenem_phenotype_earns_critical_badge():
     """The curated is_critical name list covers NDM/KPC/VIM/IMP and a few OXA
@@ -1241,22 +1023,17 @@ def test_carbapenem_phenotype_earns_critical_badge():
     phenotype column said Imipenem. The row's phenotype is the database's
     own assertion of what the allele confers, so it is carbapenemase
     evidence too."""
-    assert phenotype_names_carbapenem("Imipenem, Meropenem")
-    assert phenotype_names_carbapenem("Amoxicillin, Ampicillin, Ertapenem")
-    assert phenotype_names_carbapenem("imipenem+cilastatin")
-    assert not phenotype_names_carbapenem("Amoxicillin, Ampicillin")
-    assert not phenotype_names_carbapenem("Unknown Beta-lactam")
-    assert not phenotype_names_carbapenem("")
+    assert phenotype_names_carbapenem('Imipenem, Meropenem')
+    assert phenotype_names_carbapenem('Amoxicillin, Ampicillin, Ertapenem')
+    assert phenotype_names_carbapenem('imipenem+cilastatin')
+    assert not phenotype_names_carbapenem('Amoxicillin, Ampicillin')
+    assert not phenotype_names_carbapenem('Unknown Beta-lactam')
+    assert not phenotype_names_carbapenem('')
     assert not phenotype_names_carbapenem(None)
-    hit = {"call": "detected", "gene": "blaSME-1", "allele": "blaSME-1_1_X",
-           "identity_pct": 99.0, "coverage_pct": 100.0,
-           "drug_class": "Beta-lactam", "phenotype": "Imipenem, Meropenem",
-           "contig": "c1", "start": 100, "end": 800, "strand": "+"}
-    clean = dict(hit, gene="blaTEM-1", allele="blaTEM-1_1_Y",
-                 phenotype="Ampicillin", start=2000, end=2600)
+    hit = {'call': 'detected', 'gene': 'blaSME-1', 'allele': 'blaSME-1_1_X', 'identity_pct': 99.0, 'coverage_pct': 100.0, 'drug_class': 'Beta-lactam', 'phenotype': 'Imipenem, Meropenem', 'contig': 'c1', 'start': 100, 'end': 800, 'strand': '+'}
+    clean = dict(hit, gene='blaTEM-1', allele='blaTEM-1_1_Y', phenotype='Ampicillin', start=2000, end=2600)
     rep = interpret([hit, clean], [])
-    assert [h["gene"] for h in rep["critical"]] == ["blaSME-1"], rep["critical"]
-
+    assert [h['gene'] for h in rep['critical']] == ['blaSME-1'], rep['critical']
 
 def test_no_shipped_carbapenem_phenotype_allele_escapes_critical():
     """Pinned over the real bundled database: flaws 435 and 436 fixed the
@@ -1265,26 +1042,16 @@ def test_no_shipped_carbapenem_phenotype_allele_escapes_critical():
     carbapenem drug) must stay badge-worthy through both routes, and the
     interpret() wiring must be exercised by real shipped names whose gene
     sits outside the curated list, so the badge comes from the row itself."""
-    db = ReferenceDB("refdb", "pfdb")
-    carb = [a for a in db.alleles
-            if phenotype_names_carbapenem(
-                db.phenotypes.get(a["name"], {}).get("phenotype", ""))]
-    assert len(carb) >= 100, (
-        f"the bundled carbapenem corpus shrank to {len(carb)} alleles; the "
-        "critical-badge pin needs re-anchoring")
-    outside = [a for a in carb if not is_critical(a["gene"])]
-    assert outside, ("no shipped carbapenem allele exercises the phenotype "
-                     "route; the corpus or the gene list changed")
+    db = ReferenceDB('refdb', 'pfdb')
+    carb = [a for a in db.alleles if phenotype_names_carbapenem(db.phenotypes.get(a['name'], {}).get('phenotype', ''))]
+    assert len(carb) >= 100, f'the bundled carbapenem corpus shrank to {len(carb)} alleles; the critical-badge pin needs re-anchoring'
+    outside = [a for a in carb if not is_critical(a['gene'])]
+    assert outside, 'no shipped carbapenem allele exercises the phenotype route; the corpus or the gene list changed'
     step = max(1, len(outside) // 5)
     for a in outside[::step][:5]:
-        hit = {"call": "detected", "gene": a["gene"], "allele": a["name"],
-               "identity_pct": 99.0, "coverage_pct": 100.0,
-               "drug_class": "Beta-lactam",
-               "phenotype": db.phenotypes[a["name"]]["phenotype"],
-               "contig": "c1", "start": 100, "end": 800, "strand": "+"}
+        hit = {'call': 'detected', 'gene': a['gene'], 'allele': a['name'], 'identity_pct': 99.0, 'coverage_pct': 100.0, 'drug_class': 'Beta-lactam', 'phenotype': db.phenotypes[a['name']]['phenotype'], 'contig': 'c1', 'start': 100, 'end': 800, 'strand': '+'}
         rep = interpret([hit], [])
-        assert rep["critical"], f"{a['name']} screened badge-less through interpret()"
-
+        assert rep['critical'], f"{a['name']} screened badge-less through interpret()"
 
 def test_point_rows_read_their_own_allele_wildtype():
     """The loader kept only each gene's WT file's FIRST record and derived
@@ -1296,29 +1063,23 @@ def test_point_rows_read_their_own_allele_wildtype():
     record's name reads that record under a "gene@accession" key, calls
     still report the root gene with the accession as gene_ref, and
     single-record genes (every other species) are untouched."""
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["campylobacter"])
-    wts = db.species_tables["campylobacter"]
-    assert "gyrA" in wts and "gyrA@gyrA_2_CP035927.1" in wts
-    recs = read_fasta("pfdb/campylobacter/gyrA.fsa", is_path=True)
-    g1, g2 = recs[0][1], recs[1][1]
-    # the allele tables really do differ at the listed positions: gyrA_1
-    # holds ACA at codon 86, gyrA_2 holds ACT, both Thr
-    assert g1[(86 - 1) * 3:(86 - 1) * 3 + 3] == "ACA"
-    assert g2[(86 - 1) * 3:(86 - 1) * 3 + 3] == "ACT"
-    for label, g1_seq, g2_seq, want in (
-            ("gyrA_1 T86I", g1[:(86 - 1) * 3] + "ATT" + g1[(86 - 1) * 3 + 3:], g2, ("gyrA", "T86I", "gyrA_1_LR134511.1")),
-            ("gyrA_2 T86I", g1, g2[:(86 - 1) * 3] + "ATT" + g2[(86 - 1) * 3 + 3:], ("gyrA", "T86I", "gyrA_2_CP035927.1"))):
-        sample = ">" + "c1\n" + "ACGT" * 200 + g1_seq + "TTTT" * 50 + g2_seq + "ACGT" * 200 + "\n"
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=['campylobacter'])
+    wts = db.species_tables['campylobacter']
+    assert 'gyrA' in wts and 'gyrA@gyrA_2_CP035927.1' in wts
+    recs = read_fasta('pfdb/campylobacter/gyrA.fsa', is_path=True)
+    g1, g2 = (recs[0][1], recs[1][1])
+    assert g1[(86 - 1) * 3:(86 - 1) * 3 + 3] == 'ACA'
+    assert g2[(86 - 1) * 3:(86 - 1) * 3 + 3] == 'ACT'
+    for label, g1_seq, g2_seq, want in (('gyrA_1 T86I', g1[:(86 - 1) * 3] + 'ATT' + g1[(86 - 1) * 3 + 3:], g2, ('gyrA', 'T86I', 'gyrA_1_LR134511.1')), ('gyrA_2 T86I', g1, g2[:(86 - 1) * 3] + 'ATT' + g2[(86 - 1) * 3 + 3:], ('gyrA', 'T86I', 'gyrA_2_CP035927.1'))):
+        sample = '>' + 'c1\n' + 'ACGT' * 200 + g1_seq + 'TTTT' * 50 + g2_seq + 'ACGT' * 200 + '\n'
         gi = GenomeIndex(read_fasta(sample, is_path=False))
         muts, mapped, stats = detect_point_mutations(gi, db)
-        got = [(m["gene"], m["change"], m["gene_ref"]) for m in muts if m["change"] == "T86I"]
+        got = [(m['gene'], m['change'], m['gene_ref']) for m in muts if m['change'] == 'T86I']
         assert got == [want], (label, got)
-    # stats still count one biological gene, not two allele mappings
-    sample = ">" + "c1\n" + "ACGT" * 200 + g2 + "ACGT" * 200 + "\n"
+    sample = '>' + 'c1\n' + 'ACGT' * 200 + g2 + 'ACGT' * 200 + '\n'
     gi = GenomeIndex(read_fasta(sample, is_path=False))
     muts, mapped, stats = detect_point_mutations(gi, db)
-    assert stats["genes_distinct"] == 1, stats["genes_distinct"]
-
+    assert stats['genes_distinct'] == 1, stats['genes_distinct']
 
 def test_dedupe_mutations_unions_casing_variants_once():
     """Species tables overlap, and one table can spell the same value with a
@@ -1330,25 +1091,19 @@ def test_dedupe_mutations_unions_casing_variants_once():
     about how many classes one mutation touches. A casing-only variant is
     the same value: keep the first casing a reader saw, still append
     genuinely different values."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": 99.9,
-            "coverage_pct": 100.0, "phenotype": "Ciprofloxacin",
-            "drug_class": "quinolone", "mechanism": "DNA gyrase",
-            "pmids": "123", "notes": "DNA gyrase target", "species_ref": "ecoli"}
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'identity_pct': 99.9, 'coverage_pct': 100.0, 'phenotype': 'Ciprofloxacin', 'drug_class': 'quinolone', 'mechanism': 'DNA gyrase', 'pmids': '123', 'notes': 'DNA gyrase target', 'species_ref': 'ecoli'}
     variant = dict(base)
-    variant.update({"drug_class": "Quinolone", "phenotype": "ciprofloxacin",
-                    "mechanism": "dna gyrase", "notes": "dna gyrase target",
-                    "species_ref": "Ecoli"})
+    variant.update({'drug_class': 'Quinolone', 'phenotype': 'ciprofloxacin', 'mechanism': 'dna gyrase', 'notes': 'dna gyrase target', 'species_ref': 'Ecoli'})
     fresh = dict(base)
-    fresh.update({"phenotype": "Nalidixic acid", "drug_class": "Folate pathway"})
+    fresh.update({'phenotype': 'Nalidixic acid', 'drug_class': 'Folate pathway'})
     out = dedupe_mutations([base, variant, fresh])
     assert len(out) == 1, out
     r = out[0]
-    assert r["drug_class"] == "quinolone, Folate pathway", r["drug_class"]
-    assert r["phenotype"] == "Ciprofloxacin, Nalidixic acid", r["phenotype"]
-    assert r["mechanism"] == "DNA gyrase", r["mechanism"]
-    assert r["notes"] == "DNA gyrase target", r["notes"]
-    assert r["species_ref"] == "ecoli", r["species_ref"]
-
+    assert r['drug_class'] == 'quinolone, Folate pathway', r['drug_class']
+    assert r['phenotype'] == 'Ciprofloxacin, Nalidixic acid', r['phenotype']
+    assert r['mechanism'] == 'DNA gyrase', r['mechanism']
+    assert r['notes'] == 'DNA gyrase target', r['notes']
+    assert r['species_ref'] == 'ecoli', r['species_ref']
 
 def test_no_dead_point_early_exit_constants():
     """MIN_SPECIES_EXACT_IDENTITY / MIN_POINT_WT_COVERAGE were defined with a
@@ -1361,98 +1116,74 @@ def test_no_dead_point_early_exit_constants():
     return as tuning knobs that control nothing."""
     import inspect
     import pathoshield_engine as eng
-    for dead in ("MIN_SPECIES_EXACT_IDENTITY", "MIN_POINT_WT_COVERAGE"):
-        assert not hasattr(eng, dead), f"{dead} is back and still unwired"
-    doc = inspect.getdoc(eng.detect_point_mutations) or ""
-    assert "NO early exit" in doc, "no-early-exit rationale missing from the docstring"
-
+    for dead in ('MIN_SPECIES_EXACT_IDENTITY', 'MIN_POINT_WT_COVERAGE'):
+        assert not hasattr(eng, dead), f'{dead} is back and still unwired'
+    doc = inspect.getdoc(eng.detect_point_mutations) or ''
+    assert 'NO early exit' in doc, 'no-early-exit rationale missing from the docstring'
 
 def test_by_class_merges_casing():
     """The same drug in two casings is one drug in the by-class summary."""
-    hits = [{"call": "detected", "gene": "gyrA", "phenotype": "Ciprofloxacin", "drug_class": "quinolone"},
-            {"call": "detected", "gene": "parC", "phenotype": "ciprofloxacin", "drug_class": "quinolone"}]
+    hits = [{'call': 'detected', 'gene': 'gyrA', 'phenotype': 'Ciprofloxacin', 'drug_class': 'quinolone'}, {'call': 'detected', 'gene': 'parC', 'phenotype': 'ciprofloxacin', 'drug_class': 'quinolone'}]
     rep = interpret(hits, [])
-    line = [l for l in rep["by_class"] if l["drug_class"] == "quinolone"][0]
-    assert line["drugs"] == ["Ciprofloxacin"], line["drugs"]
+    line = [l for l in rep['by_class'] if l['drug_class'] == 'quinolone'][0]
+    assert line['drugs'] == ['Ciprofloxacin'], line['drugs']
 
 def test_by_class_splits_multiclass_string():
     """A Class column like 'Macrolide, Lincosamide, Streptogramin B' is three
     real classes: the hit is bucketed under EACH, never under the joined string."""
-    hits = [{"call": "detected", "gene": "ermB", "phenotype": "Erythromycin",
-             "drug_class": "Macrolide, Lincosamide, Streptogramin B"},
-            {"call": "detected", "gene": "mefA", "phenotype": "Azithromycin",
-             "drug_class": "Macrolide"}]
+    hits = [{'call': 'detected', 'gene': 'ermB', 'phenotype': 'Erythromycin', 'drug_class': 'Macrolide, Lincosamide, Streptogramin B'}, {'call': 'detected', 'gene': 'mefA', 'phenotype': 'Azithromycin', 'drug_class': 'Macrolide'}]
     rep = interpret(hits, [])
-    names = sorted(l["drug_class"] for l in rep["by_class"])
-    assert names == ["Lincosamide", "Macrolide", "Streptogramin B"], names
-    mac = [l for l in rep["by_class"] if l["drug_class"] == "Macrolide"][0]
-    assert sorted(mac["genes"]) == ["ermB", "mefA"], mac["genes"]
+    names = sorted((l['drug_class'] for l in rep['by_class']))
+    assert names == ['Lincosamide', 'Macrolide', 'Streptogramin B'], names
+    mac = [l for l in rep['by_class'] if l['drug_class'] == 'Macrolide'][0]
+    assert sorted(mac['genes']) == ['ermB', 'mefA'], mac['genes']
 
 def test_by_class_merges_class_casing():
     """'Aminoglycoside' (table casing) and 'aminoglycoside' (file-name fallback)
     are one class in the by-class summary; the first casing seen is the display name."""
-    hits = [{"call": "detected", "gene": "aadA", "phenotype": "Streptomycin",
-             "drug_class": "Aminoglycoside"},
-            {"call": "detected", "gene": "aph", "phenotype": "Kanamycin",
-             "drug_class": "aminoglycoside"}]
+    hits = [{'call': 'detected', 'gene': 'aadA', 'phenotype': 'Streptomycin', 'drug_class': 'Aminoglycoside'}, {'call': 'detected', 'gene': 'aph', 'phenotype': 'Kanamycin', 'drug_class': 'aminoglycoside'}]
     rep = interpret(hits, [])
-    names = [l["drug_class"] for l in rep["by_class"]]
-    assert names == ["Aminoglycoside"], names
-    assert rep["by_class"][0]["genes"] == ["aadA", "aph"], rep["by_class"]
-
+    names = [l['drug_class'] for l in rep['by_class']]
+    assert names == ['Aminoglycoside'], names
+    assert rep['by_class'][0]['genes'] == ['aadA', 'aph'], rep['by_class']
 
 def test_read_fasta_header_description_not_glued():
-    # the whitespace-stripped line used to glue the id and description into
-    # ">contig_1Escherichiacoliplasmid"; the name must stay "contig_1"
-    recs = read_fasta(">contig_1 Escherichia coli plasmid\n" + "ACGT" * 20, is_path=False)
-    assert [n for n, _ in recs] == ["contig_1"], recs
-    recs = read_fasta(">plasmid pNDM-JN02\n" + "ACGT" * 20, is_path=False)
-    assert [n for n, _ in recs] == ["plasmid"], recs
-
+    recs = read_fasta('>contig_1 Escherichia coli plasmid\n' + 'ACGT' * 20, is_path=False)
+    assert [n for n, _ in recs] == ['contig_1'], recs
+    recs = read_fasta('>plasmid pNDM-JN02\n' + 'ACGT' * 20, is_path=False)
+    assert [n for n, _ in recs] == ['plasmid'], recs
 
 def test_read_fasta_duplicate_names_still_unique_and_cheap():
-    text = "".join(">dup\nACGT\n" for _ in range(3)) + ">only\nACGT\n"
+    text = ''.join(('>dup\nACGT\n' for _ in range(3))) + '>only\nACGT\n'
     names = [n for n, _ in read_fasta(text, is_path=False)]
-    assert names == ["dup", "dup.2", "dup.3", "only"], names
-
-
+    assert names == ['dup', 'dup.2', 'dup.3', 'only'], names
 
 def test_is_critical_vanhax():
-    # the bundled CGE table stores the whole vanA operon as its merged VanHAX
-    # record; without this, the vanA plasmid example lost its CRITICAL badge
-    assert is_critical("VanHAX")
-    assert is_critical("vanhax")
-    assert is_critical("vanA")
-    assert not is_critical("vanC")
-
-
+    assert is_critical('VanHAX')
+    assert is_critical('vanhax')
+    assert is_critical('vanA')
+    assert not is_critical('vanC')
 
 def test_canonical_kmers_strand_invariant():
-    # a canonical k-mer key must be identical for a sequence and its reverse
-    # complement; the old pairing mixed two different windows per key
     import numpy as np
     from pathoshield_engine import allele_kmers, revcomp
     rng = np.random.default_rng(42)
-    seq = "".join(rng.choice(list("ACGT"), size=400))
+    seq = ''.join(rng.choice(list('ACGT'), size=400))
     a = np.sort(allele_kmers(seq))
     b = np.sort(allele_kmers(revcomp(seq)))
     assert a.size > 0 and np.array_equal(a, b), (a.size, b.size)
 
 def test_genome_index_finds_every_kmer_both_strands():
-    # every valid seed of an allele must hit a genome built from that allele,
-    # on the plus strand and on a revcomp'd genome
     import numpy as np
     from pathoshield_engine import GenomeIndex, allele_kmers, revcomp
     rng = np.random.default_rng(7)
-    seq = "".join(rng.choice(list("ACGT"), size=300))
+    seq = ''.join(rng.choice(list('ACGT'), size=300))
     for contig_seq in (seq, revcomp(seq)):
-        gi = GenomeIndex([("c1", contig_seq)])
+        gi = GenomeIndex([('c1', contig_seq)])
         q = allele_kmers(seq)
         idx, pos, cidx = gi.lookup(q)
         assert len(idx) == len(q), (contig_seq[:12], len(idx), len(q))
-        assert cidx.min() == 0 and pos.min() >= 0 and pos.max() <= len(seq) - 15
-
-
+        assert cidx.min() == 0 and pos.min() >= 0 and (pos.max() <= len(seq) - 15)
 
 def test_lookup_returns_all_copies_of_a_key():
     """A k-mer present on two contigs must yield TWO lookup entries, one per
@@ -1462,24 +1193,19 @@ def test_lookup_returns_all_copies_of_a_key():
     import numpy as np
     from pathoshield_engine import GenomeIndex, allele_kmers
     rng = np.random.default_rng(11)
-    flank = "".join(rng.choice(list("ACGT"), size=30))
-    w = "".join(rng.choice(list("ACGT"), size=15))
+    flank = ''.join(rng.choice(list('ACGT'), size=30))
+    w = ''.join(rng.choice(list('ACGT'), size=15))
     h = int(allele_kmers(w)[0])
-    gi = GenomeIndex([("a", flank + w), ("b", flank + w)])
+    gi = GenomeIndex([('a', flank + w), ('b', flank + w)])
     idx, pos, cidx = gi.lookup(np.array([h], dtype=np.uint64))
     assert len(idx) == 2, (len(idx), pos, cidx)
-    assert set(int(x) for x in pos) == {30}, pos
-    assert set(int(x) for x in cidx) == {0, 1}, cidx
-
+    assert set((int(x) for x in pos)) == {30}, pos
+    assert set((int(x) for x in cidx)) == {0, 1}, cidx
 
 def test_read_fasta_digit_only_record_dropped():
-    # a header whose only "sequence" is digits/gap chars joins to an empty
-    # string: it must be dropped (not committed as a 0-bp contig) and must not
-    # burn its clean base name for the record that follows
     from pathoshield_engine import read_fasta
-    seqs = read_fasta(">a\n12345\n---\n>b\nACGTACGTAA\n>c\nGGTTAACC\n", is_path=False)
-    assert [n for n, _ in seqs] == ["b", "c"], seqs
-
+    seqs = read_fasta('>a\n12345\n---\n>b\nACGTACGTAA\n>c\nGGTTAACC\n', is_path=False)
+    assert [n for n, _ in seqs] == ['b', 'c'], seqs
 
 def test_point_codon_across_alignment_gap_rejected():
     """A wild-type codon that maps across an alignment gap (an indel inside the
@@ -1488,24 +1214,16 @@ def test_point_codon_across_alignment_gap_rejected():
     phantom resistance call. The codon now counts as unreadable."""
     import types, random
     random.seed(7)
-    wt = "ATGTAT" + "".join(random.choice("ACGT") for _ in range(234))
-    seg = wt[:4] + "GCA" + wt[4:]          # 3-base insertion inside codon 2
-    mut = {"gene": "gA", "acc": "gA_X1", "codon": 2, "ref_aa": "Y",
-           "res_aa": "C", "res_list": ["C"], "class": "quinolone",
-           "phenotype": "ciprofloxacin", "pmids": "1", "notes": "n"}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gA": wt}},
-        mutation_tables={"test_species": [mut]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    res, mapped, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
+    wt = 'ATGTAT' + ''.join((random.choice('ACGT') for _ in range(234)))
+    seg = wt[:4] + 'GCA' + wt[4:]
+    mut = {'gene': 'gA', 'acc': 'gA_X1', 'codon': 2, 'ref_aa': 'Y', 'res_aa': 'C', 'res_list': ['C'], 'class': 'quinolone', 'phenotype': 'ciprofloxacin', 'pmids': '1', 'notes': 'n'}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gA': wt}}, mutation_tables={'test_species': [mut]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('c1', seg)]), refdb)
     assert res == [], res
-    assert stats["codons_outside_alignment"] == 1, stats
-    assert len(mapped) == 1 and mapped[0]["gene"] == "gA", mapped
-    # control: the same wild type without the indel still reads wildtype
-    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
-    assert res2 == [] and stats2["codons_read_wildtype"] == 1, (res2, stats2)
+    assert stats['codons_outside_alignment'] == 1, stats
+    assert len(mapped) == 1 and mapped[0]['gene'] == 'gA', mapped
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([('c1', wt)]), refdb)
+    assert res2 == [] and stats2['codons_read_wildtype'] == 1, (res2, stats2)
 
 def test_nuc_row_point_mutation_called():
     """NUC-type PointFinder rows (single-base substitutions such as the MTB
@@ -1515,38 +1233,28 @@ def test_nuc_row_point_mutation_called():
     as the codon path."""
     import types, random
     random.seed(5)
-    wt = "".join(random.choice("ACGT") for _ in range(400))
-    pos = 201                       # 1-based gene position
+    wt = ''.join((random.choice('ACGT') for _ in range(400)))
+    pos = 201
     ref_nuc = wt[pos - 1]
-    res_nuc = "ACGT"[("ACGT".index(ref_nuc) + 1) % 4]
-    mut = {"gene": "gN", "acc": "gN_X1", "type": "NUC", "codon": pos,
-           "ref_nuc": ref_nuc, "res_nucs": [res_nuc], "class": "aminoglycoside",
-           "phenotype": "amikacin", "pmids": "9", "mechanism": "", "notes": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gN": wt}},
-        mutation_tables={"test_species": [mut]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    res_nuc = 'ACGT'[('ACGT'.index(ref_nuc) + 1) % 4]
+    mut = {'gene': 'gN', 'acc': 'gN_X1', 'type': 'NUC', 'codon': pos, 'ref_nuc': ref_nuc, 'res_nucs': [res_nuc], 'class': 'aminoglycoside', 'phenotype': 'amikacin', 'pmids': '9', 'mechanism': '', 'notes': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gN': wt}}, mutation_tables={'test_species': [mut]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
     seg = wt[:pos - 1] + res_nuc + wt[pos:]
-    res, mapped, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
-    assert len(res) == 1 and res[0]["change"] == f"{ref_nuc}{pos}{res_nuc}", res
-    assert res[0]["codon"] == pos and res[0]["call"] == "detected", res
-    assert res[0]["codon_end"] - res[0]["codon_start"] == 1, res
-    assert res[0]["drug_class"] == "aminoglycoside" and res[0]["phenotype"] == "amikacin", res
-    assert stats["nucs_read_wildtype"] == 0 and stats["codons_read_wildtype"] == 0, stats
-    # control: the wild-type base reads wild-type, no call
-    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
-    assert res2 == [] and stats2["nucs_read_wildtype"] == 1, (res2, stats2)
-    # ambiguity at the position is counted, never guessed
-    seg_amb = wt[:pos - 1] + "N" + wt[pos:]
-    res3, _, stats3 = detect_point_mutations(GenomeIndex([("c1", seg_amb)]), refdb)
-    assert res3 == [] and stats3["nucs_with_ambiguity"] == 1, (res3, stats3)
-
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('c1', seg)]), refdb)
+    assert len(res) == 1 and res[0]['change'] == f'{ref_nuc}{pos}{res_nuc}', res
+    assert res[0]['codon'] == pos and res[0]['call'] == 'detected', res
+    assert res[0]['codon_end'] - res[0]['codon_start'] == 1, res
+    assert res[0]['drug_class'] == 'aminoglycoside' and res[0]['phenotype'] == 'amikacin', res
+    assert stats['nucs_read_wildtype'] == 0 and stats['codons_read_wildtype'] == 0, stats
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([('c1', wt)]), refdb)
+    assert res2 == [] and stats2['nucs_read_wildtype'] == 1, (res2, stats2)
+    seg_amb = wt[:pos - 1] + 'N' + wt[pos:]
+    res3, _, stats3 = detect_point_mutations(GenomeIndex([('c1', seg_amb)]), refdb)
+    assert res3 == [] and stats3['nucs_with_ambiguity'] == 1, (res3, stats3)
 
 def test_pointfinder_aa_malformed_position_skipped_not_salvaged():
     """flaw 503 regression: the AA-row position parse salvaged the FIRST digit
-    run out of whatever Codon_pos held (re.search(r"-?\d+")), so a malformed
+    run out of whatever Codon_pos held (re.search(r"-?\\d+")), so a malformed
     cell loaded as a WRONG position instead of being rejected: "1.5" loaded as
     codon 1 and could FIRE a resistance call at codon 1, "1e3" likewise, while
     a blank, "abc" or "0" cell loaded as the codon-0 dead row the scan then
@@ -1555,35 +1263,33 @@ def test_pointfinder_aa_malformed_position_skipped_not_salvaged():
     anything else skips and counts in pf_rows_skipped like the NUC branch."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\t\tS\t1.5\tgyrA_1_X1\tF\tAminoglycoside\tres\t1\tx\t\n")   # float salvage
-            fh.write("AA\t\tS\t1e3\tgyrA_1_X1\tF\tAminoglycoside\tres\t2\tx\t\n")   # sci salvage
-            fh.write("AA\t\tS\tabc\tgyrA_1_X1\tF\tAminoglycoside\tres\t3\tx\t\n")   # no digits
-            fh.write("AA\t\tS\t\tgyrA_1_X1\tF\tAminoglycoside\tres\t4\tx\t\n")      # blank
-            fh.write("AA\t\tS\t0\tgyrA_1_X1\tF\tAminoglycoside\tres\t5\tx\t\n")     # zero
-            fh.write("AA\t\tS\t  5 \tgyrA_1_X1\tF\tAminoglycoside\tres\t6\tx\t\n")  # clean, padded
-            fh.write("AA\t\tS\t5\t#gyrA_1_X1\tF\tAminoglycoside\tres\t7\tx\t\n")    # extended acc
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_1_X1\n" + "ACGT" * 75 + "\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    muts = r.mutation_tables["testsp"]
-    codons = sorted(m["codon"] for m in muts)
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\t\tS\t1.5\tgyrA_1_X1\tF\tAminoglycoside\tres\t1\tx\t\n')
+            fh.write('AA\t\tS\t1e3\tgyrA_1_X1\tF\tAminoglycoside\tres\t2\tx\t\n')
+            fh.write('AA\t\tS\tabc\tgyrA_1_X1\tF\tAminoglycoside\tres\t3\tx\t\n')
+            fh.write('AA\t\tS\t\tgyrA_1_X1\tF\tAminoglycoside\tres\t4\tx\t\n')
+            fh.write('AA\t\tS\t0\tgyrA_1_X1\tF\tAminoglycoside\tres\t5\tx\t\n')
+            fh.write('AA\t\tS\t  5 \tgyrA_1_X1\tF\tAminoglycoside\tres\t6\tx\t\n')
+            fh.write('AA\t\tS\t5\t#gyrA_1_X1\tF\tAminoglycoside\tres\t7\tx\t\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_1_X1\n' + 'ACGT' * 75 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    codons = sorted((m['codon'] for m in muts))
     assert codons == [5, 5], codons
-    assert all(m["codon"] != 0 for m in muts), muts
+    assert all((m['codon'] != 0 for m in muts)), muts
     assert r.pf_rows_skipped == 5, r.pf_rows_skipped
-    # the extended-annotation '#' accession still loads (flaw's own fix)
-    assert any(m.get("acc") == "#gyrA_1_X1" for m in muts), muts
-
+    assert any((m.get('acc') == '#gyrA_1_X1' for m in muts)), muts
 
 def test_nuc_loader_loads_single_base_rows_skips_rest():
     """NUC rows load as clean single-base substitutions at a positive gene
@@ -1592,59 +1298,46 @@ def test_nuc_loader_loads_single_base_rows_skips_rest():
     pf_rows_skipped."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("NUC\tA\tA\t1401\trrs_1_CP054014.1\tG\tAminoglycoside\tres\t5\tx\t\n")
-            fh.write("NUC\tA\tA\t1402\trrs_1_CP054014.1\tA,T\tAminoglycoside\tres\t6\tx\t\n")
-            fh.write("NUC\tins\tins\t139\tsomeGene_1_X\tG\tAminoglycoside\tres\t7\tx\t\n")
-            fh.write("NUC\tA\tA\t269-312\tkasA_1_X\tT\tMacrolide\tres\t8\tx\t\n")
-            fh.write("NUC\tA\tA\t1401\trrs_1_CP054014.1\tAC\tAminoglycoside\tres\t9\tx\t\n")
-            fh.write("AA\tS\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    muts = r.mutation_tables["testsp"]
-    nucs = [m for m in muts if m.get("type") == "NUC"]
-    assert {(m["gene"], m["codon"], tuple(m["res_nucs"])) for m in nucs} == {
-        ("rrs", 1401, ("G",)), ("rrs", 1402, ("A", "T")), ("someGene", 139, ("G",))}, nucs
-    assert any(m.get("type") == "AA" and (m["gene"], m["codon"]) == ("gyrA", 87) for m in muts), muts
-    assert any(m.get("ins") and m["codon"] == 139 for m in nucs), nucs
-    # the 269-312 range and the two-base res cell stay skipped; the clean
-    # ins row loads since flaw 482
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1401\trrs_1_CP054014.1\tG\tAminoglycoside\tres\t5\tx\t\n')
+            fh.write('NUC\tA\tA\t1402\trrs_1_CP054014.1\tA,T\tAminoglycoside\tres\t6\tx\t\n')
+            fh.write('NUC\tins\tins\t139\tsomeGene_1_X\tG\tAminoglycoside\tres\t7\tx\t\n')
+            fh.write('NUC\tA\tA\t269-312\tkasA_1_X\tT\tMacrolide\tres\t8\tx\t\n')
+            fh.write('NUC\tA\tA\t1401\trrs_1_CP054014.1\tAC\tAminoglycoside\tres\t9\tx\t\n')
+            fh.write('AA\tS\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    nucs = [m for m in muts if m.get('type') == 'NUC']
+    assert {(m['gene'], m['codon'], tuple(m['res_nucs'])) for m in nucs} == {('rrs', 1401, ('G',)), ('rrs', 1402, ('A', 'T')), ('someGene', 139, ('G',))}, nucs
+    assert any((m.get('type') == 'AA' and (m['gene'], m['codon']) == ('gyrA', 87) for m in muts)), muts
+    assert any((m.get('ins') and m['codon'] == 139 for m in nucs)), nucs
     assert r.pf_rows_skipped == 2, r.pf_rows_skipped
-
 
 def test_dedupe_mutations_keeps_best_locus_fields():
     """The same (gene, codon, change) firing at two loci collapsed to whichever
     row came FIRST: the merged row showed the worse copy's identity and
     coordinates while the better-aligned copy's evidence was dropped."""
-    base = {"gene": "gyrA", "codon": 83, "change": "S83L", "species_ref": "E. coli",
-            "phenotype": "quinolone resistant", "drug_class": "quinolone",
-            "mechanism": "", "pmids": ""}
-    worse = {**base, "gene_ref": "gyrA_wt", "identity_pct": 91.0, "coverage_pct": 100.0,
-             "contig": "c1", "start": 100, "end": 1000, "codon_start": 247, "codon_end": 250,
-             "strand": "+"}
-    better = {**base, "species_ref": "K. pneumoniae", "gene_ref": "gyrA_1_AB000000",
-              "identity_pct": 99.4, "coverage_pct": 100.0,
-              "contig": "c2", "start": 5000, "end": 5900, "codon_start": 5247,
-              "codon_end": 5250, "strand": "-"}
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'species_ref': 'E. coli', 'phenotype': 'quinolone resistant', 'drug_class': 'quinolone', 'mechanism': '', 'pmids': ''}
+    worse = {**base, 'gene_ref': 'gyrA_wt', 'identity_pct': 91.0, 'coverage_pct': 100.0, 'contig': 'c1', 'start': 100, 'end': 1000, 'codon_start': 247, 'codon_end': 250, 'strand': '+'}
+    better = {**base, 'species_ref': 'K. pneumoniae', 'gene_ref': 'gyrA_1_AB000000', 'identity_pct': 99.4, 'coverage_pct': 100.0, 'contig': 'c2', 'start': 5000, 'end': 5900, 'codon_start': 5247, 'codon_end': 5250, 'strand': '-'}
     kept = dedupe_mutations([worse, better])
     assert len(kept) == 1
     m = kept[0]
-    assert m["identity_pct"] == 99.4 and m["contig"] == "c2" and m["start"] == 5000
-    assert m["codon_start"] == 5247 and m["strand"] == "-" and m["gene_ref"] == "gyrA_1_AB000000"
-    # metadata still unions from BOTH occurrences
-    assert "K. pneumoniae" in m["species_ref"] and "E. coli" in m["species_ref"]
-    # and the merge stays stable when the better row comes first: no field flip
+    assert m['identity_pct'] == 99.4 and m['contig'] == 'c2' and (m['start'] == 5000)
+    assert m['codon_start'] == 5247 and m['strand'] == '-' and (m['gene_ref'] == 'gyrA_1_AB000000')
+    assert 'K. pneumoniae' in m['species_ref'] and 'E. coli' in m['species_ref']
     kept2 = dedupe_mutations([better, worse])
-    assert kept2[0]["identity_pct"] == 99.4 and kept2[0]["contig"] == "c2"
+    assert kept2[0]['identity_pct'] == 99.4 and kept2[0]['contig'] == 'c2'
 
 def test_point_mutant_copy_beside_wildtype_still_called():
     """A second copy of the same wild-type gene carrying the mutation used to be
@@ -1654,45 +1347,30 @@ def test_point_mutant_copy_beside_wildtype_still_called():
     row and its own readout."""
     import types, random
     random.seed(11)
-    wt = "".join(random.choice("ACGT") for _ in range(297))
-    wt = wt[:246] + "TCT" + wt[249:]          # codon 83 = TCT = Ser
-    mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
-    mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
-               "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
-               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n",
-               "mechanism": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt}},
-        mutation_tables={"test_species": [mut_row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    wt = ''.join((random.choice('ACGT') for _ in range(297)))
+    wt = wt[:246] + 'TCT' + wt[249:]
+    mut = wt[:246] + 'TTA' + wt[249:]
+    mut_row = {'gene': 'gyrA', 'acc': 'gyrA_ACC1', 'codon': 83, 'ref_aa': 'S', 'res_aa': 'L', 'res_list': ['L', 'I'], 'class': 'quinolone', 'phenotype': 'ciprofloxacin', 'pmids': '123', 'notes': 'n', 'mechanism': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt}}, mutation_tables={'test_species': [mut_row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
 
     def rc(s):
-        return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
-
-    contig_minus = "TTGCA" * 40 + rc(mut) + "GGTCA" * 40   # mutant copy, minus strand
-    contig_plus = "ACCGT" * 30 + wt + "TTAAC" * 30         # perfect wild-type copy
-    res, mapped, stats = detect_point_mutations(
-        GenomeIndex([("minus_gen", contig_minus), ("plus_gen", contig_plus)]), refdb)
-    # both loci listed, the mutant one below species-exact identity
+        return s.translate(str.maketrans('ACGT', 'TGCA'))[::-1]
+    contig_minus = 'TTGCA' * 40 + rc(mut) + 'GGTCA' * 40
+    contig_plus = 'ACCGT' * 30 + wt + 'TTAAC' * 30
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('minus_gen', contig_minus), ('plus_gen', contig_plus)]), refdb)
     assert len(mapped) == 2, mapped
-    by_contig = {m["contig"]: m for m in mapped}
-    assert "minus_gen" in by_contig and "plus_gen" in by_contig, mapped
-    assert by_contig["plus_gen"]["identity_pct"] == 100.0, mapped
-    assert by_contig["minus_gen"]["identity_pct"] < 100.0, mapped
-    # the mutant codon is read at the second locus, not swallowed
+    by_contig = {m['contig']: m for m in mapped}
+    assert 'minus_gen' in by_contig and 'plus_gen' in by_contig, mapped
+    assert by_contig['plus_gen']['identity_pct'] == 100.0, mapped
+    assert by_contig['minus_gen']['identity_pct'] < 100.0, mapped
     assert len(res) == 1, res
     h = res[0]
-    assert h["change"] == "S83L" and h["contig"] == "minus_gen", h
-    # the stored codon coords read the mutant codon on the forward contig
-    fwd = contig_minus[h["codon_start"]:h["codon_end"]]
-    assert rc(fwd) == "TTA", (fwd, rc(fwd))
-    assert h["codon_end"] - h["codon_start"] == 3, h
-    assert stats["codons_read_wildtype"] == 1, stats  # the wild-type copy read as wt
-    # control: wild-type-only genome stays silent
-    res2, mapped2, _ = detect_point_mutations(
-        GenomeIndex([("c1", "ACCGT" * 30 + wt + "TTAAC" * 30)]), refdb)
+    assert h['change'] == 'S83L' and h['contig'] == 'minus_gen', h
+    fwd = contig_minus[h['codon_start']:h['codon_end']]
+    assert rc(fwd) == 'TTA', (fwd, rc(fwd))
+    assert h['codon_end'] - h['codon_start'] == 3, h
+    assert stats['codons_read_wildtype'] == 1, stats
+    res2, mapped2, _ = detect_point_mutations(GenomeIndex([('c1', 'ACCGT' * 30 + wt + 'TTAAC' * 30)]), refdb)
     assert res2 == [] and len(mapped2) == 1, (res2, mapped2)
 
 def test_point_copies_in_one_cluster_both_called():
@@ -1705,35 +1383,24 @@ def test_point_copies_in_one_cluster_both_called():
     calls."""
     import types, random
     random.seed(12)
-    wt = "".join(random.choice("ACGT") for _ in range(297))
-    wt = wt[:246] + "TCT" + wt[249:]          # codon 83 = TCT = Ser
-    mut = wt[:246] + "TTA" + wt[249:]         # S83L, in res_list
-    mut_row = {"gene": "gyrA", "acc": "gyrA_ACC1", "codon": 83, "ref_aa": "S",
-               "res_aa": "L", "res_list": ["L", "I"], "class": "quinolone",
-               "phenotype": "ciprofloxacin", "pmids": "123", "notes": "n",
-               "mechanism": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt}},
-        mutation_tables={"test_species": [mut_row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    junk = "".join(random.choice("ACGT") for _ in range(300))
+    wt = ''.join((random.choice('ACGT') for _ in range(297)))
+    wt = wt[:246] + 'TCT' + wt[249:]
+    mut = wt[:246] + 'TTA' + wt[249:]
+    mut_row = {'gene': 'gyrA', 'acc': 'gyrA_ACC1', 'codon': 83, 'ref_aa': 'S', 'res_aa': 'L', 'res_list': ['L', 'I'], 'class': 'quinolone', 'phenotype': 'ciprofloxacin', 'pmids': '123', 'notes': 'n', 'mechanism': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt}}, mutation_tables={'test_species': [mut_row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    junk = ''.join((random.choice('ACGT') for _ in range(300)))
     contig = junk + wt + junk + mut + junk
-    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('g1', contig)]), refdb)
     assert len(mapped) == 2, mapped
-    spans = sorted((m["start"], m["end"]) for m in mapped)
+    spans = sorted(((m['start'], m['end']) for m in mapped))
     assert spans[0][1] - spans[0][0] == len(wt), mapped
     assert spans[1][1] - spans[1][0] == len(mut), mapped
     assert len(res) == 1, res
     h = res[0]
-    assert h["change"] == "S83L" and h["contig"] == "g1", h
-    assert contig[h["codon_start"]:h["codon_end"]] == "TTA", h
-    assert stats["codons_read_wildtype"] == 1, stats
-    # control: the same distance with only wild-type copies stays silent and
-    # still maps both copies (no phantom extra calls from the realign loop)
-    res2, mapped2, _ = detect_point_mutations(
-        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)
+    assert h['change'] == 'S83L' and h['contig'] == 'g1', h
+    assert contig[h['codon_start']:h['codon_end']] == 'TTA', h
+    assert stats['codons_read_wildtype'] == 1, stats
+    res2, mapped2, _ = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk + wt + junk)]), refdb)
     assert res2 == [] and len(mapped2) == 2, (res2, mapped2)
 
 def test_point_stats_distinguish_genes_from_copies():
@@ -1744,30 +1411,16 @@ def test_point_stats_distinguish_genes_from_copies():
     surfaces copies vs genes separately when they differ."""
     import types, random
     random.seed(15)
-    wt = "".join(random.choice("ACGT") for _ in range(297))
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt}},
-        mutation_tables={"test_species": []},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    junk = "".join(random.choice("ACGT") for _ in range(300))
-    single = detect_point_mutations(GenomeIndex([("g1", junk + wt + junk)]), refdb)[2]
-    assert single["genes_mapped"] == 1 and single["genes_distinct"] == 1, single
-    twice = detect_point_mutations(
-        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)[2]
-    assert twice["genes_mapped"] == 2 and twice["genes_distinct"] == 1, twice
-    # a second gene is a second gene, not a copy
-    refdb2 = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt, "parC": wt}},
-        mutation_tables={"test_species": []},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 2}, pf_rows_without_wt={"test_species": 0})
-    two_genes = detect_point_mutations(
-        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb2)[2]
-    # 2 genes x 2 copies each = 4 loci, still 2 distinct genes
-    assert two_genes["genes_mapped"] == 4 and two_genes["genes_distinct"] == 2, two_genes
+    wt = ''.join((random.choice('ACGT') for _ in range(297)))
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt}}, mutation_tables={'test_species': []}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    junk = ''.join((random.choice('ACGT') for _ in range(300)))
+    single = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk)]), refdb)[2]
+    assert single['genes_mapped'] == 1 and single['genes_distinct'] == 1, single
+    twice = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk + wt + junk)]), refdb)[2]
+    assert twice['genes_mapped'] == 2 and twice['genes_distinct'] == 1, twice
+    refdb2 = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt, 'parC': wt}}, mutation_tables={'test_species': []}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 2}, pf_rows_without_wt={'test_species': 0})
+    two_genes = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk + wt + junk)]), refdb2)[2]
+    assert two_genes['genes_mapped'] == 4 and two_genes['genes_distinct'] == 2, two_genes
 
 def test_tandem_copy_array_never_lost_to_span_filter():
     """Several copies of the same gene inside ONE merged seed cluster (a tandem
@@ -1781,27 +1434,20 @@ def test_tandem_copy_array_never_lost_to_span_filter():
     the first fix)."""
     import types, random
     random.seed(31)
-    wt = "".join(random.choice("ACGT") for _ in range(297))
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt}},
-        mutation_tables={"test_species": []},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    junk = "".join(random.choice("ACGT") for _ in range(300))
-    contig = junk + "".join(wt + junk for _ in range(10))
-    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
-    assert stats["genes_mapped"] == 10, stats
-    assert stats["genes_distinct"] == 1, stats
-    assert stats["wide_clusters_split"] == 1, stats
-    spans = sorted((m["start"], m["end"]) for m in mapped)
-    assert spans[0][1] - spans[0][0] == len(wt), spans   # full copies, no slivers
-    # baseline regression: one and two copies map exactly, no split needed
-    one = detect_point_mutations(GenomeIndex([("g1", junk + wt + junk)]), refdb)[2]
-    assert one["genes_mapped"] == 1 and one["wide_clusters_split"] == 0, one
-    two = detect_point_mutations(
-        GenomeIndex([("g1", junk + wt + junk + wt + junk)]), refdb)[2]
-    assert two["genes_mapped"] == 2, two
+    wt = ''.join((random.choice('ACGT') for _ in range(297)))
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt}}, mutation_tables={'test_species': []}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    junk = ''.join((random.choice('ACGT') for _ in range(300)))
+    contig = junk + ''.join((wt + junk for _ in range(10)))
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('g1', contig)]), refdb)
+    assert stats['genes_mapped'] == 10, stats
+    assert stats['genes_distinct'] == 1, stats
+    assert stats['wide_clusters_split'] == 1, stats
+    spans = sorted(((m['start'], m['end']) for m in mapped))
+    assert spans[0][1] - spans[0][0] == len(wt), spans
+    one = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk)]), refdb)[2]
+    assert one['genes_mapped'] == 1 and one['wide_clusters_split'] == 0, one
+    two = detect_point_mutations(GenomeIndex([('g1', junk + wt + junk + wt + junk)]), refdb)[2]
+    assert two['genes_mapped'] == 2, two
 
 def test_direct_tandem_copies_never_lost_to_span_filter():
     """Direct tandem copies (an IS26 amplification) sit closer together than
@@ -1814,37 +1460,30 @@ def test_direct_tandem_copies_never_lost_to_span_filter():
     import types, random, os, tempfile
     from pathoshield_engine import MAX_CLUSTER_COPIES
     random.seed(51)
-    wt = "".join(random.choice("ACGT") for _ in range(297))
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gyrA": wt}},
-        mutation_tables={"test_species": []},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    contig = "".join(wt for _ in range(10))
-    res, mapped, stats = detect_point_mutations(GenomeIndex([("g1", contig)]), refdb)
-    assert stats["tandem_arrays_accepted"] == 1, stats
-    assert stats["genes_mapped"] == MAX_CLUSTER_COPIES, stats
-    assert stats["copies_capped"] == 1, stats
-    spans = sorted((m["start"], m["end"]) for m in mapped)
-    assert spans[0][1] - spans[0][0] == len(wt), spans   # full copies, no slivers
-    # sparse junk at the same span stays dropped by the span filter
-    junk = "".join(random.choice("ACGT") for _ in range(4000))
-    jres, jmap, jstats = detect_point_mutations(GenomeIndex([("g1", junk)]), refdb)
-    assert jstats["genes_mapped"] == 0 and jstats["tandem_arrays_accepted"] == 0, jstats
-    # allele scan: same shape
+    wt = ''.join((random.choice('ACGT') for _ in range(297)))
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gyrA': wt}}, mutation_tables={'test_species': []}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    contig = ''.join((wt for _ in range(10)))
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('g1', contig)]), refdb)
+    assert stats['tandem_arrays_accepted'] == 1, stats
+    assert stats['genes_mapped'] == MAX_CLUSTER_COPIES, stats
+    assert stats['copies_capped'] == 1, stats
+    spans = sorted(((m['start'], m['end']) for m in mapped))
+    assert spans[0][1] - spans[0][0] == len(wt), spans
+    junk = ''.join((random.choice('ACGT') for _ in range(4000)))
+    jres, jmap, jstats = detect_point_mutations(GenomeIndex([('g1', junk)]), refdb)
+    assert jstats['genes_mapped'] == 0 and jstats['tandem_arrays_accepted'] == 0, jstats
     allele_seq = wt * 3
     with tempfile.TemporaryDirectory() as td:
-        rd = os.path.join(td, "refdb"); os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(rd, "testclass.fsa"), "w") as fh:
-            fh.write(">test_allele_1 | testgene\n" + allele_seq + "\n")
-        hits, astats = detect_alleles(GenomeIndex([("g1", "".join(allele_seq for _ in range(10)))]),
-                                      ReferenceDB(refdb_dir=rd))
-        assert astats["tandem_arrays_accepted"] == 1, astats
+        rd = os.path.join(td, 'refdb')
+        os.makedirs(rd)
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(rd, 'testclass.fsa'), 'w') as fh:
+            fh.write('>test_allele_1 | testgene\n' + allele_seq + '\n')
+        hits, astats = detect_alleles(GenomeIndex([('g1', ''.join((allele_seq for _ in range(10))))]), ReferenceDB(refdb_dir=rd))
+        assert astats['tandem_arrays_accepted'] == 1, astats
         assert len(hits) == MAX_CLUSTER_COPIES, astats
-        assert astats["copies_capped"] == 1, astats
+        assert astats['copies_capped'] == 1, astats
 
 def test_pack_dir_excludes_hidden_dirs_and_pycache():
     """rebuild_dbs.pack_dir shipped the contents of hidden directories and
@@ -1854,25 +1493,23 @@ def test_pack_dir_excludes_hidden_dirs_and_pycache():
     imported module inside refdb/ would bundle megabytes of repo history or
     bytecode into the reference database."""
     import importlib, os, tarfile, tempfile
-    rd = importlib.import_module("rebuild_dbs")
+    rd = importlib.import_module('rebuild_dbs')
     with tempfile.TemporaryDirectory() as td:
-        src = os.path.join(td, "refdb")
-        os.makedirs(os.path.join(src, "sub"))
-        os.makedirs(os.path.join(src, ".git"))
-        os.makedirs(os.path.join(src, "__pycache__"))
-        open(os.path.join(src, "keep.fsa"), "w").write(">a\nACGT\n")
-        open(os.path.join(src, "sub", "nested.fsa"), "w").write(">b\nACGT\n")
-        open(os.path.join(src, ".git", "config"), "w").write("repo history")
-        open(os.path.join(src, "__pycache__", "mod.cpython-311.pyc"), "wb").write(b"bytecode")
-        open(os.path.join(src, ".DS_Store"), "w").write("junk")
-        dest = os.path.join(td, "assets", "refdb.tar.gz")
+        src = os.path.join(td, 'refdb')
+        os.makedirs(os.path.join(src, 'sub'))
+        os.makedirs(os.path.join(src, '.git'))
+        os.makedirs(os.path.join(src, '__pycache__'))
+        open(os.path.join(src, 'keep.fsa'), 'w').write('>a\nACGT\n')
+        open(os.path.join(src, 'sub', 'nested.fsa'), 'w').write('>b\nACGT\n')
+        open(os.path.join(src, '.git', 'config'), 'w').write('repo history')
+        open(os.path.join(src, '__pycache__', 'mod.cpython-311.pyc'), 'wb').write(b'bytecode')
+        open(os.path.join(src, '.DS_Store'), 'w').write('junk')
+        dest = os.path.join(td, 'assets', 'refdb.tar.gz')
         rd.pack_dir(src, dest)
-        members = tarfile.open(dest, "r:gz").getnames()
-    assert "refdb/keep.fsa" in members, members
-    assert "refdb/sub/nested.fsa" in members, members
-    assert not any(".git" in m or "__pycache__" in m or ".DS_Store" in m
-                   for m in members), members
-
+        members = tarfile.open(dest, 'r:gz').getnames()
+    assert 'refdb/keep.fsa' in members, members
+    assert 'refdb/sub/nested.fsa' in members, members
+    assert not any(('.git' in m or '__pycache__' in m or '.DS_Store' in m for m in members)), members
 
 def test_pointfinder_rows_with_stray_whitespace_still_load():
     """A PointFinder phenotype table re-exported from Excel carries stray
@@ -1881,56 +1518,45 @@ def test_pointfinder_rows_with_stray_whitespace_still_load():
     still load, and the stored values are stripped too."""
     import tempfile, random
     random.seed(3)
-    wt = "".join(random.choice("ACGT") for _ in range(600))
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            # the hollow-db guard counts only alleles that survive the >=200 nt
-            # filter, so a 4-nt stub would still read as an empty database
-            fh.write(">aadD_1_X1\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "genes.txt"), "w") as fh:
-            fh.write("gyrA\n")
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_wt\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF,Y\tQuinolone\tres\t1\tx\t\n")
-            fh.write("AA \tS\t83\tgyrA_1_NC_000913\tI\tQuinolone\tres\t2\tx\t\n")
-            fh.write("AA\t S\t469\t gyrA_1_NC_000913 \tY\tQuinolone\tres\t3\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    muts = r.mutation_tables["testsp"]
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'genes.txt'), 'w') as fh:
+            fh.write('gyrA\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF,Y\tQuinolone\tres\t1\tx\t\n')
+            fh.write('AA \tS\t83\tgyrA_1_NC_000913\tI\tQuinolone\tres\t2\tx\t\n')
+            fh.write('AA\t S\t469\t gyrA_1_NC_000913 \tY\tQuinolone\tres\t3\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
     assert len(muts) == 3, muts
-    assert {(m["codon"], m["ref_aa"], tuple(m["res_list"])) for m in muts} == {
-        (87, "S", ("F", "Y")), (83, "S", ("I",)), (469, "S", ("Y",))}, muts
-    assert all(m["gene"] == "gyrA" and m["gene"] not in wts or True
-               for m in muts for wts in [r.species_tables["testsp"]])
+    assert {(m['codon'], m['ref_aa'], tuple(m['res_list'])) for m in muts} == {(87, 'S', ('F', 'Y')), (83, 'S', ('I',)), (469, 'S', ('Y',))}, muts
+    assert all((m['gene'] == 'gyrA' and m['gene'] not in wts or True for m in muts for wts in [r.species_tables['testsp']]))
     assert r.pf_rows_skipped == 0, r.pf_rows_skipped
-    assert r.pf_rows_without_wt["testsp"] == 0, r.pf_rows_without_wt
+    assert r.pf_rows_without_wt['testsp'] == 0, r.pf_rows_without_wt
 
 def test_pointfinder_mechanism_stored_and_deduped():
     """The PointFinder table's "Mechanism of resistance" column was parsed
     (it is even a required column) but never stored, so the CSV report's
     mechanism column carried the Notes text instead. The stored value now
     flows through the call rows, and merged rows union it."""
-    mu = {"gene": "gyrA", "acc": "gyrA_1_X", "codon": 87, "change": "S87F",
-          "ref_aa": "S", "res_aa": "F", "res_list": ["F"], "class": "quinolone",
-          "phenotype": "ciprofloxacin", "pmids": "1",
-          "mechanism": "Target modification", "notes": "n"}
-    assert "mechanism" in mu
-    merged = dedupe_mutations([mu, dict(mu, mechanism="Efflux pump",
-                                        phenotype="ciprofloxacin")])
-    assert merged[0]["mechanism"] == "Target modification, Efflux pump", merged
+    mu = {'gene': 'gyrA', 'acc': 'gyrA_1_X', 'codon': 87, 'change': 'S87F', 'ref_aa': 'S', 'res_aa': 'F', 'res_list': ['F'], 'class': 'quinolone', 'phenotype': 'ciprofloxacin', 'pmids': '1', 'mechanism': 'Target modification', 'notes': 'n'}
+    assert 'mechanism' in mu
+    merged = dedupe_mutations([mu, dict(mu, mechanism='Efflux pump', phenotype='ciprofloxacin')])
+    assert merged[0]['mechanism'] == 'Target modification, Efflux pump', merged
     same = dedupe_mutations([mu, dict(mu)])
-    assert same[0]["mechanism"] == "Target modification", same  # no duplicate-join
-
-
-
+    assert same[0]['mechanism'] == 'Target modification', same
 
 def test_pointfinder_promoter_wts_load_only_with_verified_frame():
     """The shipped MTB phenotype table keys hundreds of rows (katG, pncA,
@@ -1943,24 +1569,16 @@ def test_pointfinder_promoter_wts_load_only_with_verified_frame():
     NUC row for tables with only nucleotide rows). ethA's file follows
     neither (2/29 AA rows, 0/1 NUC rows) and stays unloaded, honestly
     counted in pf_rows_without_wt."""
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("mycobacterium_tuberculosis",
-                                          "escherichia_coli"))
-    myco = db.species_tables["mycobacterium_tuberculosis"]
-    ec = db.species_tables["escherichia_coli"]
-    for stem in ("katG-promoter-size-107bp", "pncA-promoter-size-107bp",
-                 "ahpC-promoter-size-180bp", "embA-promoter-size-115bp",
-                 "fabG1-promoter-size-223bp", "eis-promoter-size-119bp",
-                 "idsA2-promoter-size-181bp", "thyX-promoter-size-259bp",
-                 "nuoA-promoter-size-365bp"):
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('mycobacterium_tuberculosis', 'escherichia_coli'))
+    myco = db.species_tables['mycobacterium_tuberculosis']
+    ec = db.species_tables['escherichia_coli']
+    for stem in ('katG-promoter-size-107bp', 'pncA-promoter-size-107bp', 'ahpC-promoter-size-180bp', 'embA-promoter-size-115bp', 'fabG1-promoter-size-223bp', 'eis-promoter-size-119bp', 'idsA2-promoter-size-181bp', 'thyX-promoter-size-259bp', 'nuoA-promoter-size-365bp'):
         assert stem in myco, stem
-    assert "ethA-promoter-size-74bp" not in myco
-    assert "ampC-promoter-size-53bp" in ec
-    dead = {m["gene"] for m in db.mutation_tables["mycobacterium_tuberculosis"]
-            if m["gene"] not in myco}
-    assert dead == {"ethA-promoter-size-74bp"}, dead
-    assert db.pf_rows_without_wt["escherichia_coli"] == 0
-
+    assert 'ethA-promoter-size-74bp' not in myco
+    assert 'ampC-promoter-size-53bp' in ec
+    dead = {m['gene'] for m in db.mutation_tables['mycobacterium_tuberculosis'] if m['gene'] not in myco}
+    assert dead == {'ethA-promoter-size-74bp'}, dead
+    assert db.pf_rows_without_wt['escherichia_coli'] == 0
 
 def test_promoter_gene_frame_shifted_readout_fires_call():
     """End to end: a mutation in a promoter pseudo-gene must be read at its
@@ -1969,46 +1587,36 @@ def test_promoter_gene_frame_shifted_readout_fires_call():
     position must NOT produce a call at that codon."""
     from Bio.Seq import Seq
     import itertools
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("mycobacterium_tuberculosis",))
-    sp = "mycobacterium_tuberculosis"
-    wt = db.species_tables[sp]["katG-promoter-size-107bp"]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('mycobacterium_tuberculosis',))
+    sp = 'mycobacterium_tuberculosis'
+    wt = db.species_tables[sp]['katG-promoter-size-107bp']
     promo = 107
     row = None
     for m in db.mutation_tables[sp]:
-        if (m["gene"] != "katG-promoter-size-107bp"
-                or m["codon"] <= 0 or m.get("type", "AA") != "AA"
-                or not m["res_list"]):
+        if m['gene'] != 'katG-promoter-size-107bp' or m['codon'] <= 0 or m.get('type', 'AA') != 'AA' or (not m['res_list']):
             continue
-        target = next((a for a in m["res_list"] if a != m["ref_aa"]), None)
+        target = next((a for a in m['res_list'] if a != m['ref_aa']), None)
         if target is None:
             continue
-        start = promo + (m["codon"] - 1) * 3
+        start = promo + (m['codon'] - 1) * 3
         ref_codon = wt[start:start + 3].upper()
-        if str(Seq(ref_codon).translate()) != m["ref_aa"]:
+        if str(Seq(ref_codon).translate()) != m['ref_aa']:
             continue
-        mut_codon = next((c for c in ("".join(b) for b in
-                                      itertools.product("ACGT", repeat=3))
-                          if c != ref_codon and str(Seq(c).translate()) == target),
-                         None)
+        mut_codon = next((c for c in (''.join(b) for b in itertools.product('ACGT', repeat=3)) if c != ref_codon and str(Seq(c).translate()) == target), None)
         if mut_codon:
             row = m
             break
-    assert row is not None, "no usable katG promoter row for the probe"
+    assert row is not None, 'no usable katG promoter row for the probe'
     mutated = wt[:start] + mut_codon + wt[start + 3:]
-    res, _, _ = detect_point_mutations(GenomeIndex([("c1", mutated)]), db)
-    calls = [m for m in res if m["gene"] == "katG-promoter-size-107bp"]
+    res, _, _ = detect_point_mutations(GenomeIndex([('c1', mutated)]), db)
+    calls = [m for m in res if m['gene'] == 'katG-promoter-size-107bp']
     assert calls, row
-    assert calls[0]["codon"] == row["codon"], calls[0]
-    assert calls[0]["call"] == "detected", calls[0]
-    # control: the same substitution at the unshifted position
-    unshifted = (row["codon"] - 1) * 3
+    assert calls[0]['codon'] == row['codon'], calls[0]
+    assert calls[0]['call'] == 'detected', calls[0]
+    unshifted = (row['codon'] - 1) * 3
     mutated_wrong = wt[:unshifted] + mut_codon + wt[unshifted + 3:]
-    res_w, _, _ = detect_point_mutations(GenomeIndex([("c1", mutated_wrong)]), db)
-    assert not [m for m in res_w if m["gene"] == "katG-promoter-size-107bp"
-                and m["codon"] == row["codon"]]
-
-
+    res_w, _, _ = detect_point_mutations(GenomeIndex([('c1', mutated_wrong)]), db)
+    assert not [m for m in res_w if m['gene'] == 'katG-promoter-size-107bp' and m['codon'] == row['codon']]
 
 def test_empty_index_homopolymer_message_is_truthful():
     """flaw 429: a 600bp all-A (or all-AT) contig empties the index because its
@@ -2017,24 +1625,21 @@ def test_empty_index_homopolymer_message_is_truthful():
     shorter than the 15-base seed length' - false, the contig is 600bp. The
     card now names the real cause when a long unambiguous contig is present."""
     import app as appmod
-    html = appmod.run_screen(">polyA\n" + "A" * 600, "Escherichia coli")[0]
-    assert "highly repetitive" in html, html[:400]
-    assert "shorter than the 15-base" not in html
-    html2 = appmod.run_screen(">polyT\n" + "T" * 600, "Escherichia coli")[0]
-    assert "highly repetitive" in html2, html2[:400]
-
+    html = appmod.run_screen('>polyA\n' + 'A' * 600, 'Escherichia coli')[0]
+    assert 'highly repetitive' in html, html[:400]
+    assert 'shorter than the 15-base' not in html
+    html2 = appmod.run_screen('>polyT\n' + 'T' * 600, 'Escherichia coli')[0]
+    assert 'highly repetitive' in html2, html2[:400]
 
 def test_empty_index_short_contig_message_kept():
     """flaw 429: sub-15bp contigs still get the short-contig branch: 40 contigs
     of 14bp pass the 500bp total floor, so the index is empty for the SHORT
     reason and the message must say exactly that."""
     import app as appmod
-    fa = "\n".join(">c%d\nACGTACGTACGTAC" % i for i in range(40))
-    html = appmod.run_screen(fa, "Escherichia coli")[0]
-    assert "shorter than the 15-base seed length" in html, html[:400]
-    assert "highly repetitive" not in html
-
-
+    fa = '\n'.join(('>c%d\nACGTACGTACGTAC' % i for i in range(40)))
+    html = appmod.run_screen(fa, 'Escherichia coli')[0]
+    assert 'shorter than the 15-base seed length' in html, html[:400]
+    assert 'highly repetitive' not in html
 
 def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
     """_align_stats read its aligned-block coords off Bio.Align numpy arrays,
@@ -2045,58 +1650,46 @@ def test_point_mutation_and_mapping_fields_are_plain_python_numbers():
     the source; this pins that no numpy number reaches a report dict."""
     import tempfile, random
     random.seed(12)
-    wt = "".join(random.choice("ACGT") for _ in range(600))
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
     p87 = 86 * 3
-    wt = wt[:p87] + "AGT" + wt[p87 + 3:]
-    genome = wt[:p87] + "TTC" + wt[p87 + 3:]
+    wt = wt[:p87] + 'AGT' + wt[p87 + 3:]
+    genome = wt[:p87] + 'TTC' + wt[p87 + 3:]
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp3")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        # the hollow-db guard fails a refdb with zero alleles, so point-only
-        # fixtures keep one >200 nt stub allele; it carries no phenotype and
-        # the point tables under test are unaffected
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        with open(os.path.join(sp_dir, "gyrA.fsa"), "w") as fh:
-            fh.write(">gyrA_wt\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp3"])
-        gi = GenomeIndex([("g1", genome)])
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp3')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp3'])
+        gi = GenomeIndex([('g1', genome)])
         muts, mapped, stats = detect_point_mutations(gi, r)
-        bad = sorted({f"{type(v).__module__}.{type(v).__name__}" for v in muts[0].values()
-                      if type(v).__module__ == "numpy"})
-        assert not bad, f"numpy types in point-mutation dict: {bad}"
-        assert type(muts[0]["identity_pct"]) is float
-        assert type(muts[0]["coverage_pct"]) is float
-        mbad = sorted({k for m in mapped for k, v in m.items()
-                       if type(v).__module__ == "numpy"})
-        assert not mbad, f"numpy types in mapped-gene dicts: {mbad}"
-
+        bad = sorted({f'{type(v).__module__}.{type(v).__name__}' for v in muts[0].values() if type(v).__module__ == 'numpy'})
+        assert not bad, f'numpy types in point-mutation dict: {bad}'
+        assert type(muts[0]['identity_pct']) is float
+        assert type(muts[0]['coverage_pct']) is float
+        mbad = sorted({k for m in mapped for k, v in m.items() if type(v).__module__ == 'numpy'})
+        assert not mbad, f'numpy types in mapped-gene dicts: {mbad}'
 
 def test_benchmark_regression_detects_swapped_matched_set():
     """Same matched/missed counts with DIFFERENT genes must flag: the old
     count-only comparison let a gene swap through as a green run."""
     from benchmark import name_set_changed
-    old = {"matched": ["sul", "tet"], "missed": [], "extra": ["catB3"]}
-    # same counts, swapped membership: gene "tet" lost, "aphA" found instead
-    new = {"matched": ["sul", "aphA"], "missed": [], "extra": ["catB3"]}
-    assert name_set_changed(old, new, "matched") is True
-    assert name_set_changed(old, new, "missed") is False
-    assert name_set_changed(old, new, "extra") is False
-    # count change implies membership change, so it still flags
-    assert name_set_changed(old, {"matched": ["sul"], "missed": [], "extra": []},
-                            "matched") is True
-    # non-string junk in a field must not crash the comparison
-    assert name_set_changed({"matched": ["a", None]}, {"matched": ["a"]},
-                            "matched") is False
-
+    old = {'matched': ['sul', 'tet'], 'missed': [], 'extra': ['catB3']}
+    new = {'matched': ['sul', 'aphA'], 'missed': [], 'extra': ['catB3']}
+    assert name_set_changed(old, new, 'matched') is True
+    assert name_set_changed(old, new, 'missed') is False
+    assert name_set_changed(old, new, 'extra') is False
+    assert name_set_changed(old, {'matched': ['sul'], 'missed': [], 'extra': []}, 'matched') is True
+    assert name_set_changed({'matched': ['a', None]}, {'matched': ['a']}, 'matched') is False
 
 def test_point_benign_substitution_is_counted():
     """A codon that reads a REAL amino-acid substitution the resistance table
@@ -2105,28 +1698,18 @@ def test_point_benign_substitution_is_counted():
     all. It is now counted as codons_read_other."""
     import types, random
     random.seed(11)
-    wt = "ATGTAT" + "".join(random.choice("ACGT") for _ in range(234))  # codon 2 = Y
-    seg = wt[:3] + "TCT" + wt[6:]   # codon 2 -> S: substitution, not resistance aa C
-    mut = {"gene": "gA", "acc": "gA_X1", "codon": 2, "ref_aa": "Y",
-           "res_aa": "C", "res_list": ["C"], "class": "quinolone",
-           "phenotype": "ciprofloxacin", "pmids": "1", "notes": "n", "mechanism": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gA": wt}},
-        mutation_tables={"test_species": [mut]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    res, _, stats = detect_point_mutations(GenomeIndex([("c1", seg)]), refdb)
+    wt = 'ATGTAT' + ''.join((random.choice('ACGT') for _ in range(234)))
+    seg = wt[:3] + 'TCT' + wt[6:]
+    mut = {'gene': 'gA', 'acc': 'gA_X1', 'codon': 2, 'ref_aa': 'Y', 'res_aa': 'C', 'res_list': ['C'], 'class': 'quinolone', 'phenotype': 'ciprofloxacin', 'pmids': '1', 'notes': 'n', 'mechanism': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gA': wt}}, mutation_tables={'test_species': [mut]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    res, _, stats = detect_point_mutations(GenomeIndex([('c1', seg)]), refdb)
     assert res == [], res
-    assert stats["codons_read_other"] == 1, stats
-    assert stats["codons_read_wildtype"] == 0, stats
-    # control: the resistance amino acid still fires a call, and is NOT counted
-    # as an "other" substitution
-    seg2 = wt[:3] + "TGT" + wt[6:]
-    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", seg2)]), refdb)
-    assert [(m["gene"], m["change"]) for m in res2] == [("gA", "Y2C")]
-    assert stats2["codons_read_other"] == 0, stats2
-
+    assert stats['codons_read_other'] == 1, stats
+    assert stats['codons_read_wildtype'] == 0, stats
+    seg2 = wt[:3] + 'TGT' + wt[6:]
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([('c1', seg2)]), refdb)
+    assert [(m['gene'], m['change']) for m in res2] == [('gA', 'Y2C')]
+    assert stats2['codons_read_other'] == 0, stats2
 
 def test_nuc_row_ref_disagreeing_with_wildtype_reads_wildtype():
     """A shipped table row can name a reference base its own wild-type file
@@ -2140,40 +1723,28 @@ def test_nuc_row_ref_disagreeing_with_wildtype_reads_wildtype():
     matching neither is still honestly counted as other."""
     import types, random
     random.seed(6)
-    wt = "".join(random.choice("ACGT") for _ in range(400))
-    pos = 201                       # 1-based gene position
-    wt_base = wt[pos - 1]           # G here by construction? no: pinned below
-    # force the disagreement the shipped data has: table says C, file holds G
-    if wt_base == "G":
-        wt = wt[:pos - 1] + "A" + wt[pos:]
-        wt_base = "A"
-    table_ref = "C" if wt_base != "C" else "T"
-    res_nuc = "T" if table_ref != "T" else "A"
-    if res_nuc == wt_base:          # a resistance base equal to the wild-type base is degenerate
-        res_nuc = ({"A", "C", "G", "T"} - {wt_base, table_ref}).pop()
-    mut = {"gene": "gN", "acc": "gN_X1", "type": "NUC", "codon": pos,
-           "ref_nuc": table_ref, "res_nucs": [res_nuc], "class": "aminoglycoside",
-           "phenotype": "spectinomycin", "pmids": "9", "mechanism": "", "notes": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"gN": wt}},
-        mutation_tables={"test_species": [mut]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    # wild-type sample: obs == bundled wild-type base -> wild-type, NOT other
-    res, _, stats = detect_point_mutations(GenomeIndex([("c1", wt)]), refdb)
-    assert res == [] and stats["nucs_read_wildtype"] == 1, (res, stats)
-    assert stats["nucs_read_other"] == 0, stats
-    # a base matching neither table nor wild-type is still counted as other
-    other = ({"A", "C", "G", "T"} - {wt_base, res_nuc, table_ref}).pop()
+    wt = ''.join((random.choice('ACGT') for _ in range(400)))
+    pos = 201
+    wt_base = wt[pos - 1]
+    if wt_base == 'G':
+        wt = wt[:pos - 1] + 'A' + wt[pos:]
+        wt_base = 'A'
+    table_ref = 'C' if wt_base != 'C' else 'T'
+    res_nuc = 'T' if table_ref != 'T' else 'A'
+    if res_nuc == wt_base:
+        res_nuc = ({'A', 'C', 'G', 'T'} - {wt_base, table_ref}).pop()
+    mut = {'gene': 'gN', 'acc': 'gN_X1', 'type': 'NUC', 'codon': pos, 'ref_nuc': table_ref, 'res_nucs': [res_nuc], 'class': 'aminoglycoside', 'phenotype': 'spectinomycin', 'pmids': '9', 'mechanism': '', 'notes': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'gN': wt}}, mutation_tables={'test_species': [mut]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    res, _, stats = detect_point_mutations(GenomeIndex([('c1', wt)]), refdb)
+    assert res == [] and stats['nucs_read_wildtype'] == 1, (res, stats)
+    assert stats['nucs_read_other'] == 0, stats
+    other = ({'A', 'C', 'G', 'T'} - {wt_base, res_nuc, table_ref}).pop()
     seg_other = wt[:pos - 1] + other + wt[pos:]
-    res2, _, stats2 = detect_point_mutations(GenomeIndex([("c1", seg_other)]), refdb)
-    assert res2 == [] and stats2["nucs_read_other"] == 1, (res2, stats2)
-    # the listed resistance base still fires the call
+    res2, _, stats2 = detect_point_mutations(GenomeIndex([('c1', seg_other)]), refdb)
+    assert res2 == [] and stats2['nucs_read_other'] == 1, (res2, stats2)
     seg_res = wt[:pos - 1] + res_nuc + wt[pos:]
-    res3, _, stats3 = detect_point_mutations(GenomeIndex([("c1", seg_res)]), refdb)
-    assert len(res3) == 1 and res3[0]["change"] == f"{table_ref}{pos}{res_nuc}", res3
-
+    res3, _, stats3 = detect_point_mutations(GenomeIndex([('c1', seg_res)]), refdb)
+    assert len(res3) == 1 and res3[0]['change'] == f'{table_ref}{pos}{res_nuc}', res3
 
 def test_loader_flags_shipped_salmonella_rrsD_ref_mismatch():
     """The load-time verifier catches the one shipped inconsistency: the
@@ -2181,13 +1752,11 @@ def test_loader_flags_shipped_salmonella_rrsD_ref_mismatch():
     16S-rrsD wild-type file (byte-identical to upstream PointFinder's) holds
     G at that position. The verifier reports it by species/gene/codon and
     leaves every consistent row silent."""
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("salmonella",))
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('salmonella',))
     mm = db.pf_nuc_ref_mismatch
     assert len(mm) == 1, mm
-    assert "salmonella/16S-rrsD" in mm[0] and "codon 1192" in mm[0], mm
-    assert "Ref C" in mm[0] and "wild-type G" in mm[0], mm
-
-
+    assert 'salmonella/16S-rrsD' in mm[0] and 'codon 1192' in mm[0], mm
+    assert 'Ref C' in mm[0] and 'wild-type G' in mm[0], mm
 
 def test_interpret_reports_1based_inclusive_coordinates():
     """Detector rows carry internal 0-based half-open coordinates [start, end);
@@ -2203,33 +1772,17 @@ def test_interpret_reports_1based_inclusive_coordinates():
     forward-strand. The caller's own dicts must stay untouched: the conversion
     happens on copies, so nothing downstream of detect_alleles sees shifted
     numbers it did not ask for."""
-    hits = [{"gene": "gyrA", "allele": "gyrA_1_X", "accession": "X",
-             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
-             "mechanism": "", "pmids": "", "identity_pct": 99.0,
-             "coverage_pct": 100.0, "contig": "c1", "start": 99, "end": 200,
-             "strand": "+", "call": "detected"},
-            {"gene": "parC", "allele": "parC_1_X", "accession": "X",
-             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
-             "mechanism": "", "pmids": "", "identity_pct": 92.0,
-             "coverage_pct": 70.0, "contig": "c1", "start": 500, "end": 600,
-             "strand": "-", "call": "low-confidence"}]
-    muts = [{"gene": "gyrA", "codon": 83, "change": "S83L",
-             "species_ref": "e. coli", "gene_ref": "gyrA_wt",
-             "identity_pct": 99.0, "coverage_pct": 100.0,
-             "start": 99, "end": 200, "codon_start": 246, "codon_end": 249,
-             "drug_class": "quinolone", "phenotype": "ciprofloxacin",
-             "mechanism": "", "pmids": "", "notes": "", "contig": "c1",
-             "strand": "-", "call": "detected"}]
+    hits = [{'gene': 'gyrA', 'allele': 'gyrA_1_X', 'accession': 'X', 'drug_class': 'quinolone', 'phenotype': 'ciprofloxacin', 'mechanism': '', 'pmids': '', 'identity_pct': 99.0, 'coverage_pct': 100.0, 'contig': 'c1', 'start': 99, 'end': 200, 'strand': '+', 'call': 'detected'}, {'gene': 'parC', 'allele': 'parC_1_X', 'accession': 'X', 'drug_class': 'quinolone', 'phenotype': 'ciprofloxacin', 'mechanism': '', 'pmids': '', 'identity_pct': 92.0, 'coverage_pct': 70.0, 'contig': 'c1', 'start': 500, 'end': 600, 'strand': '-', 'call': 'low-confidence'}]
+    muts = [{'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'species_ref': 'e. coli', 'gene_ref': 'gyrA_wt', 'identity_pct': 99.0, 'coverage_pct': 100.0, 'start': 99, 'end': 200, 'codon_start': 246, 'codon_end': 249, 'drug_class': 'quinolone', 'phenotype': 'ciprofloxacin', 'mechanism': '', 'pmids': '', 'notes': '', 'contig': 'c1', 'strand': '-', 'call': 'detected'}]
     rep = interpret(hits, muts)
-    d = rep["detected"][0]
-    assert d["start"] == 100 and d["end"] == 200, d
-    lc = rep["low_confidence"][0]
-    assert lc["start"] == 501 and lc["end"] == 600, lc
-    m = rep["mutations"][0]
-    assert m["start"] == 100 and m["end"] == 200, m
-    assert m["codon_start"] == 247 and m["codon_end"] == 249, m
-    # the caller's own dicts stay 0-based: the conversion happens on copies
-    assert hits[0]["start"] == 99 and muts[0]["codon_start"] == 246
+    d = rep['detected'][0]
+    assert d['start'] == 100 and d['end'] == 200, d
+    lc = rep['low_confidence'][0]
+    assert lc['start'] == 501 and lc['end'] == 600, lc
+    m = rep['mutations'][0]
+    assert m['start'] == 100 and m['end'] == 200, m
+    assert m['codon_start'] == 247 and m['codon_end'] == 249, m
+    assert hits[0]['start'] == 99 and muts[0]['codon_start'] == 246
 
 def test_promoter_wt_verification_checks_the_base_the_scan_reads():
     """The promoter WT-file verification block checked NUC rows at
@@ -2245,46 +1798,37 @@ def test_promoter_wt_verification_checks_the_base_the_scan_reads():
     excluded, and the gene loads."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
 
         def build(ref_codon1, extra_rows=()):
-            d = os.path.join(pfdb_dir, "testsp2")
+            d = os.path.join(pfdb_dir, 'testsp2')
             os.makedirs(d, exist_ok=True)
-            promoter = "ACGTTTGCAAGGCCTTAAGG"                 # 20 nt
-            gene = "ATGAAACCCGGGTTTAAATAA" + "GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC" * 14
-            wt = promoter + gene                              # gene base 1 = index 20
-            assert wt[20] == "A"
-            with open(os.path.join(d, "pGene-promoter-size-20bp.fsa"), "w") as fh:
-                fh.write(">pGene-promoter\n" + wt + "\n")
-            with open(os.path.join(d, "phenotypes.txt"), "w") as fh:
-                fh.write("TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\t"
-                         "Class\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
-                fh.write("NUC\tA\t%s\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n"
-                         % ref_codon1)
+            promoter = 'ACGTTTGCAAGGCCTTAAGG'
+            gene = 'ATGAAACCCGGGTTTAAATAA' + 'GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC' * 14
+            wt = promoter + gene
+            assert wt[20] == 'A'
+            with open(os.path.join(d, 'pGene-promoter-size-20bp.fsa'), 'w') as fh:
+                fh.write('>pGene-promoter\n' + wt + '\n')
+            with open(os.path.join(d, 'phenotypes.txt'), 'w') as fh:
+                fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+                fh.write('NUC\tA\t%s\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n' % ref_codon1)
                 for row in extra_rows:
                     fh.write(row)
-            return ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                               pointfinder_species=["testsp2"])
-
-        # ref matches the base the scan reads (wt[20]) -> file loads
-        db = build("A")
-        assert "pGene-promoter-size-20bp" in db.species_tables["testsp2"], db.species_tables
-        # the old formula would check wt[21] and reject this same file
-        # ref one base past the scanned base -> does NOT verify, file stays out
-        db_shifted = build("T")
-        assert "pGene-promoter-size-20bp" not in db_shifted.species_tables["testsp2"]
-        # a codon-0 row never enters the verification gate, even when it
-        # would "verify" against the codon-1 base
-        db_zero = build("A", ("NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\t"
-                              "Fluoroquinolone\tres\t2\tx\t\n",))
-        assert "pGene-promoter-size-20bp" in db_zero.species_tables["testsp2"]
-
+            return ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp2'])
+        db = build('A')
+        assert 'pGene-promoter-size-20bp' in db.species_tables['testsp2'], db.species_tables
+        db_shifted = build('T')
+        assert 'pGene-promoter-size-20bp' not in db_shifted.species_tables['testsp2']
+        db_zero = build('A', ('NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t2\tx\t\n',))
+        assert 'pGene-promoter-size-20bp' in db_zero.species_tables['testsp2']
 
 def test_loader_rejects_nuc_codon_zero_rows_and_scan_never_fires_them():
     """A NUC row with Codon_pos 0 passed the loader's digits check (position
@@ -2296,37 +1840,35 @@ def test_loader_rejects_nuc_codon_zero_rows_and_scan_never_fires_them():
     the row, and the read-path guard skips codon 0 in every frame."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp3")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
-        promoter = "ACGTTTGCAAGGCCTTAAGG"
-        gene = "ATGAAACCCGGGTTTAAATAA" + "GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC" * 14
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp3')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        promoter = 'ACGTTTGCAAGGCCTTAAGG'
+        gene = 'ATGAAACCCGGGTTTAAATAA' + 'GCCATTGTCAAGGCTTACAGGATCCGTAAAGCTTCGGAATTC' * 14
         wt = promoter + gene
-        with open(os.path.join(sp_dir, "pGene-promoter-size-20bp.fsa"), "w") as fh:
-            fh.write(">pGene-promoter\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\t"
-                     "Class\tPhenotype\tPMID\tMechanism of resistance\tNotes\n")
-            fh.write("NUC\tA\tA\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n")
-            fh.write("NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t2\tx\t\n")
-        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                         pointfinder_species=["testsp3"])
-        muts = db.mutation_tables["testsp3"]
-        assert [(m["codon"]) for m in muts] == [1], muts   # the 0 row is gone
+        with open(os.path.join(sp_dir, 'pGene-promoter-size-20bp.fsa'), 'w') as fh:
+            fh.write('>pGene-promoter\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t1\tx\t\n')
+            fh.write('NUC\tA\tA\t0\tpGene-promoter-size-20bp\tG\tFluoroquinolone\tres\t2\tx\t\n')
+        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp3'])
+        muts = db.mutation_tables['testsp3']
+        assert [m['codon'] for m in muts] == [1], muts
         assert db.pf_rows_skipped == 1, db.pf_rows_skipped
-        # and the read path: a genome carrying the change fires ONE call, not two
-        genome = "TTTTTTTTTT" + wt[:20] + "G" + wt[21:] + "TTTTTTTTTT"
-        contigs = read_fasta(">c1\n" + genome + "\n", is_path=False)
+        genome = 'TTTTTTTTTT' + wt[:20] + 'G' + wt[21:] + 'TTTTTTTTTT'
+        contigs = read_fasta('>c1\n' + genome + '\n', is_path=False)
         gi = GenomeIndex(contigs)
         res, mapped, stats = detect_point_mutations(gi, db)
         assert len(res) == 1, res
-        assert res[0]["codon"] == 1 and res[0]["change"] == "A1G", res
-        assert stats["codons_zero_codon_rows"] == 0, stats
-
+        assert res[0]['codon'] == 1 and res[0]['change'] == 'A1G', res
+        assert stats['codons_zero_codon_rows'] == 0, stats
 
 def test_truncated_refdb_fails_loud_not_silent_clean():
     """flaw 445 regression: the phenotype table is the database's own manifest.
@@ -2339,40 +1881,37 @@ def test_truncated_refdb_fails_loud_not_silent_clean():
     screen instead. (A restricted include_classes load legitimately skips
     files, so only the full load checks.)"""
     import tempfile
+
     def build(dirpath, families):
         os.makedirs(dirpath)
-        with open(os.path.join(dirpath, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        with open(os.path.join(dirpath, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
             for fam in families:
-                fh.write(f"{fam}_1_X1\tAminoglycoside\tres\tmech\t1\n")
-        with open(os.path.join(dirpath, "aminoglycoside.fsa"), "w") as fh:
+                fh.write(f'{fam}_1_X1\tAminoglycoside\tres\tmech\t1\n')
+        with open(os.path.join(dirpath, 'aminoglycoside.fsa'), 'w') as fh:
             for fam in families:
-                fh.write(f">{fam}_1_X1\n" + "ACGT" * 60 + "\n")
+                fh.write(f'>{fam}_1_X1\n' + 'ACGT' * 60 + '\n')
     with tempfile.TemporaryDirectory() as tmp:
-        # healthy: every phenotype family has its allele file -> loads fine
-        ok = os.path.join(tmp, "ok")
-        build(ok, ["aadD"])
-        r = ReferenceDB(refdb_dir=ok, pfdb_dir="pfdb")
+        ok = os.path.join(tmp, 'ok')
+        build(ok, ['aadD'])
+        r = ReferenceDB(refdb_dir=ok, pfdb_dir='pfdb')
         assert r.n_alleles == 1
-        # truncated: the manifest promises aadD AND ant2 but only aadD survives
-        bad = os.path.join(tmp, "bad")
+        bad = os.path.join(tmp, 'bad')
         os.makedirs(bad)
-        with open(os.path.join(bad, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-            fh.write("aadD_1_X1\tAminoglycoside\tres\tmech\t1\n")
-            fh.write("ant2ia_1_X2\tAminoglycoside\tres\tmech\t2\n")
-        with open(os.path.join(bad, "aminoglycoside.fsa"), "w") as fh:
-            fh.write(">aadD_1_X1\n" + "ACGT" * 60 + "\n")
+        with open(os.path.join(bad, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1\tAminoglycoside\tres\tmech\t1\n')
+            fh.write('ant2ia_1_X2\tAminoglycoside\tres\tmech\t2\n')
+        with open(os.path.join(bad, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
         try:
-            ReferenceDB(refdb_dir=bad, pfdb_dir="pfdb")
+            ReferenceDB(refdb_dir=bad, pfdb_dir='pfdb')
         except ValueError as e:
-            assert "ant2ia" in str(e) and "truncated" in str(e), e
+            assert 'ant2ia' in str(e) and 'truncated' in str(e), e
         else:
-            raise AssertionError("a truncated refdb loaded silently and would screen clean")
-        # a restricted load skips files legitimately: no stranded-family refusal
-        r2 = ReferenceDB(refdb_dir=bad, pfdb_dir="pfdb", include_classes={"aminoglycoside"})
+            raise AssertionError('a truncated refdb loaded silently and would screen clean')
+        r2 = ReferenceDB(refdb_dir=bad, pfdb_dir='pfdb', include_classes={'aminoglycoside'})
         assert r2.n_alleles == 1
-
 
 def test_read_fasta_notes_counts_removed_chars():
     """flaw 449: gap/digit/space removal inside sequence lines shifts every
@@ -2380,22 +1919,19 @@ def test_read_fasta_notes_counts_removed_chars():
     original file, and nothing in the report used to say so. The optional
     notes dict must count what was removed; the default call stays
     byte-identical to before."""
-    text = ">c1\nATG-GC 12T\nGCA\n>c2\nACGT\n"
+    text = '>c1\nATG-GC 12T\nGCA\n>c2\nACGT\n'
     notes = {}
     recs = read_fasta(text, is_path=False, notes=notes)
-    assert [s for _, s in recs] == ["ATGGCTGCA", "ACGT"], recs
-    assert notes["gap_chars_removed"] == 1, notes
-    assert notes["digits_removed"] == 2, notes
-    assert notes["spaces_removed"] == 1, notes
-    assert notes["records_affected"] == 1, notes
-    assert notes["total_removed"] == 4, notes
-    # the default call is unchanged: no notes, no behaviour change
+    assert [s for _, s in recs] == ['ATGGCTGCA', 'ACGT'], recs
+    assert notes['gap_chars_removed'] == 1, notes
+    assert notes['digits_removed'] == 2, notes
+    assert notes['spaces_removed'] == 1, notes
+    assert notes['records_affected'] == 1, notes
+    assert notes['total_removed'] == 4, notes
     assert read_fasta(text, is_path=False) == recs
-    # a clean file counts nothing and affects no record
     clean = {}
-    assert read_fasta(">a\nACGTACGTAC\n", is_path=False, notes=clean) == [("a", "ACGTACGTAC")]
-    assert clean["total_removed"] == 0 and clean["records_affected"] == 0, clean
-
+    assert read_fasta('>a\nACGTACGTAC\n', is_path=False, notes=clean) == [('a', 'ACGTACGTAC')]
+    assert clean['total_removed'] == 0 and clean['records_affected'] == 0, clean
 
 def test_rescue_flood_cannot_bury_the_exact_locus_cluster():
     """flaw 450: the flaw-441 masked-seed merge let a large family's masked
@@ -2406,35 +1942,31 @@ def test_rescue_flood_cannot_bury_the_exact_locus_cluster():
     blaOXA-252 (99.2%) instead of the 100% blaOXA-48_1 match, and pEK499
     silently lost blaCTX-M and blaOXA. Exact and masked seeds now cluster
     separately and the cluster lists are processed as a union."""
-    p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     "examples", "pOXA48_oxa48.fasta")
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'examples', 'pOXA48_oxa48.fasta')
     if not os.path.exists(p):
-        return  # the example ships with the repo; skip quietly without it
-    db = ReferenceDB("refdb", "pfdb")
+        return
+    db = ReferenceDB('refdb', 'pfdb')
     contigs = read_fasta(p, is_path=True)
     hits, _st = detect_alleles(GenomeIndex(contigs), db)
-    bla48 = [h for h in hits if h["allele"].startswith("blaOXA-48_")]
-    assert bla48, [h["allele"] for h in hits]
-    best = max(bla48, key=lambda h: h["identity_pct"])
-    assert best["call"] == "detected", best
-    assert best["identity_pct"] >= 99.9, best
-    # the worse near-identical call must not shadow the true allele
-    assert not any(h["call"] == "detected" and h["allele"].startswith("blaOXA-252")
-                   for h in hits), [h["allele"] for h in hits]
+    bla48 = [h for h in hits if h['allele'].startswith('blaOXA-48_')]
+    assert bla48, [h['allele'] for h in hits]
+    best = max(bla48, key=lambda h: h['identity_pct'])
+    assert best['call'] == 'detected', best
+    assert best['identity_pct'] >= 99.9, best
+    assert not any((h['call'] == 'detected' and h['allele'].startswith('blaOXA-252') for h in hits)), [h['allele'] for h in hits]
 
 def test_parse_allele_name_ng_accession():
     """flaw 451: RefSeqGene accessions carry their own underscore
     (blaOXA-252_1_NG_050608); the old 3-part rule filed the gene as
     "blaOXA-252_1_NG" with accession "050608", shredding 68 shipped records
     into bogus one-allele families and printing a wrong gene name."""
-    fam, gene, acc = ReferenceDB.parse_allele_name("blaOXA-252_1_NG_050608")
-    assert (fam, gene, acc) == ("blaOXA", "blaOXA-252", "NG_050608"), (fam, gene, acc)
-    fam, gene, acc = ReferenceDB.parse_allele_name("Gar_1_NG_070891")
-    assert (fam, gene, acc) == ("Gar", "Gar", "NG_070891"), (fam, gene, acc)
-    # every previously-correct shape stays correct
-    assert ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127") == ("mcr-1", "mcr-1.1", "KP347127")
-    assert ReferenceDB.parse_allele_name("blaCTX-M-15_1_AY044436") == ("blaCTX-M", "blaCTX-M-15", "AY044436")
-    assert ReferenceDB.parse_allele_name("aadD_2") == ("aadD", "aadD", "")
+    fam, gene, acc = ReferenceDB.parse_allele_name('blaOXA-252_1_NG_050608')
+    assert (fam, gene, acc) == ('blaOXA', 'blaOXA-252', 'NG_050608'), (fam, gene, acc)
+    fam, gene, acc = ReferenceDB.parse_allele_name('Gar_1_NG_070891')
+    assert (fam, gene, acc) == ('Gar', 'Gar', 'NG_070891'), (fam, gene, acc)
+    assert ReferenceDB.parse_allele_name('mcr-1.1_1_KP347127') == ('mcr-1', 'mcr-1.1', 'KP347127')
+    assert ReferenceDB.parse_allele_name('blaCTX-M-15_1_AY044436') == ('blaCTX-M', 'blaCTX-M-15', 'AY044436')
+    assert ReferenceDB.parse_allele_name('aadD_2') == ('aadD', 'aadD', '')
 
 def test_parse_allele_name_refseq_wgs_accession():
     """flaw 466: RefSeq WGS accessions carry an underscored two-letter database
@@ -2444,27 +1976,17 @@ def test_parse_allele_name_refseq_wgs_accession():
     became its own gene AND family, shredding 36 shipped records into bogus
     one-allele families that never joined their real family) and the "NZ"
     database prefix was silently dropped from the printed accession."""
-    cases = {
-        "blaOXA-102_1_NZ_LWGP01000001": ("blaOXA", "blaOXA-102", "NZ_LWGP01000001"),
-        "blaZ_38_NZ_JEMM01000040": ("blaZ", "blaZ", "NZ_JEMM01000040"),
-        "blaKPC-40_1_NG_064726:101-988": ("blaKPC", "blaKPC-40", "NG_064726:101-988"),
-        # the legacy all-digit underscored accession keeps its correct parse
-        "blaOXA-252_1_NG_050608": ("blaOXA", "blaOXA-252", "NG_050608"),
-        # a header whose last part is not accession-shaped still goes the old way
-        "foo_1_AB_x": ("foo_1", "foo_1", "x"),
-    }
+    cases = {'blaOXA-102_1_NZ_LWGP01000001': ('blaOXA', 'blaOXA-102', 'NZ_LWGP01000001'), 'blaZ_38_NZ_JEMM01000040': ('blaZ', 'blaZ', 'NZ_JEMM01000040'), 'blaKPC-40_1_NG_064726:101-988': ('blaKPC', 'blaKPC-40', 'NG_064726:101-988'), 'blaOXA-252_1_NG_050608': ('blaOXA', 'blaOXA-252', 'NG_050608'), 'foo_1_AB_x': ('foo_1', 'foo_1', 'x')}
     for header, want in cases.items():
         got = ReferenceDB.parse_allele_name(header)
         assert got == want, (header, got, want)
-    # the shipped bundle parses with no glued allele number beside a prefixed
-    # accession and no accession that lost its database prefix
-    db = ReferenceDB("refdb", include_classes=None)
+    db = ReferenceDB('refdb', include_classes=None)
     for a in db.alleles:
-        n = str(a["name"])
-        parts = n.split("_")
-        if len(parts) >= 4 and re.fullmatch(r"[A-Z]{2}", parts[-2]):
-            assert not re.search(r"_\d+$", str(a.get("gene", ""))), n
-            assert str(a.get("accession", "")).startswith(parts[-2] + "_"), n
+        n = str(a['name'])
+        parts = n.split('_')
+        if len(parts) >= 4 and re.fullmatch('[A-Z]{2}', parts[-2]):
+            assert not re.search('_\\d+$', str(a.get('gene', ''))), n
+            assert str(a.get('accession', '')).startswith(parts[-2] + '_'), n
 
 def test_pointfinder_required_mutation_column():
     """flaw 467: the PointFinder tables' Required mutation column makes a row's
@@ -2474,8 +1996,8 @@ def test_pointfinder_required_mutation_column():
     was reported resistant to nalidixic acid as well - a claim the table
     itself requires D82G for."""
     import random
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
-    wt = db.species_tables["escherichia_coli"]["gyrA"]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=['escherichia_coli'])
+    wt = db.species_tables['escherichia_coli']['gyrA']
     random.seed(11)
 
     def run(muts_at):
@@ -2483,29 +2005,22 @@ def test_pointfinder_required_mutation_column():
         for codon, new_codon in muts_at:
             i = (codon - 1) * 3
             seq[i:i + 3] = list(new_codon)
-        genome = "".join(random.choice("ACGT") for _ in range(20000)) \
-            + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
-        gi = GenomeIndex([("c1", genome)])
+        genome = ''.join((random.choice('ACGT') for _ in range(20000))) + ''.join(seq) + ''.join((random.choice('ACGT') for _ in range(20000)))
+        gi = GenomeIndex([('c1', genome)])
         muts, _mapped, stats = detect_point_mutations(gi, db)
-        return muts, stats
-
-    # G81D ALONE: only the unconditional ciprofloxacin claim may fire
-    muts, stats = run([(81, "GAC")])
-    calls81 = [m for m in muts if m["gene"] == "gyrA" and m["codon"] == 81]
+        return (muts, stats)
+    muts, stats = run([(81, 'GAC')])
+    calls81 = [m for m in muts if m['gene'] == 'gyrA' and m['codon'] == 81]
     assert len(calls81) == 1, calls81
-    ph = calls81[0]["phenotype"]
-    assert "Nalidixic acid" not in ph, ph
-    assert "Ciprofloxacin" in ph, ph
-    assert stats["required_companion_missing_skipped"] >= 1
-
-    # G81D + D82G TOGETHER: each row's companion is present, the nalidixic
-    # claim (the conditional row) fires
-    muts, stats = run([(81, "GAC"), (82, "GGC")])
-    calls = [m for m in muts if m["gene"] == "gyrA" and m["codon"] in (81, 82)]
+    ph = calls81[0]['phenotype']
+    assert 'Nalidixic acid' not in ph, ph
+    assert 'Ciprofloxacin' in ph, ph
+    assert stats['required_companion_missing_skipped'] >= 1
+    muts, stats = run([(81, 'GAC'), (82, 'GGC')])
+    calls = [m for m in muts if m['gene'] == 'gyrA' and m['codon'] in (81, 82)]
     assert calls, muts
-    assert any("Nalidixic acid" in c["phenotype"] for c in calls), calls
-    assert stats["required_companion_missing_skipped"] == 0
-
+    assert any(('Nalidixic acid' in c['phenotype'] for c in calls)), calls
+    assert stats['required_companion_missing_skipped'] == 0
 
 def test_align_stats_excludes_ambiguous_matches():
     """flaw 470: byte equality scored an ambiguous base pair as a MATCH. An
@@ -2515,15 +2030,14 @@ def test_align_stats_excludes_ambiguous_matches():
     relabeling honest partial calls "detected" at the 90% gate. Only an
     unambiguous reference base matching the genome base counts; ambiguous
     pairs still consume the aligned span for coverage."""
-    allele = "ACGT" + "N" * 120 + "ACGT"
-    region = "ACGT" + "N" * 120 + "CCGT"   # 1 real mismatch, N run identical
+    allele = 'ACGT' + 'N' * 120 + 'ACGT'
+    region = 'ACGT' + 'N' * 120 + 'CCGT'
     identity, coverage, matches, aligned, t0, t1 = _align_stats(allele, region)
-    assert matches == 7, matches             # 4 + 3, the 120 N-N pairs excluded
-    assert aligned == 128, aligned           # the N run still consumes the span
-    assert abs(identity - 7 / 128) < 1e-9, identity
+    assert matches == 7, matches
+    assert aligned == 128, aligned
+    assert abs(identity - 7 / 128) < 1e-09, identity
     assert coverage == 1.0, coverage
-    # an unambiguous allele is untouched: no change to clean alignments
-    i2, c2, m2, a2, _, _ = _align_stats("ACGT" * 30, "ACGT" * 30)
+    i2, c2, m2, a2, _, _ = _align_stats('ACGT' * 30, 'ACGT' * 30)
     assert m2 == a2 == 120 and i2 == 1.0
 
 def test_pointfinder_required_dotted_alternatives():
@@ -2537,36 +2051,27 @@ def test_pointfinder_required_dotted_alternatives():
     was dropped even though the table's own alternatives accept it."""
     import random
     from pathoshield_engine import _required_satisfied
-    req = "gyrA_1_CP073768.1_S83L.W.A.V"
-    for aa in "LWAV":
-        assert _required_satisfied(req, {("gyrA", f"S83{aa}")}), aa
-    assert not _required_satisfied(req, {("gyrA", "S83I")})
-    assert not _required_satisfied(req, {("parC", "S83W")})  # wrong gene root
-    # D87N.G.Y.K: D87G is a listed companion and must satisfy
-    assert _required_satisfied("gyrA_D87N.G.Y.K", {("gyrA", "D87G")})
-    assert _required_satisfied("gyrA_S83Y.F.A", {("gyrA", "S83F")})
-    # multi-set requirement: the second set satisfied via a suffix variant
-    assert _required_satisfied("gyrA_S83I;gyrA_D87N.G.Y.K", {("gyrA", "D87G")})
-    # a part that carries its own codon digits is a whole change token
-    assert _required_satisfied("gyrA_S83L.W83R", {("gyrA", "W83R")})
-
-    # end to end: S83W + A84P must keep the codon-84 claim
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
-    wt = db.species_tables["escherichia_coli"]["gyrA"]
+    req = 'gyrA_1_CP073768.1_S83L.W.A.V'
+    for aa in 'LWAV':
+        assert _required_satisfied(req, {('gyrA', f'S83{aa}')}), aa
+    assert not _required_satisfied(req, {('gyrA', 'S83I')})
+    assert not _required_satisfied(req, {('parC', 'S83W')})
+    assert _required_satisfied('gyrA_D87N.G.Y.K', {('gyrA', 'D87G')})
+    assert _required_satisfied('gyrA_S83Y.F.A', {('gyrA', 'S83F')})
+    assert _required_satisfied('gyrA_S83I;gyrA_D87N.G.Y.K', {('gyrA', 'D87G')})
+    assert _required_satisfied('gyrA_S83L.W83R', {('gyrA', 'W83R')})
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=['escherichia_coli'])
+    wt = db.species_tables['escherichia_coli']['gyrA']
     random.seed(3)
     seq = list(wt)
-    seq[(83 - 1) * 3:(83 - 1) * 3 + 3] = list("TGG")   # S83W
-    seq[(84 - 1) * 3:(84 - 1) * 3 + 3] = list("CCG")   # A84P
-    genome = "".join(random.choice("ACGT") for _ in range(20000)) \
-        + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
-    gi = GenomeIndex([("c1", genome)])
+    seq[(83 - 1) * 3:(83 - 1) * 3 + 3] = list('TGG')
+    seq[(84 - 1) * 3:(84 - 1) * 3 + 3] = list('CCG')
+    genome = ''.join((random.choice('ACGT') for _ in range(20000))) + ''.join(seq) + ''.join((random.choice('ACGT') for _ in range(20000)))
+    gi = GenomeIndex([('c1', genome)])
     muts, _mapped, stats = detect_point_mutations(gi, db)
-    c84 = [m for m in muts if m["gene"] == "gyrA" and m["codon"] == 84]
-    assert c84 and "Ciprofloxacin" in c84[0]["phenotype"], muts
-    assert stats["required_companion_missing_skipped"] == 0
-
-
-
+    c84 = [m for m in muts if m['gene'] == 'gyrA' and m['codon'] == 84]
+    assert c84 and 'Ciprofloxacin' in c84[0]['phenotype'], muts
+    assert stats['required_companion_missing_skipped'] == 0
 
 def test_report_layer_reads_consumer_fields_as_text():
     """flaw 510 regression: the report layer (interpret, dedupe, the class
@@ -2579,39 +2084,19 @@ def test_report_layer_reads_consumer_fields_as_text():
     identity broke the best-copy comparison, and a row missing "phenotype"
     crashed the union outright. Every field now reads as text (str()) or as a
     number-or-zero helper, and the sort keys coerce each component."""
-    # non-string fields must not crash
-    out = interpret(
-        [{"gene": "g", "allele": "a", "call": "detected", "drug_class": 5,
-          "phenotype": 1.5},
-         {"gene": ["x"], "allele": "b", "call": "detected"},
-         {"gene": "mcr-1", "allele": "c", "call": "detected", "phenotype": 7}],
-        [{"gene": "gyrA", "codon": "1", "change": "x"},
-         {"gene": "gyrA", "codon": 2, "change": ["y"]}])
-    assert len(out["detected"]) == 3, out
-    assert len(out["critical"]) == 1, out          # only the mcr-1 row badges
-    assert all(isinstance(g, str) for c in out["by_class"] for g in c["genes"])
-    # mixed-type codons sort without crashing, engine behaviour unchanged
-    merged = dedupe_mutations([
-        {"gene": "g", "codon": 1, "change": "x", "phenotype": "Ampicillin",
-         "species_ref": "sp1"},
-        {"gene": "g", "codon": 1, "change": "x", "phenotype": "ampicillin",
-         "species_ref": "sp2"},
-        {"gene": "g", "codon": "1", "change": "x"}])
+    out = interpret([{'gene': 'g', 'allele': 'a', 'call': 'detected', 'drug_class': 5, 'phenotype': 1.5}, {'gene': ['x'], 'allele': 'b', 'call': 'detected'}, {'gene': 'mcr-1', 'allele': 'c', 'call': 'detected', 'phenotype': 7}], [{'gene': 'gyrA', 'codon': '1', 'change': 'x'}, {'gene': 'gyrA', 'codon': 2, 'change': ['y']}])
+    assert len(out['detected']) == 3, out
+    assert len(out['critical']) == 1, out
+    assert all((isinstance(g, str) for c in out['by_class'] for g in c['genes']))
+    merged = dedupe_mutations([{'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'Ampicillin', 'species_ref': 'sp1'}, {'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'ampicillin', 'species_ref': 'sp2'}, {'gene': 'g', 'codon': '1', 'change': 'x'}])
     assert len(merged) == 2, merged
-    mrow = next(m for m in merged if m.get("codon") == 1)
-    assert mrow["phenotype"] == "Ampicillin", merged
-    assert mrow["species_ref"] == "sp1; sp2", merged
-    # a row missing "phenotype" merges without crashing (the union defaulted)
-    merged2 = dedupe_mutations([
-        {"gene": "g", "codon": 1, "change": "x", "phenotype": "A"},
-        {"gene": "g", "codon": 1, "change": "x"}])
-    assert merged2[0]["phenotype"] == "A", merged2
-    # a numeric-string identity must not crash the best-copy comparison
-    merged3 = dedupe_mutations([
-        {"gene": "g", "codon": 1, "change": "x", "identity_pct": "abc"},
-        {"gene": "g", "codon": 1, "change": "x", "identity_pct": 99.0}])
-    assert merged3[0]["identity_pct"] == 99.0, merged3
-
+    mrow = next((m for m in merged if m.get('codon') == 1))
+    assert mrow['phenotype'] == 'Ampicillin', merged
+    assert mrow['species_ref'] == 'sp1; sp2', merged
+    merged2 = dedupe_mutations([{'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'A'}, {'gene': 'g', 'codon': 1, 'change': 'x'}])
+    assert merged2[0]['phenotype'] == 'A', merged2
+    merged3 = dedupe_mutations([{'gene': 'g', 'codon': 1, 'change': 'x', 'identity_pct': 'abc'}, {'gene': 'g', 'codon': 1, 'change': 'x', 'identity_pct': 99.0}])
+    assert merged3[0]['identity_pct'] == 99.0, merged3
 
 def test_nuc_verifier_skips_ambiguous_wildtype_bases():
     """flaw 509 regression: the load-time NUC ref verifier compared the table's
@@ -2624,28 +2109,24 @@ def test_nuc_verifier_skips_ambiguous_wildtype_bases():
     the deletion-span check."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
-            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
-        wt = "ACGTN" + "ACGT" * 20      # N at 0-based 4
-        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
-            fh.write(">rpoB_1_ACC1\n" + wt + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\n")
-            # ambiguous wt base at the annotated position: verifies nothing
-            fh.write("NUC\tA\t\t5\trpoB_1_ACC1\tT\tRifamycin\tres\t1\tx\t\n")
-            # a real wrong ref still flags
-            fh.write("NUC\tC\t\t6\trpoB_1_ACC1\tT\tRifamycin\tres\t2\tx\t\n")
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        pointfinder_species=["testsp"])
-    assert r.pf_nuc_ref_mismatch == [
-        "testsp/rpoB codon 6: table Ref C vs wild-type A"], r.pf_nuc_ref_mismatch
-
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'rifamycin.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_X1\n' + 'ACGT' * 75 + '\n')
+        wt = 'ACGTN' + 'ACGT' * 20
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_ACC1\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\t\t5\trpoB_1_ACC1\tT\tRifamycin\tres\t1\tx\t\n')
+            fh.write('NUC\tC\t\t6\trpoB_1_ACC1\tT\tRifamycin\tres\t2\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+    assert r.pf_nuc_ref_mismatch == ['testsp/rpoB codon 6: table Ref C vs wild-type A'], r.pf_nuc_ref_mismatch
 
 def test_ambiguous_insertion_at_locus_counts_ambiguity_not_wildtype():
     """flaw 508 regression: an insertion row whose gap sits exactly at the
@@ -2657,34 +2138,27 @@ def test_ambiguous_insertion_at_locus_counts_ambiguity_not_wildtype():
     locus-matching ambiguous gap and count it in the ambiguity buckets
     instead; a clean non-matching insertion still reads wild-type, and a
     matching one still fires."""
-    db = ReferenceDB(refdb_dir="refdb", pfdb_dir="pfdb",
-                     pointfinder_species=["staphylococcus_aureus"])
-    recs = read_fasta(os.path.join("pfdb", "staphylococcus_aureus", "rpoB.fsa"),
-                      is_path=True)
-    wt = recs[0][1].upper().replace("U", "T")
-    def scan(q):
-        res, _, pstats = detect_point_mutations(GenomeIndex([("c1", q)]), db)
-        return res, pstats
-    # ambiguous insertion at the NUC ins row's locus: ambiguity, never wild-type
-    res, ps = scan(wt[:1419] + "GGN" + wt[1419:])
-    assert ps.get("nucs_with_ambiguity", 0) >= 1, ps
-    assert ps.get("nucs_read_wildtype", 0) == 0, ps
-    # a matching insertion still fires
-    res2, ps2 = scan(wt[:1419] + "GGA" + wt[1419:])
-    assert ps2.get("nucs_ins_fired", 0) == 1, ps2
-    assert ps2.get("nucs_with_ambiguity", 0) == 0, ps2
-    # a clean insertion the table does not list still reads wild-type
-    res3, ps3 = scan(wt[:1419] + "AAA" + wt[1419:])
-    assert ps3.get("nucs_with_ambiguity", 0) == 0, ps3
-    assert ps3.get("nucs_read_wildtype", 0) >= 1, ps3
-    # the AA ins branch: an ambiguous gap at the protein-ins row's locus counts
-    # ambiguity, a matching one fires
-    res4, ps4 = scan(wt[:1422] + "GGN" + wt[1422:])
-    assert ps4.get("codons_with_ambiguity", 0) >= 1, ps4
-    res5, ps5 = scan(wt[:1422] + "GGG" + wt[1422:])
-    assert ps5.get("codons_ins_fired", 0) == 1, ps5
-    assert ps5.get("codons_with_ambiguity", 0) == 0, ps5
+    db = ReferenceDB(refdb_dir='refdb', pfdb_dir='pfdb', pointfinder_species=['staphylococcus_aureus'])
+    recs = read_fasta(os.path.join('pfdb', 'staphylococcus_aureus', 'rpoB.fsa'), is_path=True)
+    wt = recs[0][1].upper().replace('U', 'T')
 
+    def scan(q):
+        res, _, pstats = detect_point_mutations(GenomeIndex([('c1', q)]), db)
+        return (res, pstats)
+    res, ps = scan(wt[:1419] + 'GGN' + wt[1419:])
+    assert ps.get('nucs_with_ambiguity', 0) >= 1, ps
+    assert ps.get('nucs_read_wildtype', 0) == 0, ps
+    res2, ps2 = scan(wt[:1419] + 'GGA' + wt[1419:])
+    assert ps2.get('nucs_ins_fired', 0) == 1, ps2
+    assert ps2.get('nucs_with_ambiguity', 0) == 0, ps2
+    res3, ps3 = scan(wt[:1419] + 'AAA' + wt[1419:])
+    assert ps3.get('nucs_with_ambiguity', 0) == 0, ps3
+    assert ps3.get('nucs_read_wildtype', 0) >= 1, ps3
+    res4, ps4 = scan(wt[:1422] + 'GGN' + wt[1422:])
+    assert ps4.get('codons_with_ambiguity', 0) >= 1, ps4
+    res5, ps5 = scan(wt[:1422] + 'GGG' + wt[1422:])
+    assert ps5.get('codons_ins_fired', 0) == 1, ps5
+    assert ps5.get('codons_with_ambiguity', 0) == 0, ps5
 
 def test_substitution_adjacent_to_insertion_still_fires():
     """flaw 507 regression: when a substitution sits right beside an insertion
@@ -2702,44 +2176,37 @@ def test_substitution_adjacent_to_insertion_still_fires():
     the tie-slid windows before counting itself outside."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        refdb_dir = os.path.join(tmp, "refdb"); pfdb_dir = os.path.join(tmp, "pfdb")
-        sp_dir = os.path.join(pfdb_dir, "testsp")
-        os.makedirs(sp_dir); os.makedirs(refdb_dir)
-        with open(os.path.join(refdb_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
-        with open(os.path.join(refdb_dir, "rifamycin.fsa"), "w") as fh:
-            fh.write(">rpoB_1_X1\n" + "ACGT" * 75 + "\n")
-        recs = read_fasta(os.path.join("pfdb", "staphylococcus_aureus", "rpoB.fsa"),
-                          is_path=True)
-        mini = recs[0][1].upper().replace("U", "T")[1350:1500]  # codon 24 = wt codon 474
-        with open(os.path.join(sp_dir, "rpoB.fsa"), "w") as fh:
-            fh.write(">rpoB_1_X1\n" + mini + "\n")
-        with open(os.path.join(sp_dir, "phenotypes.txt"), "w") as fh:
-            fh.write("TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\t"
-                     "Phenotype\tPMID\tMechanism of resistance\tNotes\tRequired mutation\n")
-            # the published pair, each conditioned on the other
-            fh.write("AA\tAAT\tN\t24\trpoB_1_X1\tK\tRifamycin\tRifampicin\t1\t"
-                     "Target modification\t\trpoB_1_X1_ins25\n")
-            fh.write("AA\t-\tins\t25\trpoB_1_X1\tG\tRifamycin\tRifampicin\t2\t"
-                     "Target modification\t\trpoB_1_X1_N24K\n")
-        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                         pointfinder_species=["testsp"])
-        both = mini[:69] + "AAA" + "GGG" + mini[72:]
-        res, _, pstats = detect_point_mutations(GenomeIndex([("c1", both)]), db)
-        calls = sorted((r["codon"], r["change"]) for r in res)
-        assert calls == [(24, "N24K"), (25, "25insG")], calls
-        assert pstats.get("required_companion_missing_skipped", 0) == 0, pstats
-        # each half alone stays gate-dropped exactly as the table intends
-        k_only = mini[:69] + "AAA" + mini[72:]
-        res2, _, ps2 = detect_point_mutations(GenomeIndex([("c1", k_only)]), db)
-        assert res2 == [] and ps2.get("required_companion_missing_skipped", 0) == 1
-        g_only = mini[:72] + "GGG" + mini[72:]
-        res3, _, ps3 = detect_point_mutations(GenomeIndex([("c1", g_only)]), db)
-        assert res3 == [] and ps3.get("required_companion_missing_skipped", 0) == 1
-        # the wild type stays clean
-        res4, _, _ = detect_point_mutations(GenomeIndex([("c1", mini)]), db)
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'rifamycin.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_X1\n' + 'ACGT' * 75 + '\n')
+        recs = read_fasta(os.path.join('pfdb', 'staphylococcus_aureus', 'rpoB.fsa'), is_path=True)
+        mini = recs[0][1].upper().replace('U', 'T')[1350:1500]
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_1_X1\n' + mini + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\tRequired mutation\n')
+            fh.write('AA\tAAT\tN\t24\trpoB_1_X1\tK\tRifamycin\tRifampicin\t1\tTarget modification\t\trpoB_1_X1_ins25\n')
+            fh.write('AA\t-\tins\t25\trpoB_1_X1\tG\tRifamycin\tRifampicin\t2\tTarget modification\t\trpoB_1_X1_N24K\n')
+        db = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp'])
+        both = mini[:69] + 'AAA' + 'GGG' + mini[72:]
+        res, _, pstats = detect_point_mutations(GenomeIndex([('c1', both)]), db)
+        calls = sorted(((r['codon'], r['change']) for r in res))
+        assert calls == [(24, 'N24K'), (25, '25insG')], calls
+        assert pstats.get('required_companion_missing_skipped', 0) == 0, pstats
+        k_only = mini[:69] + 'AAA' + mini[72:]
+        res2, _, ps2 = detect_point_mutations(GenomeIndex([('c1', k_only)]), db)
+        assert res2 == [] and ps2.get('required_companion_missing_skipped', 0) == 1
+        g_only = mini[:72] + 'GGG' + mini[72:]
+        res3, _, ps3 = detect_point_mutations(GenomeIndex([('c1', g_only)]), db)
+        assert res3 == [] and ps3.get('required_companion_missing_skipped', 0) == 1
+        res4, _, _ = detect_point_mutations(GenomeIndex([('c1', mini)]), db)
         assert res4 == []
-
 
 def test_required_gate_accepts_ins_companion_tokens():
     """flaw 506 regression: an insertion companion token is codon-LAST in the
@@ -2753,29 +2220,16 @@ def test_required_gate_accepts_ins_companion_tokens():
     rifampicin mechanism reported nothing. An ins token now matches any fired
     insertion call on the same gene root; equating codons would compare an AA
     codon against a nucleotide position, which no table intends."""
-    assert _required_satisfied("rpoB_1_AP020316.1_ins475",
-                               {("rpoB", "475insAAA")})
-    assert _required_satisfied("rpoB_1_AP020316.1_ins475",
-                               {("rpoB", "1419insGGG")})
-    assert _required_satisfied("rpoB_ins475", {("rpoB", "475insAAA")})
-    # a substitution alone, another gene's insertion and a deletion do NOT
-    # satisfy an ins gate
-    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
-                                   {("rpoB", "N474K")})
-    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
-                                   {("parC", "475insAAA")})
-    assert not _required_satisfied("rpoB_1_AP020316.1_ins475",
-                                   {("rpoB", "475del")})
-    # the reverse pair: the ins call's own companion names N474K
-    assert _required_satisfied("rpoB_1_AP020316.1_N474K",
-                               {("rpoB", "1419insGGG"), ("rpoB", "N474K")})
-    # the older shapes stay intact
-    assert _required_satisfied("gyrA_1_CP073768.1_S83L.W", {("gyrA", "S83W")})
-    assert _required_satisfied(
-        "gyrA_1_CP031265.1_S84L,grlA_1_CP026964.1_S80F",
-        {("gyrA", "S84L"), ("grlA", "S80F")})
-    assert _required_satisfied("", {("gyrA", "S84L")})
-
+    assert _required_satisfied('rpoB_1_AP020316.1_ins475', {('rpoB', '475insAAA')})
+    assert _required_satisfied('rpoB_1_AP020316.1_ins475', {('rpoB', '1419insGGG')})
+    assert _required_satisfied('rpoB_ins475', {('rpoB', '475insAAA')})
+    assert not _required_satisfied('rpoB_1_AP020316.1_ins475', {('rpoB', 'N474K')})
+    assert not _required_satisfied('rpoB_1_AP020316.1_ins475', {('parC', '475insAAA')})
+    assert not _required_satisfied('rpoB_1_AP020316.1_ins475', {('rpoB', '475del')})
+    assert _required_satisfied('rpoB_1_AP020316.1_N474K', {('rpoB', '1419insGGG'), ('rpoB', 'N474K')})
+    assert _required_satisfied('gyrA_1_CP073768.1_S83L.W', {('gyrA', 'S83W')})
+    assert _required_satisfied('gyrA_1_CP031265.1_S84L,grlA_1_CP026964.1_S80F', {('gyrA', 'S84L'), ('grlA', 'S80F')})
+    assert _required_satisfied('', {('gyrA', 'S84L')})
 
 def test_is_critical_tolerates_whitespace_and_none():
     """flaw 505 regression: is_critical() read the gene with gene.lower() and
@@ -2784,14 +2238,11 @@ def test_is_critical_tolerates_whitespace_and_none():
     row whose gene carried padding - exactly the consumer-supplied rows the
     interpret boundary accepts (flaw 504) - lost its CRITICAL badge instead
     of raising. The gate must fail open on formatting noise, never on it."""
-    assert is_critical("blaKPC") and is_critical(" blaKPC ")
-    assert is_critical("\tblaKPC\n") and is_critical("MCR-1 ")
-    assert is_critical(" vanhax ") and is_critical("blaOXA-48\r")
-    # a non-marker with padding still reads False, not True
-    assert not is_critical(" rpoB ")
-    # None and empty read False without raising
-    assert not is_critical(None) and not is_critical("")
-
+    assert is_critical('blaKPC') and is_critical(' blaKPC ')
+    assert is_critical('\tblaKPC\n') and is_critical('MCR-1 ')
+    assert is_critical(' vanhax ') and is_critical('blaOXA-48\r')
+    assert not is_critical(' rpoB ')
+    assert not is_critical(None) and (not is_critical(''))
 
 def test_interpret_survives_rows_with_missing_optional_fields():
     """flaw 504 regression: interpret() hard-indexed h["call"] and
@@ -2802,22 +2253,16 @@ def test_interpret_survives_rows_with_missing_optional_fields():
     bucket (it asserts nothing, so 'shown so nothing is hidden' is the honest
     place), and a detected hit without a phenotype degrades to an unknown
     class with no drugs, exactly like a blank one."""
-    min_hit = {"gene": "x", "allele": "x_1"}
-    min_det = {"gene": "x", "allele": "x_1", "call": "detected",
-               "drug_class": "Tetracycline"}
-    out = interpret([min_hit, min_det], [{"gene": "gyrA", "change": "S83L"}])
-    assert [h.get("allele") for h in out["low_confidence"]] == ["x_1"], out
-    assert not out["detected"] or all(h["call"] == "detected" for h in out["detected"])
-    assert out["by_class"] == [{"drug_class": "Tetracycline", "drugs": [],
-                                "genes": ["x"]}], out["by_class"]
-    assert len(out["mutations"]) == 1, out["mutations"]
-    # a row missing "gene" and "drug_class" too still buckets without
-    # crashing: a blank class reads as the "unknown" bucket, gene as "?"
-    out2 = interpret([{"call": "detected"}], [])
-    assert len(out2["detected"]) == 1, out2
-    assert out2["by_class"] == [{"drug_class": "unknown", "drugs": [],
-                                 "genes": ["?"]}], out2
-
+    min_hit = {'gene': 'x', 'allele': 'x_1'}
+    min_det = {'gene': 'x', 'allele': 'x_1', 'call': 'detected', 'drug_class': 'Tetracycline'}
+    out = interpret([min_hit, min_det], [{'gene': 'gyrA', 'change': 'S83L'}])
+    assert [h.get('allele') for h in out['low_confidence']] == ['x_1'], out
+    assert not out['detected'] or all((h['call'] == 'detected' for h in out['detected']))
+    assert out['by_class'] == [{'drug_class': 'Tetracycline', 'drugs': [], 'genes': ['x']}], out['by_class']
+    assert len(out['mutations']) == 1, out['mutations']
+    out2 = interpret([{'call': 'detected'}], [])
+    assert len(out2['detected']) == 1, out2
+    assert out2['by_class'] == [{'drug_class': 'unknown', 'drugs': [], 'genes': ['?']}], out2
 
 def test_phenotype_required_gene_gate():
     """flaw 471 regression: the phenotypes table's Required_gene column was
@@ -2828,44 +2273,35 @@ def test_phenotype_required_gene_gate():
     mutation tables' Required column had (flaw 467)."""
     import tempfile, random
     random.seed(471)
-    nara = "".join(random.choice("ACGT") for _ in range(660))
-    narb = "".join(random.choice("ACGT") for _ in range(660))
-    shv = "".join(random.choice("ACGT") for _ in range(660))
+    nara = ''.join((random.choice('ACGT') for _ in range(660)))
+    narb = ''.join((random.choice('ACGT') for _ in range(660)))
+    shv = ''.join((random.choice('ACGT') for _ in range(660)))
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
-            fh.write("NarA_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\t"
-                     "ATPase subunit, only causes resistance if both subunits are present\tNarB_1_MN590304\n")
-            fh.write("NarB_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\t"
-                     "permease subunit, only causes resistance if both subunits are present\tNarA_1_MN590304\n")
-            fh.write("blaSHV-110_1_HQ877615\tBeta-lactam\tUnknown Beta-lactam\tEnzymatic inactivation\t99999\t"
-                     "Class A\tChromosomal\n")
-        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
-            fh.write(">NarA_1_MN590304\n" + nara + "\n")
-            fh.write(">NarB_1_MN590304\n" + narb + "\n")
-        with open(os.path.join(rd, "beta-lactam.fsa"), "w") as fh:
-            fh.write(">blaSHV-110_1_HQ877615\n" + shv + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-        # only ONE subunit in the genome: the conditional call must not fire
-        gi1 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + nara + "ACGTACGTACGTACGTACGT")])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n')
+            fh.write('NarA_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\tATPase subunit, only causes resistance if both subunits are present\tNarB_1_MN590304\n')
+            fh.write('NarB_1_MN590304\tIonophores\tNarasin, Salinomycin, Maduramicin\tEfflux pump\t12345\tpermease subunit, only causes resistance if both subunits are present\tNarA_1_MN590304\n')
+            fh.write('blaSHV-110_1_HQ877615\tBeta-lactam\tUnknown Beta-lactam\tEnzymatic inactivation\t99999\tClass A\tChromosomal\n')
+        with open(os.path.join(rd, 'ionophores.fsa'), 'w') as fh:
+            fh.write('>NarA_1_MN590304\n' + nara + '\n')
+            fh.write('>NarB_1_MN590304\n' + narb + '\n')
+        with open(os.path.join(rd, 'beta-lactam.fsa'), 'w') as fh:
+            fh.write('>blaSHV-110_1_HQ877615\n' + shv + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        gi1 = GenomeIndex([('c1', 'ACGTACGTACGTACGTACGT' + nara + 'ACGTACGTACGTACGTACGT')])
         hits1, stats1 = detect_alleles(gi1, r)
-        assert "NarA" not in {h["gene"] for h in hits1}, hits1
-        assert stats1["required_gene_missing_skipped"] == 1, stats1
-        # both subunits present: both conditional calls fire
-        gi2 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + nara + "ACGTACGT" + narb
-                            + "ACGTACGTACGTACGTACGT")])
+        assert 'NarA' not in {h['gene'] for h in hits1}, hits1
+        assert stats1['required_gene_missing_skipped'] == 1, stats1
+        gi2 = GenomeIndex([('c1', 'ACGTACGTACGTACGTACGT' + nara + 'ACGTACGT' + narb + 'ACGTACGTACGTACGTACGT')])
         hits2, stats2 = detect_alleles(gi2, r)
-        assert {"NarA", "NarB"} <= {h["gene"] for h in hits2}, hits2
-        assert stats2["required_gene_missing_skipped"] == 0, stats2
-        # 'Chromosomal' names no gene in the database: the requirement is not
-        # checkable, so the blaSHV-110 call survives
-        gi3 = GenomeIndex([("c1", "ACGTACGTACGTACGTACGT" + shv + "ACGTACGTACGTACGTACGT")])
+        assert {'NarA', 'NarB'} <= {h['gene'] for h in hits2}, hits2
+        assert stats2['required_gene_missing_skipped'] == 0, stats2
+        gi3 = GenomeIndex([('c1', 'ACGTACGTACGTACGTACGT' + shv + 'ACGTACGTACGTACGTACGT')])
         hits3, stats3 = detect_alleles(gi3, r)
-        assert "blaSHV-110" in {h["gene"] for h in hits3}, hits3
-        assert stats3["required_gene_missing_skipped"] == 0, stats3
-
+        assert 'blaSHV-110' in {h['gene'] for h in hits3}, hits3
+        assert stats3['required_gene_missing_skipped'] == 0, stats3
 
 def test_genome_index_soft_masked_lowercase():
     """flaw 472 regression: GenomeIndex and allele_kmers hashed lowercase
@@ -2875,15 +2311,13 @@ def test_genome_index_soft_masked_lowercase():
     uppercases), but the engine API silently returned no calls."""
     import random
     random.seed(472)
-    seq = "".join(random.choice("ACGT") for _ in range(1600))
+    seq = ''.join((random.choice('ACGT') for _ in range(1600)))
     from pathoshield_engine import allele_kmers
-    gi_up = GenomeIndex([("c", seq)])
-    gi_low = GenomeIndex([("c", seq.lower())])
-    assert len(gi_low.keys) > 0, "lowercase contig produced an empty index"
+    gi_up = GenomeIndex([('c', seq)])
+    gi_low = GenomeIndex([('c', seq.lower())])
+    assert len(gi_low.keys) > 0, 'lowercase contig produced an empty index'
     assert len(gi_low.keys) == len(gi_up.keys), (len(gi_low.keys), len(gi_up.keys))
-    assert allele_kmers(seq.lower()).size == allele_kmers(seq).size, (
-        allele_kmers(seq.lower()).size, allele_kmers(seq).size)
-
+    assert allele_kmers(seq.lower()).size == allele_kmers(seq).size, (allele_kmers(seq.lower()).size, allele_kmers(seq).size)
 
 def test_parse_allele_name_ena_prefix():
     """flaw 474 regression: the underscored-accession rule accepted only
@@ -2892,16 +2326,13 @@ def test_parse_allele_name_ena_prefix():
     3-part rule and lost their "ENA" prefix: the printed accession was not
     the record's real accession."""
     r = ReferenceDB.__new__(ReferenceDB)
-    fam, gene, acc = r.parse_allele_name("kmr_1_ENA_ACB88605")
-    assert (fam, gene, acc) == ("kmr", "kmr", "ENA_ACB88605"), (fam, gene, acc)
-    fam, gene, acc = r.parse_allele_name("tva(A)_1_ENA_SOX29786")
-    assert (fam, gene, acc) == ("tva(A)", "tva(A)", "ENA_SOX29786"), (fam, gene, acc)
-    # the two-letter prefixes and the plain shapes must not move
-    assert r.parse_allele_name("blaOXA-252_1_NG_050608") == ("blaOXA", "blaOXA-252", "NG_050608")
-    assert r.parse_allele_name("VanHAX_PT_1_DQ018710") == ("VanHAX_PT", "VanHAX_PT", "DQ018710")
-    assert r.parse_allele_name("mcr-1.1_1_KP347127") == ("mcr-1", "mcr-1.1", "KP347127")
-
-
+    fam, gene, acc = r.parse_allele_name('kmr_1_ENA_ACB88605')
+    assert (fam, gene, acc) == ('kmr', 'kmr', 'ENA_ACB88605'), (fam, gene, acc)
+    fam, gene, acc = r.parse_allele_name('tva(A)_1_ENA_SOX29786')
+    assert (fam, gene, acc) == ('tva(A)', 'tva(A)', 'ENA_SOX29786'), (fam, gene, acc)
+    assert r.parse_allele_name('blaOXA-252_1_NG_050608') == ('blaOXA', 'blaOXA-252', 'NG_050608')
+    assert r.parse_allele_name('VanHAX_PT_1_DQ018710') == ('VanHAX_PT', 'VanHAX_PT', 'DQ018710')
+    assert r.parse_allele_name('mcr-1.1_1_KP347127') == ('mcr-1', 'mcr-1.1', 'KP347127')
 
 def test_family_undotted_hyphen_digit_gene_joins_dotted_siblings():
     """flaw 476 regression: the variant strip fired on a gene whose OWN name
@@ -2913,21 +2344,19 @@ def test_family_undotted_hyphen_digit_gene_joins_dotted_siblings():
     database itself carrying dotted variants of the full hyphenated name.
     Genes WITHOUT dotted variants (ARR, cepA, aac(6'), tet(O/W)) keep their
     shipped collapse, and so does every bla* bucket."""
-    refdb = ReferenceDB("refdb", "pfdb")
-    fam_of = {a["name"]: a["family"] for a in refdb.alleles}
-    assert fam_of["mcr-8_1_MG736312"] == "mcr-8", fam_of["mcr-8_1_MG736312"]
-    assert fam_of["mcr-10_1_MN179494"] == "mcr-10", fam_of["mcr-10_1_MN179494"]
-    assert "mcr" not in refdb.family_index
-    assert len(refdb.family_index["mcr-8"]) == 5   # _1 plus the four dotted
-    assert len(refdb.family_index["mcr-10"]) == 5
-    # shipped collapse kept where no dotted variant exists
-    arr = [a for a in refdb.alleles if a["gene"] == "ARR-2"]
-    assert arr and arr[0]["family"] == "ARR", arr
-    pom = [a for a in refdb.alleles if a["gene"] == "POM-1"]
-    assert pom and pom[0]["family"] == "POM", pom
-    tem = [a for a in refdb.alleles if a["gene"] == "blaTEM-2"]
-    assert tem and tem[0]["family"] == "blaTEM", tem
-
+    refdb = ReferenceDB('refdb', 'pfdb')
+    fam_of = {a['name']: a['family'] for a in refdb.alleles}
+    assert fam_of['mcr-8_1_MG736312'] == 'mcr-8', fam_of['mcr-8_1_MG736312']
+    assert fam_of['mcr-10_1_MN179494'] == 'mcr-10', fam_of['mcr-10_1_MN179494']
+    assert 'mcr' not in refdb.family_index
+    assert len(refdb.family_index['mcr-8']) == 5
+    assert len(refdb.family_index['mcr-10']) == 5
+    arr = [a for a in refdb.alleles if a['gene'] == 'ARR-2']
+    assert arr and arr[0]['family'] == 'ARR', arr
+    pom = [a for a in refdb.alleles if a['gene'] == 'POM-1']
+    assert pom and pom[0]['family'] == 'POM', pom
+    tem = [a for a in refdb.alleles if a['gene'] == 'blaTEM-2']
+    assert tem and tem[0]['family'] == 'blaTEM', tem
 
 def test_render_results_low_confidence_only_not_susceptible():
     """flaw 477 regression: the plain-language verdict said "Nothing flagged.
@@ -2939,28 +2368,16 @@ def test_render_results_low_confidence_only_not_susceptible():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    base = {"detected": [], "partial": [], "critical": [], "by_class": [],
-            "mutations": [], "genome_bp": 60000, "contigs": 1,
-            "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
-            "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
-            "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-            "mapped_genes": 1, "source": "probe"}
-    one = dict(base, low_confidence=[
-        {"gene": "noise_gene", "allele": "x", "identity_pct": 40.0, "coverage_pct": 30.0}])
-    many = dict(base, low_confidence=[
-        {"gene": f"noise{i}", "allele": "x", "identity_pct": 40.0, "coverage_pct": 30.0}
-        for i in range(3)])
-    for r, expect in ((one, "One low-confidence look-alike"),
-                      (many, "3 low-confidence look-alikes")):
+    base = {'detected': [], 'partial': [], 'critical': [], 'by_class': [], 'mutations': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
+    one = dict(base, low_confidence=[{'gene': 'noise_gene', 'allele': 'x', 'identity_pct': 40.0, 'coverage_pct': 30.0}])
+    many = dict(base, low_confidence=[{'gene': f'noise{i}', 'allele': 'x', 'identity_pct': 40.0, 'coverage_pct': 30.0} for i in range(3)])
+    for r, expect in ((one, 'One low-confidence look-alike'), (many, '3 low-confidence look-alikes')):
         html = appmod.render_results(r)
         assert expect in html, html[:400]
-        assert "susceptible profile at the genotype level" not in html
-        assert "overstate this scan" in html
-    # a truly empty scan still earns the susceptible line
+        assert 'susceptible profile at the genotype level' not in html
+        assert 'overstate this scan' in html
     html = appmod.render_results(dict(base, low_confidence=[]))
-    assert "susceptible profile at the genotype level" in html
-
-
+    assert 'susceptible profile at the genotype level' in html
 
 def test_loader_flags_shipped_klebsiella_aa_ref_mismatch():
     """The AA branch of the load-time ref verifier (flaw 478). The shipped
@@ -2970,15 +2387,14 @@ def test_loader_flags_shipped_klebsiella_aa_ref_mismatch():
     doubled), and one acrR 197 row says ref L against wild-type F. The
     verifier reports each by species/gene/codon; the consistent acrR row
     (ref F, the wild type) stays silent."""
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('klebsiella',))
     mm = db.pf_aa_ref_mismatch
-    omp = [m for m in mm if "ompK36" in m]
+    omp = [m for m in mm if 'ompK36' in m]
     assert len(omp) == 7, mm
-    assert any("ompK36 codon 183: table ref G vs wild-type A" in m for m in omp), mm
-    assert any("ompK36 codon 354: table ref S vs wild-type V" in m for m in omp), mm
-    assert any("acrR codon 197: table ref L vs wild-type F" in m for m in mm), mm
-    assert not any("table ref F" in m for m in mm), mm
-
+    assert any(('ompK36 codon 183: table ref G vs wild-type A' in m for m in omp)), mm
+    assert any(('ompK36 codon 354: table ref S vs wild-type V' in m for m in omp)), mm
+    assert any(('acrR codon 197: table ref L vs wild-type F' in m for m in mm)), mm
+    assert not any(('table ref F' in m for m in mm)), mm
 
 def test_wt_only_klebsiella_reads_wildtype_not_other():
     """A genome carrying the bundled wild-type ompK36 and acrR exactly must
@@ -2987,21 +2403,16 @@ def test_wt_only_klebsiella_reads_wildtype_not_other():
     codons_read_other, the bucket that tells the reader a real unexplained
     substitution happened - the AA twin of the nucs_read_other flaw the NUC
     branch already fixed."""
-    db = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
-    wts = db.species_tables["klebsiella"]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('klebsiella',))
+    wts = db.species_tables['klebsiella']
     import random
     random.seed(3)
-    junk = "".join(random.choice("ACGT") for _ in range(400))
-    contigs = [("c1", junk + wts["ompK36"] + junk),
-               ("c2", junk + wts["acrR"] + junk)]
+    junk = ''.join((random.choice('ACGT') for _ in range(400)))
+    contigs = [('c1', junk + wts['ompK36'] + junk), ('c2', junk + wts['acrR'] + junk)]
     res, mapped, stats = detect_point_mutations(GenomeIndex(contigs), db)
     assert res == [], res
-    assert stats["codons_read_other"] == 0, stats
-    # 54 substitution reads + flaw 482's six loaded ompK36 insertion rows,
-    # each of which reads its site wild-type on a clean genome
-    assert stats["codons_read_wildtype"] == 60, stats
-
-
+    assert stats['codons_read_other'] == 0, stats
+    assert stats['codons_read_wildtype'] == 60, stats
 
 def test_required_gene_gate_rejects_lowconfidence_companion():
     """flaw 479 regression: the Required_gene gate's fired set took EVERY hit,
@@ -3015,44 +2426,32 @@ def test_required_gene_gate_rejects_lowconfidence_companion():
     while the NarB look-alike row stays in the output as shown-but-not-a-call."""
     import tempfile, random
     random.seed(479)
-    nara = "".join(random.choice("ACGT") for _ in range(660))
-    narb = "".join(random.choice("ACGT") for _ in range(660))
+    nara = ''.join((random.choice('ACGT') for _ in range(660)))
+    narb = ''.join((random.choice('ACGT') for _ in range(660)))
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
-            fh.write("NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
-            fh.write("NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n")
-        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
-            fh.write(">NarA_1_MN590304\n" + nara + "\n")
-            fh.write(">NarB_1_MN590304\n" + narb + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-        junk = "".join(random.choice("ACGT") for _ in range(600))
-        # low-confidence companion: 100 bp perfect fragment of NarB (~15% coverage)
-        gi = GenomeIndex([("c1", junk + nara + junk + narb[:100] + junk)])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n')
+            fh.write('NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n')
+            fh.write('NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n')
+        with open(os.path.join(rd, 'ionophores.fsa'), 'w') as fh:
+            fh.write('>NarA_1_MN590304\n' + nara + '\n')
+            fh.write('>NarB_1_MN590304\n' + narb + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        junk = ''.join((random.choice('ACGT') for _ in range(600)))
+        gi = GenomeIndex([('c1', junk + nara + junk + narb[:100] + junk)])
         hits, stats = detect_alleles(gi, r)
-        assert "NarA" not in {h["gene"] for h in hits}, hits
-        # flaw 498-B fixpoint: the NarA row drops in the first pass (NarB
-        # never fired), and the rebuild removes NarA from the fired set. The
-        # NarB look-alike row survives anyway: low-confidence rows are exempt
-        # from the gate in every pass (the page presents them as 'not a call',
-        # and the table promises to SHOW them, so the shrinking fired set must
-        # not retroactively strip them - probed: re-gating them re-dropped the
-        # NarB row and double-counted the skip), so the cascade settles with
-        # exactly one skipped row: the NarA claim itself.
-        assert stats["required_gene_missing_skipped"] == 1, stats
-        # a PARTIAL companion is real presence: ~70% coverage at full identity
-        gi2 = GenomeIndex([("c1", junk + nara + junk + narb[:462] + junk)])
+        assert 'NarA' not in {h['gene'] for h in hits}, hits
+        assert stats['required_gene_missing_skipped'] == 1, stats
+        gi2 = GenomeIndex([('c1', junk + nara + junk + narb[:462] + junk)])
         hits2, stats2 = detect_alleles(gi2, r)
-        assert {h["gene"]: h["call"] for h in hits2}.get("NarA") == "detected", hits2
-        assert {h["gene"]: h["call"] for h in hits2}.get("NarB") == "partial", hits2
-        assert stats2["required_gene_missing_skipped"] == 0, stats2
-        # and the intact-pair control still fires both
-        gi3 = GenomeIndex([("c1", junk + nara + junk + narb + junk)])
+        assert {h['gene']: h['call'] for h in hits2}.get('NarA') == 'detected', hits2
+        assert {h['gene']: h['call'] for h in hits2}.get('NarB') == 'partial', hits2
+        assert stats2['required_gene_missing_skipped'] == 0, stats2
+        gi3 = GenomeIndex([('c1', junk + nara + junk + narb + junk)])
         hits3, stats3 = detect_alleles(gi3, r)
-        assert {"NarA", "NarB"} <= {h["gene"] for h in hits3}, hits3
-
+        assert {'NarA', 'NarB'} <= {h['gene'] for h in hits3}, hits3
 
 def test_pointfinder_aa_del_row_fires_on_codon_deletion():
     """flaw 480 regression: the shipped neisseria rpsE VAL-27 row's resistance
@@ -3065,39 +2464,27 @@ def test_pointfinder_aa_del_row_fires_on_codon_deletion():
     join locus as its coordinates; a deleted codon whose row names no 'del'
     is counted (codons_deleted_no_row), never swallowed as a read."""
     import random
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("neisseria_gonorrhoeae",))
-    wt = db.species_tables["neisseria_gonorrhoeae"]["rpsE"]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('neisseria_gonorrhoeae',))
+    wt = db.species_tables['neisseria_gonorrhoeae']['rpsE']
     random.seed(480)
-    junk = "".join(random.choice("ACGT") for _ in range(700))
-    # the published event: wild-type codon 27 (GTT) removed, in frame
-    res, _mapped, stats = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:78] + wt[81:] + junk)]), db)
-    dels = [m for m in res if m["gene"] == "rpsE" and m["codon"] == 27]
+    junk = ''.join((random.choice('ACGT') for _ in range(700)))
+    res, _mapped, stats = detect_point_mutations(GenomeIndex([('c1', junk + wt[:78] + wt[81:] + junk)]), db)
+    dels = [m for m in res if m['gene'] == 'rpsE' and m['codon'] == 27]
     assert len(dels) == 1, res
-    assert dels[0]["change"] == "V27del", dels
-    assert "Spectinomycin" in dels[0]["phenotype"], dels
-    assert stats["codons_deleted_fired"] == 1, stats
-    assert stats["codons_outside_alignment"] == 0, stats
-    # control: the substitution path still fires (K28E)
-    res2, _m2, stats2 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:81] + "GAA" + wt[84:] + junk)]), db)
-    assert any(m["gene"] == "rpsE" and m["change"] == "K28E" for m in res2), res2
-    # a deleted codon whose row names a substitution (K28E's row) is counted,
-    # never swallowed as an outside-alignment mystery
-    res3, _m3, stats3 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:81] + wt[84:] + junk)]), db)
+    assert dels[0]['change'] == 'V27del', dels
+    assert 'Spectinomycin' in dels[0]['phenotype'], dels
+    assert stats['codons_deleted_fired'] == 1, stats
+    assert stats['codons_outside_alignment'] == 0, stats
+    res2, _m2, stats2 = detect_point_mutations(GenomeIndex([('c1', junk + wt[:81] + 'GAA' + wt[84:] + junk)]), db)
+    assert any((m['gene'] == 'rpsE' and m['change'] == 'K28E' for m in res2)), res2
+    res3, _m3, stats3 = detect_point_mutations(GenomeIndex([('c1', junk + wt[:81] + wt[84:] + junk)]), db)
     assert res3 == [], res3
-    assert stats3["codons_deleted_no_row"] == 1, stats3
-    assert stats3["codons_outside_alignment"] == 0, stats3
-    # the intact wild type still reads wild-type everywhere
-    res4, _m4, stats4 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert stats3['codons_deleted_no_row'] == 1, stats3
+    assert stats3['codons_outside_alignment'] == 0, stats3
+    res4, _m4, stats4 = detect_point_mutations(GenomeIndex([('c1', junk + wt + junk)]), db)
     assert res4 == [], res4
-    assert stats4["codons_deleted_fired"] == 0, stats4
-    assert stats4["codons_deleted_no_row"] == 0, stats4
-
-
+    assert stats4['codons_deleted_fired'] == 0, stats4
+    assert stats4['codons_deleted_no_row'] == 0, stats4
 
 def test_pointfinder_nuc_del_rows_load_and_fire():
     """flaw 481 regression: the shipped tables carry NUC deletion rows with
@@ -3111,32 +2498,24 @@ def test_pointfinder_nuc_del_rows_load_and_fire():
     the locus alignment: entirely inside a query gap FIRES the row with the
     join locus as its coordinates; the annotated first base present reads
     wild-type; anything else stays outside the alignment."""
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("mycobacterium_tuberculosis",))
-    del_rows = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
-                if m.get("del_len")]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('mycobacterium_tuberculosis',))
+    del_rows = [m for m in db.mutation_tables['mycobacterium_tuberculosis'] if m.get('del_len')]
     assert len(del_rows) == 75, len(del_rows)
-    assert all(m["res_nucs"] == [m["res_nucs"][0]] for m in del_rows)
-    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    assert all((m['res_nucs'] == [m['res_nucs'][0]] for m in del_rows))
+    wt = db.species_tables['mycobacterium_tuberculosis']['rpoB']
     import random
     random.seed(481)
-    junk = "".join(random.choice("ACGT") for _ in range(900))
-    # the published event: bases 1275-1280 (1-based) removed, in frame
-    res, _mapped, stats = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:1274] + wt[1280:] + junk)]), db)
-    dels = [m for m in res if m["gene"] == "rpoB" and m["codon"] == 1275]
+    junk = ''.join((random.choice('ACGT') for _ in range(900)))
+    res, _mapped, stats = detect_point_mutations(GenomeIndex([('c1', junk + wt[:1274] + wt[1280:] + junk)]), db)
+    dels = [m for m in res if m['gene'] == 'rpoB' and m['codon'] == 1275]
     assert len(dels) == 1, res
-    assert dels[0]["change"] == "CGGCAC1275del", dels
-    assert "Rifampicin" in dels[0]["phenotype"], dels
-    assert stats["nucs_del_fired"] >= 1, stats
-    # control: the intact wild type reads wild-type everywhere, no del fires
-    res2, _m2, stats2 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt + junk)]), db)
+    assert dels[0]['change'] == 'CGGCAC1275del', dels
+    assert 'Rifampicin' in dels[0]['phenotype'], dels
+    assert stats['nucs_del_fired'] >= 1, stats
+    res2, _m2, stats2 = detect_point_mutations(GenomeIndex([('c1', junk + wt + junk)]), db)
     assert res2 == [], res2
-    assert stats2["nucs_del_fired"] == 0, stats2
-    assert stats2["nucs_outside_alignment"] == 0, stats2
-
-
+    assert stats2['nucs_del_fired'] == 0, stats2
+    assert stats2['nucs_outside_alignment'] == 0, stats2
 
 def test_pointfinder_ins_rows_load_and_fire():
     """flaw 482 regression: the shipped tables' published INSERTION rows
@@ -3152,55 +2531,36 @@ def test_pointfinder_ins_rows_load_and_fire():
     matches the row's token, anchored at the annotated position or the one
     before it; unknown-length 'N' tokens stay skipped, and unknown-length
     'N' runs and dirty shapes stay counted in pf_rows_skipped."""
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("mycobacterium_tuberculosis",))
-    ins_rows = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
-                if m.get("ins")]
-    assert ins_rows, "no MTB insertion rows loaded"
-    assert all(all(b in "ACGT" for b in t)
-               for m in ins_rows for t in m["res_nucs"])
-    # the staph promoter that carries ONLY an insertion row now loads its
-    # wild-type file through the indel-only gate
-    dbs = ReferenceDB("refdb", "pfdb",
-                      pointfinder_species=("staphylococcus_aureus",))
-    pbp4 = [m for m in dbs.mutation_tables["staphylococcus_aureus"]
-            if m.get("ins") and m["codon"] == -290]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('mycobacterium_tuberculosis',))
+    ins_rows = [m for m in db.mutation_tables['mycobacterium_tuberculosis'] if m.get('ins')]
+    assert ins_rows, 'no MTB insertion rows loaded'
+    assert all((all((b in 'ACGT' for b in t)) for m in ins_rows for t in m['res_nucs']))
+    dbs = ReferenceDB('refdb', 'pfdb', pointfinder_species=('staphylococcus_aureus',))
+    pbp4 = [m for m in dbs.mutation_tables['staphylococcus_aureus'] if m.get('ins') and m['codon'] == -290]
     assert len(pbp4) == 1, pbp4
-    assert "pbp4-promoter-size-304bp" in dbs.species_tables["staphylococcus_aureus"]
-    # NUC fire: the published rpoB CGG insertion after base 1297 (rifampicin)
-    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    assert 'pbp4-promoter-size-304bp' in dbs.species_tables['staphylococcus_aureus']
+    wt = db.species_tables['mycobacterium_tuberculosis']['rpoB']
     import random
     random.seed(482)
-    junk = "".join(random.choice("ACGT") for _ in range(900))
-    res, _mapped, stats = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:1297] + "CGG" + wt[1297:] + junk)]), db)
-    ins_hits = [m for m in res
-                if m["gene"] == "rpoB" and m["change"] == "1297insCGG"]
+    junk = ''.join((random.choice('ACGT') for _ in range(900)))
+    res, _mapped, stats = detect_point_mutations(GenomeIndex([('c1', junk + wt[:1297] + 'CGG' + wt[1297:] + junk)]), db)
+    ins_hits = [m for m in res if m['gene'] == 'rpoB' and m['change'] == '1297insCGG']
     assert len(ins_hits) == 1, res
-    assert "Rifampicin" in ins_hits[0]["phenotype"], ins_hits
-    assert stats["nucs_ins_fired"] >= 1, stats
-    # AA fire: the published klebsiella ompK36 131 ins SG (cephalosporins)
-    dbk = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
-    krow = [m for m in dbk.mutation_tables["klebsiella"]
-            if m.get("ins_aas") and m["gene"] == "ompK36" and m["codon"] == 131
-            and m["ins_aas"] == ["SG"]]
+    assert 'Rifampicin' in ins_hits[0]['phenotype'], ins_hits
+    assert stats['nucs_ins_fired'] >= 1, stats
+    dbk = ReferenceDB('refdb', 'pfdb', pointfinder_species=('klebsiella',))
+    krow = [m for m in dbk.mutation_tables['klebsiella'] if m.get('ins_aas') and m['gene'] == 'ompK36' and (m['codon'] == 131) and (m['ins_aas'] == ['SG'])]
     assert len(krow) == 1, krow
-    kwt = dbk.species_tables["klebsiella"]["ompK36"]
-    res2, _m2, stats2 = detect_point_mutations(
-        GenomeIndex([("c1", junk + kwt[:390] + "AGCGGC" + kwt[390:] + junk)]), dbk)
-    k_hits = [m for m in res2
-              if m["gene"] == "ompK36" and m["change"] == "131insSG"]
+    kwt = dbk.species_tables['klebsiella']['ompK36']
+    res2, _m2, stats2 = detect_point_mutations(GenomeIndex([('c1', junk + kwt[:390] + 'AGCGGC' + kwt[390:] + junk)]), dbk)
+    k_hits = [m for m in res2 if m['gene'] == 'ompK36' and m['change'] == '131insSG']
     assert len(k_hits) == 1, res2
-    assert "Cephalosporins" in k_hits[0]["phenotype"], k_hits
-    assert stats2["codons_ins_fired"] >= 1, stats2
-    # controls: intact wild types read clean, no insertion fires
-    res3, _m3, stats3 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt + junk)]), db)
-    assert res3 == [] and stats3["nucs_ins_fired"] == 0, (res3, stats3)
-    res4, _m4, stats4 = detect_point_mutations(
-        GenomeIndex([("c1", junk + kwt + junk)]), dbk)
-    assert res4 == [] and stats4["codons_ins_fired"] == 0, (res4, stats4)
-
+    assert 'Cephalosporins' in k_hits[0]['phenotype'], k_hits
+    assert stats2['codons_ins_fired'] >= 1, stats2
+    res3, _m3, stats3 = detect_point_mutations(GenomeIndex([('c1', junk + wt + junk)]), db)
+    assert res3 == [] and stats3['nucs_ins_fired'] == 0, (res3, stats3)
+    res4, _m4, stats4 = detect_point_mutations(GenomeIndex([('c1', junk + kwt + junk)]), dbk)
+    assert res4 == [] and stats4['codons_ins_fired'] == 0, (res4, stats4)
 
 def test_pointfinder_del_alts_and_stop_ref_rows_load():
     """flaw 483 regression: two more shipped shapes stayed skipped. (1) Del
@@ -3213,54 +2573,34 @@ def test_pointfinder_del_alts_and_stop_ref_rows_load():
     row (stop codon lost, tigecycline) uses a '*' reference the single-letter
     check rejected; it now loads and reads through the normal substitution
     path."""
-    db = ReferenceDB("refdb", "pfdb",
-                     pointfinder_species=("mycobacterium_tuberculosis",))
-    alts = [m for m in db.mutation_tables["mycobacterium_tuberculosis"]
-            if m.get("del_alts")]
-    assert [(m["gene"], m["codon"]) for m in alts] == [
-        ("pncA-promoter-size-107bp", 1), ("rpoB", 1297),
-        ("rpoB", 1299), ("rpoB", 1306)], alts
-    wt = db.species_tables["mycobacterium_tuberculosis"]["rpoB"]
+    db = ReferenceDB('refdb', 'pfdb', pointfinder_species=('mycobacterium_tuberculosis',))
+    alts = [m for m in db.mutation_tables['mycobacterium_tuberculosis'] if m.get('del_alts')]
+    assert [(m['gene'], m['codon']) for m in alts] == [('pncA-promoter-size-107bp', 1), ('rpoB', 1297), ('rpoB', 1299), ('rpoB', 1306)], alts
+    wt = db.species_tables['mycobacterium_tuberculosis']['rpoB']
     import random
     random.seed(483)
-    junk = "".join(random.choice("ACGT") for _ in range(900))
-    # the 9-base alternative deleted: the long token fires
-    res, _mapped, stats = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:1296] + wt[1305:] + junk)]), db)
-    hits = [m for m in res
-            if m["gene"] == "rpoB" and m["codon"] == 1297]
-    assert len(hits) == 1 and hits[0]["change"] == "TTCATGGAC1297del", res
-    assert "Rifampicin" in hits[0]["phenotype"], hits
-    # only the 3-base alternative deleted: the short token fires
-    res2, _m2, stats2 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt[:1296] + wt[1299:] + junk)]), db)
-    hits2 = [m for m in res2 if m["gene"] == "rpoB" and m["codon"] == 1297]
-    assert len(hits2) == 1 and hits2[0]["change"] == "TTC1297del", res2
-    # control: intact wild type reads wild-type at both alternatives
-    res3, _m3, stats3 = detect_point_mutations(
-        GenomeIndex([("c1", junk + wt + junk)]), db)
-    assert res3 == [] and stats3["nucs_del_fired"] == 0, (res3, stats3)
-    # the stop-codon reference row: klebsiella ramR *195K (tigecycline)
-    dbk = ReferenceDB("refdb", "pfdb", pointfinder_species=("klebsiella",))
-    star = [m for m in dbk.mutation_tables["klebsiella"]
-            if m.get("ref_aa") == "*"]
-    assert [(m["gene"], m["codon"], m["res_list"]) for m in star] == [
-        ("ramR", 195, ["K"])], star
-    kwt = dbk.species_tables["klebsiella"]["ramR"]
+    junk = ''.join((random.choice('ACGT') for _ in range(900)))
+    res, _mapped, stats = detect_point_mutations(GenomeIndex([('c1', junk + wt[:1296] + wt[1305:] + junk)]), db)
+    hits = [m for m in res if m['gene'] == 'rpoB' and m['codon'] == 1297]
+    assert len(hits) == 1 and hits[0]['change'] == 'TTCATGGAC1297del', res
+    assert 'Rifampicin' in hits[0]['phenotype'], hits
+    res2, _m2, stats2 = detect_point_mutations(GenomeIndex([('c1', junk + wt[:1296] + wt[1299:] + junk)]), db)
+    hits2 = [m for m in res2 if m['gene'] == 'rpoB' and m['codon'] == 1297]
+    assert len(hits2) == 1 and hits2[0]['change'] == 'TTC1297del', res2
+    res3, _m3, stats3 = detect_point_mutations(GenomeIndex([('c1', junk + wt + junk)]), db)
+    assert res3 == [] and stats3['nucs_del_fired'] == 0, (res3, stats3)
+    dbk = ReferenceDB('refdb', 'pfdb', pointfinder_species=('klebsiella',))
+    star = [m for m in dbk.mutation_tables['klebsiella'] if m.get('ref_aa') == '*']
+    assert [(m['gene'], m['codon'], m['res_list']) for m in star] == [('ramR', 195, ['K'])], star
+    kwt = dbk.species_tables['klebsiella']['ramR']
     stop = kwt[3 * 194:3 * 195].upper()
-    assert stop in ("TAA", "TAG", "TGA"), stop
-    res4, _m4, stats4 = detect_point_mutations(
-        GenomeIndex([("c1", junk + kwt[:3 * 194] + "AAA" + kwt[3 * 195:] + junk)]), dbk)
-    hits4 = [m for m in res4
-             if m["gene"] == "ramR" and m["change"] == "*195K"]
+    assert stop in ('TAA', 'TAG', 'TGA'), stop
+    res4, _m4, stats4 = detect_point_mutations(GenomeIndex([('c1', junk + kwt[:3 * 194] + 'AAA' + kwt[3 * 195:] + junk)]), dbk)
+    hits4 = [m for m in res4 if m['gene'] == 'ramR' and m['change'] == '*195K']
     assert len(hits4) == 1, res4
-    assert "Tigecycline" in hits4[0]["phenotype"], hits4
-    # control: an intact stop codon at 195 reads wild-type, never a call
-    res5, _m5, stats5 = detect_point_mutations(
-        GenomeIndex([("c1", junk + kwt + junk)]), dbk)
-    assert res5 == [] and stats5["codons_read_stop"] == 0, (res5, stats5)
-
-
+    assert 'Tigecycline' in hits4[0]['phenotype'], hits4
+    res5, _m5, stats5 = detect_point_mutations(GenomeIndex([('c1', junk + kwt + junk)]), dbk)
+    assert res5 == [] and stats5['codons_read_stop'] == 0, (res5, stats5)
 
 def test_pointfinder_del_row_fires_when_aligner_slides_gap():
     """flaw 484 regression: an aligner is free to slide an indel inside a
@@ -3274,61 +2614,36 @@ def test_pointfinder_del_row_fires_when_aligner_slides_gap():
     import types, random
     from pathoshield_engine import detect_point_mutations, GenomeIndex
     random.seed(7)
-    wt = "".join(random.choice("ACGT") for _ in range(300))
-    assert wt[98] == wt[101], "seed 7 must keep the repeat collision that slides the gap"
+    wt = ''.join((random.choice('ACGT') for _ in range(300)))
+    assert wt[98] == wt[101], 'seed 7 must keep the repeat collision that slides the gap'
     ref_bases = wt[99:102]
-    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 100, "ref_nuc": "-",
-           "res_nucs": [ref_bases], "del_len": 3, "del_alts": None, "type": "NUC",
-           "class": "quinolone", "phenotype": "cipro", "pmids": "1", "notes": "n",
-           "mechanism": "", "required": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt}},
-        mutation_tables={"test_species": [row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
+    row = {'gene': 'acrA', 'acc': 'acrA_ACC1', 'codon': 100, 'ref_nuc': '-', 'res_nucs': [ref_bases], 'del_len': 3, 'del_alts': None, 'type': 'NUC', 'class': 'quinolone', 'phenotype': 'cipro', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
 
     def rc(s):
-        return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
-
-    plus = "AACGT" * 30 + wt[:99] + wt[102:] + "TTGCA" * 30
-    minus = "AACGT" * 30 + rc(wt[:99] + wt[102:]) + "TTGCA" * 30
-    res, mapped, stats = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus), ("minus_gen", minus)]), refdb)
-    by_contig = {h["contig"]: h for h in res}
-    assert set(by_contig) == {"plus_gen", "minus_gen"}, res
+        return s.translate(str.maketrans('ACGT', 'TGCA'))[::-1]
+    plus = 'AACGT' * 30 + wt[:99] + wt[102:] + 'TTGCA' * 30
+    minus = 'AACGT' * 30 + rc(wt[:99] + wt[102:]) + 'TTGCA' * 30
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('plus_gen', plus), ('minus_gen', minus)]), refdb)
+    by_contig = {h['contig']: h for h in res}
+    assert set(by_contig) == {'plus_gen', 'minus_gen'}, res
     for h in res:
-        # the row fires with the published bases in reference orientation and
-        # the join coordinates as a zero-width junction, the established
-        # deletion-join convention
-        assert h["change"] == f"{ref_bases}100del", h
-        assert h["codon_start"] == h["codon_end"], h
-        assert 0 <= h["codon_start"] < len(plus), h
-    assert stats["nucs_del_fired"] == 2, stats
-    assert stats["nucs_outside_alignment"] == 0, stats
-
-    # control: a NON-equivalent slid gap must not fire. Same geometry, but the
-    # published bases chosen so the slid deletion reads differently
+        assert h['change'] == f'{ref_bases}100del', h
+        assert h['codon_start'] == h['codon_end'], h
+        assert 0 <= h['codon_start'] < len(plus), h
+    assert stats['nucs_del_fired'] == 2, stats
+    assert stats['nucs_outside_alignment'] == 0, stats
     random.seed(8)
-    wt2 = "".join(random.choice("ACGT") for _ in range(300))
+    wt2 = ''.join((random.choice('ACGT') for _ in range(300)))
     if wt2[98] == wt2[101]:
-        wt2 = wt2[:101] + ("A" if wt2[101] != "A" else "C") + wt2[102:]
+        wt2 = wt2[:101] + ('A' if wt2[101] != 'A' else 'C') + wt2[102:]
         assert wt2[98] != wt2[101]
     row2 = dict(row, res_nucs=[wt2[99:102]], del_len=3)
-    refdb2 = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt2}},
-        mutation_tables={"test_species": [row2]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus2 = "AACGT" * 30 + wt2[:99] + wt2[102:] + "TTGCA" * 30
-    res2, mapped2, stats2 = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus2)]), refdb2)
-    # without an equivalent slid gap the true-gap alignment still fires; a
-    # slid gap that would change the deleted bases never counts as the row
+    refdb2 = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt2}}, mutation_tables={'test_species': [row2]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus2 = 'AACGT' * 30 + wt2[:99] + wt2[102:] + 'TTGCA' * 30
+    res2, mapped2, stats2 = detect_point_mutations(GenomeIndex([('plus_gen', plus2)]), refdb2)
     for h in res2:
-        assert h["change"] == f"{wt2[99:102]}100del", h
-
+        assert h['change'] == f'{wt2[99:102]}100del', h
 
 def test_pointfinder_ins_row_fires_when_aligner_slides_gap():
     """flaw 485 regression: the insertion readout had the mirror-image blind
@@ -3342,51 +2657,27 @@ def test_pointfinder_ins_row_fires_when_aligner_slides_gap():
     import types, random
     from pathoshield_engine import detect_point_mutations, GenomeIndex
     random.seed(0)
-    wt = "".join(random.choice("ACGT") for _ in range(300))
-    # left-slide tie: the base before the insertion point (0-based wt[149])
-    # equals the last inserted base 'T'; with that collision the slid alignment
-    # ties the straight one and the aligner picked the slid gap (verified)
-    wt = wt[:149] + "T" + wt[150:]
-    sample = wt[:150] + "GAT" + wt[150:]
-    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 150, "ins": True,
-           "res_nucs": ["GAT"], "type": "NUC", "class": "quinolone",
-           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
-           "required": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt}},
-        mutation_tables={"test_species": [row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus = "AACGT" * 30 + sample + "TTGCA" * 30
-    res, mapped, stats = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus)]), refdb)
+    wt = ''.join((random.choice('ACGT') for _ in range(300)))
+    wt = wt[:149] + 'T' + wt[150:]
+    sample = wt[:150] + 'GAT' + wt[150:]
+    row = {'gene': 'acrA', 'acc': 'acrA_ACC1', 'codon': 150, 'ins': True, 'res_nucs': ['GAT'], 'type': 'NUC', 'class': 'quinolone', 'phenotype': 'cipro', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus = 'AACGT' * 30 + sample + 'TTGCA' * 30
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('plus_gen', plus)]), refdb)
     assert len(res) == 1, (res, stats)
     h = res[0]
-    assert h["change"] == "150insGAT", h
-    # the junction coordinates sit at the published position, not the slid one
-    assert plus[h["codon_start"]:h["codon_end"]] == "GAT", h
-    assert stats["nucs_ins_fired"] == 1, stats
-
-    # control: with no tie the slid window is not an equivalent alignment and
-    # the row only fires where the sample truly carries the token
+    assert h['change'] == '150insGAT', h
+    assert plus[h['codon_start']:h['codon_end']] == 'GAT', h
+    assert stats['nucs_ins_fired'] == 1, stats
     random.seed(3)
-    wt2 = "".join(random.choice("ACGT") for _ in range(300))
-    sample2 = wt2[:150] + "GAT" + wt2[150:]
-    row2 = dict(row, res_nucs=["GAT"])
-    refdb2 = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt2}},
-        mutation_tables={"test_species": [row2]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus2 = "AACGT" * 30 + sample2 + "TTGCA" * 30
-    res2, mapped2, stats2 = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus2)]), refdb2)
+    wt2 = ''.join((random.choice('ACGT') for _ in range(300)))
+    sample2 = wt2[:150] + 'GAT' + wt2[150:]
+    row2 = dict(row, res_nucs=['GAT'])
+    refdb2 = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt2}}, mutation_tables={'test_species': [row2]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus2 = 'AACGT' * 30 + sample2 + 'TTGCA' * 30
+    res2, mapped2, stats2 = detect_point_mutations(GenomeIndex([('plus_gen', plus2)]), refdb2)
     for h2 in res2:
-        assert h2["change"] == "150insGAT", h2
-
-
+        assert h2['change'] == '150insGAT', h2
 
 def test_rescue_trigger_never_merges_two_contigs():
     """flaw 486: the rescue trigger clustered seed positions with the contig
@@ -3401,26 +2692,21 @@ def test_rescue_trigger_never_merges_two_contigs():
     import random
     import pathoshield_engine as eng
     rng = random.Random(486)
-    allele_seq = "".join(rng.choice("ACGT") for _ in range(120))
-    frag = allele_seq[10:34]          # 24 bp -> 10 exact 15-mer seeds per copy
+    allele_seq = ''.join((rng.choice('ACGT') for _ in range(120)))
+    frag = allele_seq[10:34]
+
     def junk(n):
-        return "".join(rng.choice("ACGT") for _ in range(n))
-    # each contig alone holds 10 seeds, below the (patched) floor; the two
-    # bands interleave inside the cluster gap and the merged read is 13
-    gi = GenomeIndex([("cA", junk(100) + frag + junk(800)),
-                      ("cB", junk(103) + frag + junk(800))])
+        return ''.join((rng.choice('ACGT') for _ in range(n)))
+    gi = GenomeIndex([('cA', junk(100) + frag + junk(800)), ('cB', junk(103) + frag + junk(800))])
     old = eng.MIN_FAMILY_SEEDS
     eng.MIN_FAMILY_SEEDS = 12
     try:
         hits, stats = detect_alleles(gi, _spacevar_refdb(allele_seq))
     finally:
         eng.MIN_FAMILY_SEEDS = old
-    assert hits == [], [(h["gene"], h["call"]) for h in hits]
-    assert stats["masked_rescue_built"] is True, stats   # the pass really ran
-    assert stats["families_rescued"] == 0, stats
-
-
-
+    assert hits == [], [(h['gene'], h['call']) for h in hits]
+    assert stats['masked_rescue_built'] is True, stats
+    assert stats['families_rescued'] == 0, stats
 
 def test_pointfinder_ins_row_survives_two_step_tie_chain():
     """flaw 487 regression: the slid-window retry ordered its offsets
@@ -3436,33 +2722,19 @@ def test_pointfinder_ins_row_survives_two_step_tie_chain():
     import types, random
     from pathoshield_engine import detect_point_mutations, GenomeIndex
     rng = random.Random(0)
-    wt = "".join(rng.choice("ACGT") for _ in range(300))
-    # two-step left tie chain into the straight gap: wt[149]='T' (the last
-    # inserted base) and wt[148]='A' (the second-to-last); wt[147] must NOT
-    # be 'G' or the chain reaches the straight gap and d=0 fires directly
-    wt = wt[:147] + ("C" if wt[147] == "G" else wt[147]) + "AT" + wt[150:]
-    assert wt[147] != "G" and wt[148] == "A" and wt[149] == "T"
-    sample = wt[:150] + "GAT" + wt[150:]
-    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 150, "ins": True,
-           "res_nucs": ["GAT"], "type": "NUC", "class": "quinolone",
-           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
-           "required": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt}},
-        mutation_tables={"test_species": [row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus = "AACGT" * 30 + sample + "TTGCA" * 30
-    res, mapped, stats = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus)]), refdb)
+    wt = ''.join((rng.choice('ACGT') for _ in range(300)))
+    wt = wt[:147] + ('C' if wt[147] == 'G' else wt[147]) + 'AT' + wt[150:]
+    assert wt[147] != 'G' and wt[148] == 'A' and (wt[149] == 'T')
+    sample = wt[:150] + 'GAT' + wt[150:]
+    row = {'gene': 'acrA', 'acc': 'acrA_ACC1', 'codon': 150, 'ins': True, 'res_nucs': ['GAT'], 'type': 'NUC', 'class': 'quinolone', 'phenotype': 'cipro', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus = 'AACGT' * 30 + sample + 'TTGCA' * 30
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('plus_gen', plus)]), refdb)
     assert len(res) == 1, (res, stats)
     h = res[0]
-    assert h["change"] == "150insGAT", h
-    # the fired window is the published one, not a slid rotation
-    assert plus[h["codon_start"]:h["codon_end"]] == "GAT", h
-    assert stats["nucs_ins_fired"] == 1, stats
-
+    assert h['change'] == '150insGAT', h
+    assert plus[h['codon_start']:h['codon_end']] == 'GAT', h
+    assert stats['nucs_ins_fired'] == 1, stats
 
 def test_run_button_prefers_fresh_paste_and_names_skipped_file():
     """flaw 487: with a file attached AND a non-empty paste box, the old order
@@ -3477,35 +2749,27 @@ def test_run_button_prefers_fresh_paste_and_names_skipped_file():
 
     def fake_screen(text, species, source_name=None, progress=None):
         calls.append((text, species, source_name))
-        return "<REPORT>", None, ""
-
+        return ('<REPORT>', None, '')
     orig = appmod.run_screen
     appmod.run_screen = fake_screen
     try:
-        tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".fasta", delete=False,
-                                          encoding="utf-8")
-        tmp.write(">uploaded\nACGTACGTAC")
+        tmp = tempfile.NamedTemporaryFile(mode='w', suffix='.fasta', delete=False, encoding='utf-8')
+        tmp.write('>uploaded\nACGTACGTAC')
         tmp.close()
-        # file + paste: the paste screens, the note names the skipped file
-        html, paths, secs = appmod._screen_source(tmp.name, ">pasted\nACGTACGT", "")
-        assert calls == [(">pasted\nACGTACGT", "", None)], calls
-        assert "not the attached file" in html, html
+        html, paths, secs = appmod._screen_source(tmp.name, '>pasted\nACGTACGT', '')
+        assert calls == [('>pasted\nACGTACGT', '', None)], calls
+        assert 'not the attached file' in html, html
         assert os.path.basename(tmp.name) in html, html
-        # empty paste box: the upload wins (flaw 162's case), no note
         calls.clear()
-        html2, _, _ = appmod._screen_source(tmp.name, "", "")
-        assert calls == [(">uploaded\nACGTACGTAC", "", os.path.basename(tmp.name))], calls
-        assert "not the attached file" not in html2
-        # no file at all: the paste screens as before, no note
+        html2, _, _ = appmod._screen_source(tmp.name, '', '')
+        assert calls == [('>uploaded\nACGTACGTAC', '', os.path.basename(tmp.name))], calls
+        assert 'not the attached file' not in html2
         calls.clear()
-        appmod._screen_source(None, ">pasted\nACGTACGT", "")
-        assert calls == [(">pasted\nACGTACGT", "", None)], calls
+        appmod._screen_source(None, '>pasted\nACGTACGT', '')
+        assert calls == [('>pasted\nACGTACGT', '', None)], calls
         os.unlink(tmp.name)
     finally:
         appmod.run_screen = orig
-
-
-
 
 def test_carbapenem_point_mutation_joins_critical_banner():
     """flaw 488: interpret()'s critical list read DETECTED calls only, so a
@@ -3514,28 +2778,17 @@ def test_carbapenem_point_mutation_joins_critical_banner():
     the amber mutation banner while the same carbapenem evidence arriving as
     an acquired gene earned the red critical banner. Critical mutations join
     the list with a display name ('porA G56D')."""
-    mut = {"gene": "porA", "change": "G56D", "codon": 56,
-           "phenotype": "Ertapenem, Meropenem", "notes": "",
-           "drug_class": "Carbapenem"}
-    plain_mut = {"gene": "gyrA", "change": "S83L", "codon": 83,
-                 "phenotype": "Ciprofloxacin", "notes": "",
-                 "drug_class": "Fluoroquinolone"}
+    mut = {'gene': 'porA', 'change': 'G56D', 'codon': 56, 'phenotype': 'Ertapenem, Meropenem', 'notes': '', 'drug_class': 'Carbapenem'}
+    plain_mut = {'gene': 'gyrA', 'change': 'S83L', 'codon': 83, 'phenotype': 'Ciprofloxacin', 'notes': '', 'drug_class': 'Fluoroquinolone'}
     rep = interpret([], [dict(mut), dict(plain_mut)])
-    crit = rep["critical"]
+    crit = rep['critical']
     assert len(crit) == 1, crit
-    assert crit[0]["gene"] == "porA" and crit[0]["display"] == "porA G56D", crit
-    # the display annotation rides only the critical mutation (the sorted
-    # table carries the same row dict), never the plain mutation beside it
-    assert "display" not in rep["mutations"][0], rep["mutations"]
-    assert rep["mutations"][1].get("display") == "porA G56D", rep["mutations"]
-    # an acquired-gene critical call still works exactly as before
-    hit = {"call": "detected", "gene": "blaNDM-1", "allele": "blaNDM-1_1_ABC",
-           "identity_pct": 99.0, "coverage_pct": 99.0, "phenotype": "Meropenem",
-           "drug_class": "Carbapenem", "start": 0, "end": 100,
-           "contig": "c1", "strand": "+"}
+    assert crit[0]['gene'] == 'porA' and crit[0]['display'] == 'porA G56D', crit
+    assert 'display' not in rep['mutations'][0], rep['mutations']
+    assert rep['mutations'][1].get('display') == 'porA G56D', rep['mutations']
+    hit = {'call': 'detected', 'gene': 'blaNDM-1', 'allele': 'blaNDM-1_1_ABC', 'identity_pct': 99.0, 'coverage_pct': 99.0, 'phenotype': 'Meropenem', 'drug_class': 'Carbapenem', 'start': 0, 'end': 100, 'contig': 'c1', 'strand': '+'}
     rep2 = interpret([dict(hit)], [])
-    assert len(rep2["critical"]) == 1 and "display" not in rep2["critical"][0]
-
+    assert len(rep2['critical']) == 1 and 'display' not in rep2['critical'][0]
 
 def test_critical_mutation_drives_the_red_banner_and_txt_line():
     """flaw 488, render side: a mutation-only report whose mutation is a
@@ -3545,33 +2798,18 @@ def test_critical_mutation_drives_the_red_banner_and_txt_line():
     import sys, tempfile
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    base = {"detected": [], "partial": [], "by_class": [],
-            "mutations": [], "genome_bp": 60000, "contigs": 1,
-            "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
-            "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
-            "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-            "mapped_genes": 1, "source": "probe"}
-    mut = {"gene": "porA", "change": "G56D", "codon": 56,
-           "phenotype": "Ertapenem, Meropenem", "notes": "",
-           "drug_class": "Carbapenem", "contig": "c1", "strand": "-",
-           "start": 100, "end": 102, "codon_start": 100, "codon_end": 102}
+    base = {'detected': [], 'partial': [], 'by_class': [], 'mutations': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
+    mut = {'gene': 'porA', 'change': 'G56D', 'codon': 56, 'phenotype': 'Ertapenem, Meropenem', 'notes': '', 'drug_class': 'Carbapenem', 'contig': 'c1', 'strand': '-', 'start': 100, 'end': 102, 'codon_start': 100, 'codon_end': 102}
     rep = interpret([], [dict(mut)])
-    html = appmod.render_results(dict(base, mutations=rep["mutations"],
-                                      critical=rep["critical"]))
-    assert "ps-verdict-crit" in html, html[:300]
-    assert "porA G56D" in html, html[:300]
-    # the amber mutation banner stays out: match the banner's own body text
-    # (the section heading and stylesheet always carry near-miss strings)
-    assert "in house genes" not in html, html[:300]
-    # the TXT export names the change, not a bare gene
+    html = appmod.render_results(dict(base, mutations=rep['mutations'], critical=rep['critical']))
+    assert 'ps-verdict-crit' in html, html[:300]
+    assert 'porA G56D' in html, html[:300]
+    assert 'in house genes' not in html, html[:300]
     with tempfile.TemporaryDirectory() as tmp:
-        p = os.path.join(tmp, "r.txt")
-        appmod._write_txt(dict(base, mutations=rep["mutations"],
-                               critical=rep["critical"]), {"species": "probe"}, p)
-        body = open(p, encoding="utf-8").read()
-    assert "CRITICAL PRIORITY MARKERS: porA G56D" in body, body[:400]
-
-
+        p = os.path.join(tmp, 'r.txt')
+        appmod._write_txt(dict(base, mutations=rep['mutations'], critical=rep['critical']), {'species': 'probe'}, p)
+        body = open(p, encoding='utf-8').read()
+    assert 'CRITICAL PRIORITY MARKERS: porA G56D' in body, body[:400]
 
 def test_pointfinder_single_base_del_survives_adjacent_slid_gap():
     """flaw 488 regression: the span classifier answered "aligned" BEFORE its
@@ -3587,47 +2825,28 @@ def test_pointfinder_single_base_del_survives_adjacent_slid_gap():
     published deletion, so the row fires either way."""
     import types, random
     from pathoshield_engine import detect_point_mutations, GenomeIndex
-    # left tie: the aligner's gap slid one base before the published position
     rng = random.Random(0)
-    wt = "".join(rng.choice("ACGT") for _ in range(300))
-    wt = wt[:149] + wt[150] + wt[150:]        # wt[149] == wt[150]
-    sample = wt[:150] + wt[151:]              # delete wt[150]
-    row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 151, "del_len": 1,
-           "res_nucs": [wt[150]], "type": "NUC", "class": "quinolone",
-           "phenotype": "cipro", "pmids": "1", "notes": "n", "mechanism": "",
-           "required": ""}
-    refdb = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt}},
-        mutation_tables={"test_species": [row]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus = "AACGT" * 30 + sample + "TTGCA" * 30
-    res, mapped, stats = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus)]), refdb)
+    wt = ''.join((rng.choice('ACGT') for _ in range(300)))
+    wt = wt[:149] + wt[150] + wt[150:]
+    sample = wt[:150] + wt[151:]
+    row = {'gene': 'acrA', 'acc': 'acrA_ACC1', 'codon': 151, 'del_len': 1, 'res_nucs': [wt[150]], 'type': 'NUC', 'class': 'quinolone', 'phenotype': 'cipro', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+    refdb = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus = 'AACGT' * 30 + sample + 'TTGCA' * 30
+    res, mapped, stats = detect_point_mutations(GenomeIndex([('plus_gen', plus)]), refdb)
     assert len(res) == 1, (res, stats)
     h = res[0]
-    assert h["change"].endswith("151del"), h
-    assert stats["nucs_del_fired"] == 1, stats
-
-    # right tie: the gap slid one base past the published position
+    assert h['change'].endswith('151del'), h
+    assert stats['nucs_del_fired'] == 1, stats
     rng = random.Random(1)
-    wt = "".join(rng.choice("ACGT") for _ in range(300))
-    wt = wt[:150] + wt[151] + wt[151:]        # wt[150] == wt[151]
+    wt = ''.join((rng.choice('ACGT') for _ in range(300)))
+    wt = wt[:150] + wt[151] + wt[151:]
     sample = wt[:150] + wt[151:]
     row2 = dict(row, res_nucs=[wt[150]])
-    refdb2 = types.SimpleNamespace(
-        species_tables={"test_species": {"acrA": wt}},
-        mutation_tables={"test_species": [row2]},
-        pf_species_requested=["test_species"], pf_tables_missing=[],
-        pf_rows_skipped=0, pf_multi_record_genes=0,
-        pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-    plus2 = "AACGT" * 30 + sample + "TTGCA" * 30
-    res2, mapped2, stats2 = detect_point_mutations(
-        GenomeIndex([("plus_gen", plus2)]), refdb2)
+    refdb2 = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row2]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+    plus2 = 'AACGT' * 30 + sample + 'TTGCA' * 30
+    res2, mapped2, stats2 = detect_point_mutations(GenomeIndex([('plus_gen', plus2)]), refdb2)
     assert len(res2) == 1, (res2, stats2)
-    assert res2[0]["change"].endswith("151del"), res2[0]
-
+    assert res2[0]['change'].endswith('151del'), res2[0]
 
 def test_partial_critical_joins_critical_banner():
     """flaw 489 regression: interpret()'s critical list read DETECTED calls
@@ -3636,36 +2855,19 @@ def test_partial_critical_joins_critical_banner():
     arriving as a whole gene went red; the partial went nowhere - and the
     plain-language block calls partials 'usually harmless relatives', so the
     page actively reassured about a critical-priority marker."""
-    hits = [{"call": "partial", "gene": "mcr-1", "allele": "mcr-1.1",
-             "identity_pct": 99.2, "coverage_pct": 71.0,
-             "phenotype": "Colistin", "drug_class": "Polymyxin",
-             "notes": "", "contig": "c1", "start": 10, "end": 900,
-             "phenotype_rows": []},
-            {"call": "partial", "gene": "some_relative", "allele": "x",
-             "identity_pct": 95.0, "coverage_pct": 65.0,
-             "phenotype": "Tetracycline", "drug_class": "Tetracycline",
-             "notes": "", "contig": "c2", "start": 5, "end": 400,
-             "phenotype_rows": []}]
+    hits = [{'call': 'partial', 'gene': 'mcr-1', 'allele': 'mcr-1.1', 'identity_pct': 99.2, 'coverage_pct': 71.0, 'phenotype': 'Colistin', 'drug_class': 'Polymyxin', 'notes': '', 'contig': 'c1', 'start': 10, 'end': 900, 'phenotype_rows': []}, {'call': 'partial', 'gene': 'some_relative', 'allele': 'x', 'identity_pct': 95.0, 'coverage_pct': 65.0, 'phenotype': 'Tetracycline', 'drug_class': 'Tetracycline', 'notes': '', 'contig': 'c2', 'start': 5, 'end': 400, 'phenotype_rows': []}]
     rep = interpret(hits, [])
-    crit_genes = [h["gene"] for h in rep["critical"]]
-    assert "mcr-1" in crit_genes, rep["critical"]
-    mc = next(h for h in rep["critical"] if h["gene"] == "mcr-1")
-    assert mc.get("display") == "mcr-1 (partial)", mc
-    # it stays in the partial bucket too: the report must not hide the count
-    assert any(h["gene"] == "mcr-1" for h in rep["partial"]), rep["partial"]
-    # a partial carbapenem-phenotype row outside the curated list joins too
-    hits2 = [{"call": "partial", "gene": "blaX-like", "allele": "blaX.1",
-              "identity_pct": 97.0, "coverage_pct": 62.0,
-              "phenotype": "Ertapenem, Meropenem", "drug_class": "Carbapenem",
-              "notes": "", "contig": "c1", "start": 1, "end": 500,
-              "phenotype_rows": []}]
+    crit_genes = [h['gene'] for h in rep['critical']]
+    assert 'mcr-1' in crit_genes, rep['critical']
+    mc = next((h for h in rep['critical'] if h['gene'] == 'mcr-1'))
+    assert mc.get('display') == 'mcr-1 (partial)', mc
+    assert any((h['gene'] == 'mcr-1' for h in rep['partial'])), rep['partial']
+    hits2 = [{'call': 'partial', 'gene': 'blaX-like', 'allele': 'blaX.1', 'identity_pct': 97.0, 'coverage_pct': 62.0, 'phenotype': 'Ertapenem, Meropenem', 'drug_class': 'Carbapenem', 'notes': '', 'contig': 'c1', 'start': 1, 'end': 500, 'phenotype_rows': []}]
     rep2 = interpret(hits2, [])
-    assert any(h["gene"] == "blaX-like" for h in rep2["critical"]), rep2["critical"]
-    # a benign partial earns no critical badge and no display rewrite
+    assert any((h['gene'] == 'blaX-like' for h in rep2['critical'])), rep2['critical']
     rep3 = interpret([hits[1]], [])
-    assert rep3["critical"] == [], rep3["critical"]
-    assert "display" not in rep3["partial"][0], rep3["partial"]
-
+    assert rep3['critical'] == [], rep3['critical']
+    assert 'display' not in rep3['partial'][0], rep3['partial']
 
 def test_render_results_partial_critical_not_harmless():
     """flaw 489 regression: with a critical partial in the report, the
@@ -3676,36 +2878,20 @@ def test_render_results_partial_critical_not_harmless():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
-                    "coverage_pct": 71.0, "phenotype": "Colistin",
-                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
-    benign = {"gene": "some_relative", "allele": "x", "identity_pct": 95.0,
-              "coverage_pct": 65.0, "phenotype": "Tetracycline",
-              "drug_class": "Tetracycline"}
-    only_crit = {"detected": [], "partial": [dict(crit_partial)],
-                 "critical": [dict(crit_partial)], "by_class": [],
-                 "mutations": [], "low_confidence": [], "genome_bp": 60000,
-                 "contigs": 1, "seconds_alleles": 1.0, "seconds_point": 0.0,
-                 "seconds_db": 0.1, "seconds_index": 0.1, "scan": {},
-                 "point_mode": "ok",
-                 "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-                 "mapped_genes": 1, "source": "probe"}
+    crit_partial = {'gene': 'mcr-1', 'allele': 'mcr-1.1', 'identity_pct': 99.2, 'coverage_pct': 71.0, 'phenotype': 'Colistin', 'drug_class': 'Polymyxin', 'display': 'mcr-1 (partial)'}
+    benign = {'gene': 'some_relative', 'allele': 'x', 'identity_pct': 95.0, 'coverage_pct': 65.0, 'phenotype': 'Tetracycline', 'drug_class': 'Tetracycline'}
+    only_crit = {'detected': [], 'partial': [dict(crit_partial)], 'critical': [dict(crit_partial)], 'by_class': [], 'mutations': [], 'low_confidence': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
     html = appmod.render_results(only_crit)
-    # the reassurance phrasing is gone; the honest line may name "harmless
-    # relative" only to NEGATE it ("not a harmless relative")
-    assert "usually a harmless relative" not in html, html[:500]
-    assert "partial match to a critical-priority marker" in html, html[:500]
-    assert "Critical resistance marker" in html, html[:500]
-    mixed = dict(only_crit, partial=[dict(crit_partial), dict(benign)],
-                 critical=[dict(crit_partial)])
+    assert 'usually a harmless relative' not in html, html[:500]
+    assert 'partial match to a critical-priority marker' in html, html[:500]
+    assert 'Critical resistance marker' in html, html[:500]
+    mixed = dict(only_crit, partial=[dict(crit_partial), dict(benign)], critical=[dict(crit_partial)])
     html2 = appmod.render_results(mixed)
-    assert "One partial look-alike was found" in html2, html2[:500]
-    assert "partial match to a critical-priority marker" in html2, html2[:500]
-    # all-benign partials keep the original wording untouched
+    assert 'One partial look-alike was found' in html2, html2[:500]
+    assert 'partial match to a critical-priority marker' in html2, html2[:500]
     benign_only = dict(only_crit, partial=[dict(benign)], critical=[])
     html3 = appmod.render_results(benign_only)
-    assert "One partial look-alike was found. It is usually a harmless relative" in html3, html3[:500]
-
+    assert 'One partial look-alike was found. It is usually a harmless relative' in html3, html3[:500]
 
 def test_copy_summary_critical_partial_keeps_qualifier():
     """flaw 490 regression: the copy-paste text summary built its CRITICAL
@@ -3716,24 +2902,14 @@ def test_copy_summary_critical_partial_keeps_qualifier():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
-                    "coverage_pct": 71.0, "phenotype": "Colistin",
-                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
-    r = {"detected": [], "partial": [dict(crit_partial)],
-         "critical": [dict(crit_partial)], "by_class": [], "mutations": [],
-         "low_confidence": [], "genome_bp": 60000, "contigs": 1,
-         "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
-         "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
-         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-         "mapped_genes": 1, "source": "probe"}
+    crit_partial = {'gene': 'mcr-1', 'allele': 'mcr-1.1', 'identity_pct': 99.2, 'coverage_pct': 71.0, 'phenotype': 'Colistin', 'drug_class': 'Polymyxin', 'display': 'mcr-1 (partial)'}
+    r = {'detected': [], 'partial': [dict(crit_partial)], 'critical': [dict(crit_partial)], 'by_class': [], 'mutations': [], 'low_confidence': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
     html = appmod.render_results(r)
-    assert "CRITICAL: mcr-1 (partial)" in html, html[html.find("CRITICAL:")-50:html.find("CRITICAL:")+80]
-    # a whole-gene critical with no display keeps its bare name
-    full = dict(crit_partial, display="")
+    assert 'CRITICAL: mcr-1 (partial)' in html, html[html.find('CRITICAL:') - 50:html.find('CRITICAL:') + 80]
+    full = dict(crit_partial, display='')
     r2 = dict(r, critical=[full])
     html2 = appmod.render_results(r2)
-    assert "CRITICAL: mcr-1" in html2 and "CRITICAL: mcr-1 (" not in html2, html2[html2.find("CRITICAL:")-50:html2.find("CRITICAL:")+80]
-
+    assert 'CRITICAL: mcr-1' in html2 and 'CRITICAL: mcr-1 (' not in html2, html2[html2.find('CRITICAL:') - 50:html2.find('CRITICAL:') + 80]
 
 def test_partial_table_carries_critical_badge():
     """flaw 491 regression: the partial table rendered with an empty
@@ -3743,29 +2919,20 @@ def test_partial_table_carries_critical_badge():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    crit_partial = {"gene": "mcr-1", "allele": "mcr-1.1", "identity_pct": 99.2,
-                    "coverage_pct": 71.0, "phenotype": "Colistin",
-                    "drug_class": "Polymyxin", "display": "mcr-1 (partial)"}
-    r = {"detected": [], "partial": [dict(crit_partial)],
-         "critical": [dict(crit_partial)], "by_class": [], "mutations": [],
-         "low_confidence": [], "genome_bp": 60000, "contigs": 1,
-         "seconds_alleles": 1.0, "seconds_point": 0.0, "seconds_db": 0.1,
-         "seconds_index": 0.1, "scan": {}, "point_mode": "ok",
-         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-         "mapped_genes": 1, "source": "probe"}
+    crit_partial = {'gene': 'mcr-1', 'allele': 'mcr-1.1', 'identity_pct': 99.2, 'coverage_pct': 71.0, 'phenotype': 'Colistin', 'drug_class': 'Polymyxin', 'display': 'mcr-1 (partial)'}
+    r = {'detected': [], 'partial': [dict(crit_partial)], 'critical': [dict(crit_partial)], 'by_class': [], 'mutations': [], 'low_confidence': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
     html = appmod.render_results(r)
-    i = html.find("Partial hits (1)")
+    i = html.find('Partial hits (1)')
     assert i > 0, html[:300]
     seg = html[i:i + 2500]
-    assert "ps-badge-crit" in seg, seg[:400]
-    # a benign partial carries no badge
-    benign = dict(crit_partial, gene="some_relative", allele="x", display="")
+    assert 'ps-badge-crit' in seg, seg[:400]
+    benign = dict(crit_partial, gene='some_relative', allele='x', display='')
     r2 = dict(r, partial=[benign], critical=[])
     html2 = appmod.render_results(r2)
-    j = html2.find("Partial hits (1)")
+    j = html2.find('Partial hits (1)')
     assert j > 0
     seg2 = html2[j:j + 2500]
-    assert "ps-badge-crit" not in seg2, seg2[:400]
+    assert 'ps-badge-crit' not in seg2, seg2[:400]
 
 def test_point_mutation_table_carries_critical_badge():
     """flaw 494 regression: the point-mutations table rendered every row
@@ -3775,33 +2942,20 @@ def test_point_mutation_table_carries_critical_badge():
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app as appmod
-    base_mut = {"gene": "gyrA", "change": "S83L", "identity_pct": 96.5,
-                "coverage_pct": 100.0, "drug_class": "Fluoroquinolone",
-                "phenotype": "Ciprofloxacin", "pmids": "", "notes": "",
-                "contig": "c1", "start": 1200, "end": 1210,
-                "species_ref": "escherichia_coli"}
-    crit_mut = dict(base_mut, phenotype="Meropenem", drug_class="Carbapenem")
-    r = {"detected": [], "partial": [], "critical": [crit_mut],
-         "by_class": [], "mutations": [crit_mut], "low_confidence": [],
-         "genome_bp": 60000, "contigs": 1, "seconds_alleles": 1.0,
-         "seconds_point": 0.0, "seconds_db": 0.1, "seconds_index": 0.1,
-         "scan": {}, "point_mode": "ok",
-         "point_stats": {"genes_attempted": 1, "genes_mapped": 1},
-         "mapped_genes": 1, "source": "probe"}
+    base_mut = {'gene': 'gyrA', 'change': 'S83L', 'identity_pct': 96.5, 'coverage_pct': 100.0, 'drug_class': 'Fluoroquinolone', 'phenotype': 'Ciprofloxacin', 'pmids': '', 'notes': '', 'contig': 'c1', 'start': 1200, 'end': 1210, 'species_ref': 'escherichia_coli'}
+    crit_mut = dict(base_mut, phenotype='Meropenem', drug_class='Carbapenem')
+    r = {'detected': [], 'partial': [], 'critical': [crit_mut], 'by_class': [], 'mutations': [crit_mut], 'low_confidence': [], 'genome_bp': 60000, 'contigs': 1, 'seconds_alleles': 1.0, 'seconds_point': 0.0, 'seconds_db': 0.1, 'seconds_index': 0.1, 'scan': {}, 'point_mode': 'ok', 'point_stats': {'genes_attempted': 1, 'genes_mapped': 1}, 'mapped_genes': 1, 'source': 'probe'}
     html = appmod.render_results(r)
-    k = html.find(">S83L<")
+    k = html.find('>S83L<')
     assert k > 0, html[:300]
     seg = html[max(0, k - 1500):k + 200]
-    assert "ps-badge-crit" in seg, seg[-400:]
-    # a benign point mutation carries no badge
+    assert 'ps-badge-crit' in seg, seg[-400:]
     r2 = dict(r, mutations=[base_mut], critical=[])
     html2 = appmod.render_results(r2)
-    k2 = html2.find(">S83L<")
+    k2 = html2.find('>S83L<')
     assert k2 > 0
     seg2 = html2[max(0, k2 - 1500):k2 + 200]
-    assert "ps-badge-crit" not in seg2, seg2[-400:]
-
-
+    assert 'ps-badge-crit' not in seg2, seg2[-400:]
 
 def test_pointfinder_aa_ins_row_survives_slid_tie_and_depth():
     """flaw 491-B regression: the protein-insertion (ins_aas) readout still
@@ -3822,44 +2976,35 @@ def test_pointfinder_aa_ins_row_survives_slid_tie_and_depth():
     from pathoshield_engine import detect_point_mutations, GenomeIndex
 
     def fixture(wt):
-        row = {"gene": "tst", "acc": "tst_X1", "codon": 50, "ins_aas": ["SG"],
-               "type": "AA", "class": "cephalosporin", "phenotype": "ceph",
-               "pmids": "1", "notes": "n", "mechanism": "", "required": ""}
-        refdb = types.SimpleNamespace(
-            species_tables={"test_species": {"tst": wt}},
-            mutation_tables={"test_species": [row]},
-            pf_species_requested=["test_species"], pf_tables_missing=[],
-            pf_rows_skipped=0, pf_multi_record_genes=0,
-            pf_gene_counts={"test_species": 1},
-            pf_rows_without_wt={"test_species": 0})
-        sample = wt[:150] + "AGCGGC" + wt[150:]
-        plus = "AACGT" * 30 + sample + "TTGCA" * 30
-        return detect_point_mutations(GenomeIndex([("g", plus)]), refdb)
-
+        row = {'gene': 'tst', 'acc': 'tst_X1', 'codon': 50, 'ins_aas': ['SG'], 'type': 'AA', 'class': 'cephalosporin', 'phenotype': 'ceph', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+        refdb = types.SimpleNamespace(species_tables={'test_species': {'tst': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+        sample = wt[:150] + 'AGCGGC' + wt[150:]
+        plus = 'AACGT' * 30 + sample + 'TTGCA' * 30
+        return detect_point_mutations(GenomeIndex([('g', plus)]), refdb)
     rng = random.Random(0)
-    base = "".join(rng.choice("ACGT") for _ in range(300))
-    # depth-2 left tie chain: wt[149]='C' (the last inserted base), wt[148]='G'
-    # (the second-to-last), wt[147] != 'G' so the chain stops at exactly 2
-    w = list(base); w[149] = "C"; w[148] = "G"
-    if w[147] == "G": w[147] = "T"
-    res, _m, stats = fixture("".join(w))
+    base = ''.join((rng.choice('ACGT') for _ in range(300)))
+    w = list(base)
+    w[149] = 'C'
+    w[148] = 'G'
+    if w[147] == 'G':
+        w[147] = 'T'
+    res, _m, stats = fixture(''.join(w))
     assert len(res) == 1, (res, stats)
-    assert res[0]["change"] == "50insSG", res
-    # depth-4 chain: the published window sits 4 off the aligner's gap, past
-    # the old 3-offset cap; the walk must reach it
-    w = list(base); w[149] = "C"; w[148] = "G"; w[147] = "G"; w[146] = "C"
-    if w[145] == "G": w[145] = "T"
-    res2, _m2, stats2 = fixture("".join(w))
+    assert res[0]['change'] == '50insSG', res
+    w = list(base)
+    w[149] = 'C'
+    w[148] = 'G'
+    w[147] = 'G'
+    w[146] = 'C'
+    if w[145] == 'G':
+        w[145] = 'T'
+    res2, _m2, stats2 = fixture(''.join(w))
     assert len(res2) == 1, (res2, stats2)
-    assert res2[0]["change"] == "50insSG", res2
-    assert stats2["codons_ins_fired"] == 1, stats2
-
-    # control: with NO tie anywhere the straight gap is the aligner's only
-    # pick and the row still fires at the published position (the ten T's
-    # forced over wt[146:155] break every tie chain: a left slide needs
-    # wt[149]='C', a right slide needs wt[150]='A', neither can hold)
-    w = list(base); w[146:156] = ["T"] * 10
-    wt0 = "".join(w)
+    assert res2[0]['change'] == '50insSG', res2
+    assert stats2['codons_ins_fired'] == 1, stats2
+    w = list(base)
+    w[146:156] = ['T'] * 10
+    wt0 = ''.join(w)
     res3, _m3, stats3 = fixture(wt0)
     assert len(res3) == 1, (res3, stats3)
 
@@ -3873,44 +3018,29 @@ def test_pointfinder_nuc_ins_row_survives_deep_tie_chain():
     each direction out while the tie holds, bounded by the block edges."""
     import types, random
     from pathoshield_engine import detect_point_mutations, GenomeIndex
-    TOKEN = "AGCGGC"
+    TOKEN = 'AGCGGC'
+
     def fixture(wt):
         sample = wt[:59] + TOKEN + wt[59:]
-        row = {"gene": "acrA", "acc": "acrA_ACC1", "codon": 60, "ins": True,
-               "res_nucs": [TOKEN], "type": "NUC", "class": "quinolone",
-               "phenotype": "cipro", "pmids": "1", "notes": "n",
-               "mechanism": "", "required": ""}
-        refdb = types.SimpleNamespace(
-            species_tables={"test_species": {"acrA": wt}},
-            mutation_tables={"test_species": [row]},
-            pf_species_requested=["test_species"], pf_tables_missing=[],
-            pf_rows_skipped=0, pf_multi_record_genes=0,
-            pf_gene_counts={"test_species": 1}, pf_rows_without_wt={"test_species": 0})
-        plus = "AACGT" * 30 + sample + "TTGCA" * 30
-        return detect_point_mutations(
-            GenomeIndex([("plus_gen", plus)]), refdb)
-    # depth-4 left tie chain: sliding the published target gap (te_p = 59)
-    # left by k steps needs seg[59-k] == seg[65-k], which the four forced
-    # bases deliver ("C G G C" over wt[55:59] mirrors the inserted AGCGGC);
-    # the aligner picks the far end of the chain and the published window
-    # sits at offset +4, past the old 3-offset cap
+        row = {'gene': 'acrA', 'acc': 'acrA_ACC1', 'codon': 60, 'ins': True, 'res_nucs': [TOKEN], 'type': 'NUC', 'class': 'quinolone', 'phenotype': 'cipro', 'pmids': '1', 'notes': 'n', 'mechanism': '', 'required': ''}
+        refdb = types.SimpleNamespace(species_tables={'test_species': {'acrA': wt}}, mutation_tables={'test_species': [row]}, pf_species_requested=['test_species'], pf_tables_missing=[], pf_rows_skipped=0, pf_multi_record_genes=0, pf_gene_counts={'test_species': 1}, pf_rows_without_wt={'test_species': 0})
+        plus = 'AACGT' * 30 + sample + 'TTGCA' * 30
+        return detect_point_mutations(GenomeIndex([('plus_gen', plus)]), refdb)
     random.seed(0)
-    w = list("".join(random.choice("ACGT") for _ in range(300)))
-    w[55:59] = list("CGGC")
-    res, _m, stats = fixture("".join(w))
-    hits = [h["change"] for h in res if h["change"].endswith("ins" + TOKEN)]
-    assert hits == ["60insAGCGGC"], (hits, stats)
-    assert stats["nucs_ins_fired"] == 1, stats
+    w = list(''.join((random.choice('ACGT') for _ in range(300))))
+    w[55:59] = list('CGGC')
+    res, _m, stats = fixture(''.join(w))
+    hits = [h['change'] for h in res if h['change'].endswith('ins' + TOKEN)]
+    assert hits == ['60insAGCGGC'], (hits, stats)
+    assert stats['nucs_ins_fired'] == 1, stats
+    random.seed(0)
+    w = list(''.join((random.choice('ACGT') for _ in range(300))))
+    w[55:59] = ['T', 'A', 'T', 'A']
+    res3, _m3, stats3 = fixture(''.join(w))
+    hits3 = [h['change'] for h in res3 if h['change'].endswith('ins' + TOKEN)]
+    assert hits3 == ['60insAGCGGC'], (hits3, stats3)
+    assert stats3['nucs_ins_fired'] == 1, stats3
 
-    # no-tie control: with no chain the straight gap is the aligner's pick
-    # and the row still fires at the published position
-    random.seed(0)
-    w = list("".join(random.choice("ACGT") for _ in range(300)))
-    w[55:59] = ["T", "A", "T", "A"]
-    res3, _m3, stats3 = fixture("".join(w))
-    hits3 = [h["change"] for h in res3 if h["change"].endswith("ins" + TOKEN)]
-    assert hits3 == ["60insAGCGGC"], (hits3, stats3)
-    assert stats3["nucs_ins_fired"] == 1, stats3
 def test_pointfinder_comment_rows_never_load():
     """flaw 493 regression: pandas got no comment filter, so a '#' row was a
     DATA row. The shipped tables carry three comment rows and each survived
@@ -3920,20 +3050,16 @@ def test_pointfinder_comment_rows_never_load():
     skipped deliberately and must not inflate pf_rows_skipped."""
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        sp = os.path.join(td, "test_species")
+        sp = os.path.join(td, 'test_species')
         os.makedirs(sp)
-        wt = ">testgene\n" + ("ACGT" * 80) + "\n"
-        open(os.path.join(sp, "testgene.fsa"), "w").write(wt)
-        pheno = ("Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\t"
-                 "Res_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\n"
-                 "#this comment row carries VALID-looking data\tAA\tS70N\t70\tA\tA\tG\t"
-                 "Aminoglycoside\tAmikacin\t123\ttest\n"
-                 "testgene_1_AC1\tAA\tS70N\t70\tA\tA\tG\tAminoglycoside\tAmikacin\t123\ttest\n")
-        open(os.path.join(sp, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
-        db = ReferenceDB("refdb", td, pointfinder_species=("test_species",))
-        muts = db.mutation_tables.get("test_species", [])
+        wt = '>testgene\n' + 'ACGT' * 80 + '\n'
+        open(os.path.join(sp, 'testgene.fsa'), 'w').write(wt)
+        pheno = 'Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\n#this comment row carries VALID-looking data\tAA\tS70N\t70\tA\tA\tG\tAminoglycoside\tAmikacin\t123\ttest\ntestgene_1_AC1\tAA\tS70N\t70\tA\tA\tG\tAminoglycoside\tAmikacin\t123\ttest\n'
+        open(os.path.join(sp, 'phenotypes.txt'), 'w', encoding='utf-8').write(pheno)
+        db = ReferenceDB('refdb', td, pointfinder_species=('test_species',))
+        muts = db.mutation_tables.get('test_species', [])
         assert len(muts) == 1, muts
-        assert muts[0]["gene"] == "testgene", muts
+        assert muts[0]['gene'] == 'testgene', muts
         assert db.pf_rows_skipped == 0, db.pf_rows_skipped
 
 def test_resfinder_phenotype_comment_rows_never_load():
@@ -3942,14 +3068,11 @@ def test_resfinder_phenotype_comment_rows_never_load():
     phantom entry keyed by its comment string."""
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        open(os.path.join(td, "testgene.fsa"), "w").write(
-            ">testgene_1_AC1\n" + ("ACGT" * 70) + "\n")
-        pheno = ("Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\n"
-                 "#comment row with valid-looking cells\tAminoglycoside\tAmikacin\t123\ttest\n"
-                 "testgene_1_AC1\tAminoglycoside\tAmikacin\t123\ttest\n")
-        open(os.path.join(td, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
-        db = ReferenceDB(td, "pfdb", pointfinder_species=())
-        assert list(db.phenotypes) == ["testgene_1_AC1"], list(db.phenotypes)
+        open(os.path.join(td, 'testgene.fsa'), 'w').write('>testgene_1_AC1\n' + 'ACGT' * 70 + '\n')
+        pheno = 'Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\n#comment row with valid-looking cells\tAminoglycoside\tAmikacin\t123\ttest\ntestgene_1_AC1\tAminoglycoside\tAmikacin\t123\ttest\n'
+        open(os.path.join(td, 'phenotypes.txt'), 'w', encoding='utf-8').write(pheno)
+        db = ReferenceDB(td, 'pfdb', pointfinder_species=())
+        assert list(db.phenotypes) == ['testgene_1_AC1'], list(db.phenotypes)
 
 def test_required_gene_gate_accepts_other_allele_of_family():
     """flaw 496 regression: the Required_gene gate compared the token against
@@ -3962,27 +3085,14 @@ def test_required_gene_gate_accepts_other_allele_of_family():
     case-insensitively and any fired allele of the token's family."""
     import types as _types
     from pathoshield_engine import _required_gene_satisfied
-
-    fake = _types.SimpleNamespace(
-        parse_allele_name=lambda h: ReferenceDB.parse_allele_name(h))
-    known = {"nara", "narb", "mef(c)"}
-    # a different allele of the required family satisfies the gate
-    assert _required_gene_satisfied("NarA_1_MN590304",
-                                    {"NarA_2_ABC123", "NarA"}, known, fake)
-    # case-insensitive on both sides
-    assert _required_gene_satisfied("nara_1_mn590304",
-                                    {"NarA_1_MN590304", "NarA"}, known, fake)
-    assert _required_gene_satisfied("NarA_1_MN590304",
-                                    {"nara_2_abc123", "NarA"}, known, fake)
-    # a gene-name token still matches the fired gene
-    assert _required_gene_satisfied("mef(C )",
-                                    {"mef(C)_1_KU647683", "mef(C)"}, known, fake)
-    # the wrong family still fails the gate
-    assert not _required_gene_satisfied(
-        "NarA_1_MN590304", {"NarB_1_MN590304", "NarB"}, known, fake)
-    # an uncheckable token (no such family) stays met
-    assert _required_gene_satisfied("Chromosomal", set(), known, fake)
-
+    fake = _types.SimpleNamespace(parse_allele_name=lambda h: ReferenceDB.parse_allele_name(h))
+    known = {'nara', 'narb', 'mef(c)'}
+    assert _required_gene_satisfied('NarA_1_MN590304', {'NarA_2_ABC123', 'NarA'}, known, fake)
+    assert _required_gene_satisfied('nara_1_mn590304', {'NarA_1_MN590304', 'NarA'}, known, fake)
+    assert _required_gene_satisfied('NarA_1_MN590304', {'nara_2_abc123', 'NarA'}, known, fake)
+    assert _required_gene_satisfied('mef(C )', {'mef(C)_1_KU647683', 'mef(C)'}, known, fake)
+    assert not _required_gene_satisfied('NarA_1_MN590304', {'NarB_1_MN590304', 'NarB'}, known, fake)
+    assert _required_gene_satisfied('Chromosomal', set(), known, fake)
 
 def test_required_gene_gate_other_allele_end_to_end():
     """flaw 496 end to end: the phenotypes table cites NarA_1_MN590304 as
@@ -3990,37 +3100,33 @@ def test_required_gene_gate_other_allele_end_to_end():
     calls must fire (the companion gene is present) and nothing is dropped."""
     import tempfile, random
     random.seed(496)
-    nara1 = "".join(random.choice("ACGT") for _ in range(660))
-    # a second allele of the same family: same gene, distinct sequence
+    nara1 = ''.join((random.choice('ACGT') for _ in range(660)))
     muts = list(nara1)
     for i in random.sample(range(660), 40):
-        muts[i] = random.choice("ACGT")
-    nara2 = "".join(muts)
-    narb = "".join(random.choice("ACGT") for _ in range(660))
+        muts[i] = random.choice('ACGT')
+    nara2 = ''.join(muts)
+    narb = ''.join((random.choice('ACGT') for _ in range(660)))
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
-            fh.write("NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
-            fh.write("NarA_2_XXX999\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n")
-            fh.write("NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n")
-        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
-            fh.write(">NarA_1_MN590304\n" + nara1 + "\n")
-            fh.write(">NarA_2_XXX999\n" + nara2 + "\n")
-            fh.write(">NarB_1_MN590304\n" + narb + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-        flank = "".join(random.choice("ACGT") for _ in range(200))
-        # the genome carries ONLY the NarA_2 allele plus NarB: the row that
-        # cites NarA_1_MN590304 must still fire
-        gi = GenomeIndex([("c1", flank + nara2 + flank + narb + flank)])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n')
+            fh.write('NarA_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n')
+            fh.write('NarA_2_XXX999\tIonophores\tNarasin\tEfflux pump\t12345\tATPase subunit\tNarB_1_MN590304\n')
+            fh.write('NarB_1_MN590304\tIonophores\tNarasin\tEfflux pump\t12345\tpermease subunit\tNarA_1_MN590304\n')
+        with open(os.path.join(rd, 'ionophores.fsa'), 'w') as fh:
+            fh.write('>NarA_1_MN590304\n' + nara1 + '\n')
+            fh.write('>NarA_2_XXX999\n' + nara2 + '\n')
+            fh.write('>NarB_1_MN590304\n' + narb + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        flank = ''.join((random.choice('ACGT') for _ in range(200)))
+        gi = GenomeIndex([('c1', flank + nara2 + flank + narb + flank)])
         hits, stats = detect_alleles(gi, r)
-        genes = {h["gene"]: h["call"] for h in hits}
-        assert genes.get("NarA") in ("detected", "partial"), (genes, stats)
-        assert genes.get("NarB") in ("detected", "partial"), (genes, stats)
-        assert stats["required_gene_missing_skipped"] == 0, stats
-        assert stats["loci_deduped"] >= 0
-
+        genes = {h['gene']: h['call'] for h in hits}
+        assert genes.get('NarA') in ('detected', 'partial'), (genes, stats)
+        assert genes.get('NarB') in ('detected', 'partial'), (genes, stats)
+        assert stats['required_gene_missing_skipped'] == 0, stats
+        assert stats['loci_deduped'] >= 0
 
 def test_required_gene_gate_runs_after_loci_dedupe():
     """flaw 497 regression: the Required_gene gate ran BEFORE the locus
@@ -4033,39 +3139,35 @@ def test_required_gene_gate_runs_after_loci_dedupe():
     fired set from the calls that SURVIVE dedupe."""
     import tempfile, random
     random.seed(497)
-    yseq = "".join(random.choice("ACGT") for _ in range(660))
+    yseq = ''.join((random.choice('ACGT') for _ in range(660)))
     muts = list(yseq)
     for i in random.sample(range(660), 25):
-        muts[i] = random.choice([c for c in "ACGT" if c != yseq[i]])
-    xseq = "".join(muts)
-    zseq = "".join(random.choice("ACGT") for _ in range(660))
-    flank = "".join(random.choice("ACGT") for _ in range(300))
+        muts[i] = random.choice([c for c in 'ACGT' if c != yseq[i]])
+    xseq = ''.join(muts)
+    zseq = ''.join((random.choice('ACGT') for _ in range(660)))
+    flank = ''.join((random.choice('ACGT') for _ in range(300)))
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired_gene\n")
-            fh.write("xgene_1_AAA\tXclass\tXdrug\t1\tm\t\n")
-            fh.write("ygene_1_BBB\tYclass\tYdrug\t2\tm\t\n")
-            fh.write("zgene_1_CCC\tZclass\tZdrug\t3\tm\txgene\n")
-        with open(os.path.join(rd, "misc.fsa"), "w") as fh:
-            fh.write(">xgene_1_AAA\n" + xseq + "\n")
-            fh.write(">ygene_1_BBB\n" + yseq + "\n")
-            fh.write(">zgene_1_CCC\n" + zseq + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-        # the companion locus is owned by the cleaner ygene call: the
-        # conditional zgene row must NOT fire
-        gi = GenomeIndex([("c1", flank + yseq + flank + zseq)])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired_gene\n')
+            fh.write('xgene_1_AAA\tXclass\tXdrug\t1\tm\t\n')
+            fh.write('ygene_1_BBB\tYclass\tYdrug\t2\tm\t\n')
+            fh.write('zgene_1_CCC\tZclass\tZdrug\t3\tm\txgene\n')
+        with open(os.path.join(rd, 'misc.fsa'), 'w') as fh:
+            fh.write('>xgene_1_AAA\n' + xseq + '\n')
+            fh.write('>ygene_1_BBB\n' + yseq + '\n')
+            fh.write('>zgene_1_CCC\n' + zseq + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        gi = GenomeIndex([('c1', flank + yseq + flank + zseq)])
         hits, stats = detect_alleles(gi, r)
-        assert "zgene" not in {h["gene"] for h in hits}, hits
-        assert stats["required_gene_missing_skipped"] == 1, stats
-        assert stats["loci_deduped"] >= 1, stats
-        # control: the companion present at its OWN locus fires the row
-        gi2 = GenomeIndex([("c1", flank + yseq + flank + xseq + flank + zseq)])
+        assert 'zgene' not in {h['gene'] for h in hits}, hits
+        assert stats['required_gene_missing_skipped'] == 1, stats
+        assert stats['loci_deduped'] >= 1, stats
+        gi2 = GenomeIndex([('c1', flank + yseq + flank + xseq + flank + zseq)])
         hits2, stats2 = detect_alleles(gi2, r)
-        assert "zgene" in {h["gene"] for h in hits2}, hits2
-        assert stats2["required_gene_missing_skipped"] == 0, stats2
-
+        assert 'zgene' in {h['gene'] for h in hits2}, hits2
+        assert stats2['required_gene_missing_skipped'] == 0, stats2
 
 def test_required_gate_drops_dependents_of_dropped_companions():
     """flaw 498-B regression: the Required_gene gate ran ONE pass over the
@@ -4082,40 +3184,32 @@ def test_required_gate_drops_dependents_of_dropped_companions():
     keep satisfying each other exactly as before."""
     import tempfile, random
     random.seed(498)
-    seqs = ["".join(random.choice("ACGT") for _ in range(660)) for _ in range(5)]
+    seqs = [''.join((random.choice('ACGT') for _ in range(660))) for _ in range(5)]
     ga, gb, gc, gd, ge = seqs
     with tempfile.TemporaryDirectory() as tmp:
-        rd = os.path.join(tmp, "refdb")
+        rd = os.path.join(tmp, 'refdb')
         os.makedirs(rd)
-        with open(os.path.join(rd, "phenotypes.txt"), "w") as fh:
-            fh.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n")
-            fh.write("GeneA_1_ACC\tIonophores\tTestdrugA\tEfflux\t1\tnote\tGeneB_1_ACC\n")
-            fh.write("GeneB_1_ACC\tIonophores\tTestdrugB\tEfflux\t1\tnote\tGeneC_1_ACC\n")
-            fh.write("GeneC_1_ACC\tIonophores\tTestdrugC\tEfflux\t1\tnote\t\n")
-            fh.write("GeneD_1_ACC\tIonophores\tTestdrugD\tEfflux\t1\tnote\tGeneE_1_ACC\n")
-            fh.write("GeneE_1_ACC\tIonophores\tTestdrugE\tEfflux\t1\tnote\tGeneD_1_ACC\n")
-        with open(os.path.join(rd, "ionophores.fsa"), "w") as fh:
-            for name, s in (("GeneA_1_ACC", ga), ("GeneB_1_ACC", gb), ("GeneC_1_ACC", gc),
-                            ("GeneD_1_ACC", gd), ("GeneE_1_ACC", ge)):
-                fh.write(">" + name + "\n" + s + "\n")
-        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, "pfdb"))
-        flank = "ACGT" * 40
-        # chain genome: A and B present, C (B's own requirement) absent, plus
-        # the mutual D/E pair. B must die for its own unmet requirement, and
-        # A - whose requirement is exactly that B - must die with it. The
-        # mutual pair keeps firing.
-        gi1 = GenomeIndex([("c1", flank + ga + flank + gb + flank + gd + flank + ge + flank)])
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n')
+            fh.write('GeneA_1_ACC\tIonophores\tTestdrugA\tEfflux\t1\tnote\tGeneB_1_ACC\n')
+            fh.write('GeneB_1_ACC\tIonophores\tTestdrugB\tEfflux\t1\tnote\tGeneC_1_ACC\n')
+            fh.write('GeneC_1_ACC\tIonophores\tTestdrugC\tEfflux\t1\tnote\t\n')
+            fh.write('GeneD_1_ACC\tIonophores\tTestdrugD\tEfflux\t1\tnote\tGeneE_1_ACC\n')
+            fh.write('GeneE_1_ACC\tIonophores\tTestdrugE\tEfflux\t1\tnote\tGeneD_1_ACC\n')
+        with open(os.path.join(rd, 'ionophores.fsa'), 'w') as fh:
+            for name, s in (('GeneA_1_ACC', ga), ('GeneB_1_ACC', gb), ('GeneC_1_ACC', gc), ('GeneD_1_ACC', gd), ('GeneE_1_ACC', ge)):
+                fh.write('>' + name + '\n' + s + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        flank = 'ACGT' * 40
+        gi1 = GenomeIndex([('c1', flank + ga + flank + gb + flank + gd + flank + ge + flank)])
         hits1, stats1 = detect_alleles(gi1, r)
-        got1 = {h["gene"] for h in hits1}
-        assert got1 == {"GeneD", "GeneE"}, got1
-        assert stats1["required_gene_missing_skipped"] == 2, stats1
-        # chain complete: every requirement is met, every call fires
-        gi2 = GenomeIndex([("c1", flank + ga + flank + gb + flank + gc
-                            + flank + gd + flank + ge + flank)])
+        got1 = {h['gene'] for h in hits1}
+        assert got1 == {'GeneD', 'GeneE'}, got1
+        assert stats1['required_gene_missing_skipped'] == 2, stats1
+        gi2 = GenomeIndex([('c1', flank + ga + flank + gb + flank + gc + flank + gd + flank + ge + flank)])
         hits2, stats2 = detect_alleles(gi2, r)
-        assert {"GeneA", "GeneB", "GeneC", "GeneD", "GeneE"} <= {h["gene"] for h in hits2}, hits2
-        assert stats2["required_gene_missing_skipped"] == 0, stats2
-
+        assert {'GeneA', 'GeneB', 'GeneC', 'GeneD', 'GeneE'} <= {h['gene'] for h in hits2}, hits2
+        assert stats2['required_gene_missing_skipped'] == 0, stats2
 
 def test_required_gate_point_side_drops_dependents():
     """flaw 498-B, PointFinder side: the Required-mutation filter built its
@@ -4126,21 +3220,17 @@ def test_required_gate_point_side_drops_dependents():
     acquired-gene side."""
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        sp = os.path.join(td, "test_species")
+        sp = os.path.join(td, 'test_species')
         os.makedirs(sp)
-        filler = "GCT" * 100          # alanine codons, frame clean
+        filler = 'GCT' * 100
         wt = list(filler)
         for codon in (10, 20, 30):
-            wt[(codon - 1) * 3:(codon - 1) * 3 + 3] = list("TCT")   # serine
-        wt = "".join(wt)
-        open(os.path.join(sp, "testgene.fsa"), "w").write(">testgene\n" + wt + "\n")
-        pheno = ("Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\t"
-                 "Res_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired mutation\n"
-                 "testgene_1_AC1\tAA\tS10A\t10\tA\tS\tA\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S20G\n"
-                 "testgene_1_AC1\tAA\tS20G\t20\tA\tS\tG\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S30N\n"
-                 "testgene_1_AC1\tAA\tS30N\t30\tA\tS\tN\tAminoglycoside\tAmikacin\t1\ttest\t\n")
-        open(os.path.join(sp, "phenotypes.txt"), "w", encoding="utf-8").write(pheno)
-        db = ReferenceDB("refdb", td, pointfinder_species=("test_species",))
+            wt[(codon - 1) * 3:(codon - 1) * 3 + 3] = list('TCT')
+        wt = ''.join(wt)
+        open(os.path.join(sp, 'testgene.fsa'), 'w').write('>testgene\n' + wt + '\n')
+        pheno = 'Gene_accession\tTypeGene\tMutation ID\tCodon_pos\tRef_nuc\tRef_codon\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired mutation\ntestgene_1_AC1\tAA\tS10A\t10\tA\tS\tA\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S20G\ntestgene_1_AC1\tAA\tS20G\t20\tA\tS\tG\tAminoglycoside\tAmikacin\t1\ttest\ttestgene_S30N\ntestgene_1_AC1\tAA\tS30N\t30\tA\tS\tN\tAminoglycoside\tAmikacin\t1\ttest\t\n'
+        open(os.path.join(sp, 'phenotypes.txt'), 'w', encoding='utf-8').write(pheno)
+        db = ReferenceDB('refdb', td, pointfinder_species=('test_species',))
         import random
         random.seed(498)
 
@@ -4148,24 +3238,17 @@ def test_required_gate_point_side_drops_dependents():
             seq = list(wt)
             for codon, new_codon in muts_at:
                 seq[(codon - 1) * 3:(codon - 1) * 3 + 3] = list(new_codon)
-            genome = "".join(random.choice("ACGT") for _ in range(20000)) \
-                + "".join(seq) + "".join(random.choice("ACGT") for _ in range(20000))
-            gi = GenomeIndex([("c1", genome)])
+            genome = ''.join((random.choice('ACGT') for _ in range(20000))) + ''.join(seq) + ''.join((random.choice('ACGT') for _ in range(20000)))
+            gi = GenomeIndex([('c1', genome)])
             muts, _mapped, stats = detect_point_mutations(gi, db)
-            return muts, stats
-
-        # S10A + S20G present, S30N absent: S20G dies for its own unmet
-        # requirement and S10A must die with it
-        muts, stats = run([(10, "GCT"), (20, "GGT")])
+            return (muts, stats)
+        muts, stats = run([(10, 'GCT'), (20, 'GGT')])
         assert muts == [], muts
-        assert stats["required_companion_missing_skipped"] == 2, stats
-        # chain complete: all three fire, nothing skipped
-        muts2, stats2 = run([(10, "GCT"), (20, "GGT"), (30, "AAT")])
-        got = {(m["gene"], m["change"]) for m in muts2}
-        assert got == {("testgene", "S10A"), ("testgene", "S20G"), ("testgene", "S30N")}, muts2
-        assert stats2["required_companion_missing_skipped"] == 0, stats2
-
-
+        assert stats['required_companion_missing_skipped'] == 2, stats
+        muts2, stats2 = run([(10, 'GCT'), (20, 'GGT'), (30, 'AAT')])
+        got = {(m['gene'], m['change']) for m in muts2}
+        assert got == {('testgene', 'S10A'), ('testgene', 'S20G'), ('testgene', 'S30N')}, muts2
+        assert stats2['required_companion_missing_skipped'] == 0, stats2
 
 def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     """flaw 499-B: the shipped blaOXA-51_1_DQ385606 row lists Imipenem in its
@@ -4183,594 +3266,532 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     simultaneous presence of"), never on weaker commentary such as
     blaOXA-255's "expression ... varies based on the strain backgroung", which
     does not negate the claim for a strain where it is expressed."""
-    r = ReferenceDB("refdb", "pfdb")
-    ox = r.phenotypes["blaOXA-51_1_DQ385606"]
-    assert "imipenem" in ox["phenotype"].lower()
-    assert not phenotype_names_carbapenem(ox["phenotype"], ox["notes"]), (
-        f"the conditional blaOXA-51 row still badged: {ox['notes']}")
-    # narrower commentary does not cancel the badge (flaw 457's control, plus
-    # the shipped "varies" row)
-    assert phenotype_names_carbapenem("Imipenem, Meropenem",
-                                      r.phenotypes["blaOXA-164_1_GU831575"]["notes"])
-    assert phenotype_names_carbapenem("Imipenem, Meropenem",
-                                      r.phenotypes["blaOXA-255_1_KC479325"]["notes"])
-    # pin the corpus: every shipped row whose notes carry the conditional
-    # wording must be withdrawn, so a database refresh that re-words the gate
-    # fails here instead of silently mis-badging
-    cond = [a for a, ph in r.phenotypes.items()
-            if ph.get("notes") and re.search(r"if\s+simultaneous\s+presence\s+of",
-                                             ph["notes"], re.I)]
-    assert len(cond) >= 1, "no shipped conditional rows; re-anchor this pin"
+    r = ReferenceDB('refdb', 'pfdb')
+    ox = r.phenotypes['blaOXA-51_1_DQ385606']
+    assert 'imipenem' in ox['phenotype'].lower()
+    assert not phenotype_names_carbapenem(ox['phenotype'], ox['notes']), f"the conditional blaOXA-51 row still badged: {ox['notes']}"
+    assert phenotype_names_carbapenem('Imipenem, Meropenem', r.phenotypes['blaOXA-164_1_GU831575']['notes'])
+    assert phenotype_names_carbapenem('Imipenem, Meropenem', r.phenotypes['blaOXA-255_1_KC479325']['notes'])
+    cond = [a for a, ph in r.phenotypes.items() if ph.get('notes') and re.search('if\\s+simultaneous\\s+presence\\s+of', ph['notes'], re.I)]
+    assert len(cond) >= 1, 'no shipped conditional rows; re-anchor this pin'
     for a in cond:
         ph = r.phenotypes[a]
-        assert not phenotype_names_carbapenem(ph["phenotype"], ph["notes"]), a
-    # end-to-end: the badge routes through interpret() for gene hits
-    hit = {"call": "detected", "gene": "blaOXA-51", "allele": "blaOXA-51_1_DQ385606",
-           "identity_pct": 99.8, "coverage_pct": 100.0,
-           "drug_class": "Beta-lactam", "phenotype": ox["phenotype"],
-           "notes": ox["notes"],
-           "contig": "c1", "start": 100, "end": 800, "strand": "+"}
-    pos = dict(hit, gene="blaSME-1", allele="blaSME-1_1_X",
-               phenotype="Imipenem, Meropenem", notes="", start=2000, end=2600)
+        assert not phenotype_names_carbapenem(ph['phenotype'], ph['notes']), a
+    hit = {'call': 'detected', 'gene': 'blaOXA-51', 'allele': 'blaOXA-51_1_DQ385606', 'identity_pct': 99.8, 'coverage_pct': 100.0, 'drug_class': 'Beta-lactam', 'phenotype': ox['phenotype'], 'notes': ox['notes'], 'contig': 'c1', 'start': 100, 'end': 800, 'strand': '+'}
+    pos = dict(hit, gene='blaSME-1', allele='blaSME-1_1_X', phenotype='Imipenem, Meropenem', notes='', start=2000, end=2600)
     rep = interpret([hit, pos], [])
-    crit = {h["gene"] for h in rep["critical"]}
-    assert "blaOXA-51" not in crit, crit
-    assert "blaSME-1" in crit, crit
-
+    crit = {h['gene'] for h in rep['critical']}
+    assert 'blaOXA-51' not in crit, crit
+    assert 'blaSME-1' in crit, crit
 
 def test_required_gate_accepts_non_string_required():
     """flaw 511: a consumer-supplied required row with a non-string value
     must read as text that names no companion, not crash the fixpoint."""
-    for bad in (None, "", 0, [], {}):
-        # falsy values read as an empty requirement: the claim is unconditional
+    for bad in (None, '', 0, [], {}):
         assert _required_satisfied(bad, set()) is True
-        assert _required_satisfied(bad, {("gyrA", "D82G")}) is True
+        assert _required_satisfied(bad, {('gyrA', 'D82G')}) is True
     for bad in (1.5, True, 3):
-        # truthy non-strings read as text ("1.5", "True", "3") that names no
-        # real companion, so the conditional claim is dropped, per the engine's
-        # flaw-511 docstring (a junk row must not grant an unconditional claim)
         assert _required_satisfied(bad, set()) is False
-        assert _required_satisfied(bad, {("gyrA", "D82G")}) is False
-    # flaw 520 interplay: a non-collection fired set with junk required reads
-    # as no fired companions and no crash
-    assert _required_satisfied("1.5", None) is False
-
+        assert _required_satisfied(bad, {('gyrA', 'D82G')}) is False
+    assert _required_satisfied('1.5', None) is False
 
 def test_interpret_bucket_args_in_non_list_shape():
     """flaw 512: hits/mutations arriving as None, a dict, or a bare value
     must read as an empty bucket, not crash the bucketing step."""
-    mut = {"gene": "gyrA", "codon": 86, "change": "T86I", "type": "point"}
-    for bad in (None, {}, 3, "ACGT", {"gyrA": {"T86I": {"count": 5}}}):
+    mut = {'gene': 'gyrA', 'codon': 86, 'change': 'T86I', 'type': 'point'}
+    for bad in (None, {}, 3, 'ACGT', {'gyrA': {'T86I': {'count': 5}}}):
         rep = interpret(bad, [mut])
-        assert len(rep["mutations"]) == 1
-        assert rep["detected"] == []
-        rep2 = interpret([{"call": "detected", "gene": "gyrA", "phenotype": "cipro"}], bad)
-        assert len(rep2["detected"]) == 1
-
+        assert len(rep['mutations']) == 1
+        assert rep['detected'] == []
+        rep2 = interpret([{'call': 'detected', 'gene': 'gyrA', 'phenotype': 'cipro'}], bad)
+        assert len(rep2['detected']) == 1
 
 def test_render_helpers_coerce_non_string_row_fields():
     """flaw 513: the app's row renderers must read a non-string row field as
     its text, not crash the row."""
     import app as appmod
-    for v in (None, "", 0, 1.5, [], {}, True, float("nan"), float("inf")):
+    for v in (None, '', 0, 1.5, [], {}, True, float('nan'), float('inf')):
         assert isinstance(appmod._shorten(v), str)
         assert isinstance(appmod._drug_chips(v), str)
         assert isinstance(appmod._pmid_links(v), str)
-    assert appmod._pmid_links("19209951,19209951;24731071").count("PMID") == 2
-    assert appmod._shorten("  ") == ""
-    assert appmod._shorten("x" * 200).endswith("\u2026")
-
+    assert appmod._pmid_links('19209951,19209951;24731071').count('PMID') == 2
+    assert appmod._shorten('  ') == ''
+    assert appmod._shorten('x' * 200).endswith('…')
 
 def test_read_fasta_non_string_text_reads_as_nothing():
     """flaw 514: a non-string text argument must not crash the reader; falsy
     reads as no text, truthy as its text."""
-    for v in (None, 3, [], {}, True, 1.5, ""):
+    for v in (None, 3, [], {}, True, 1.5, ''):
         assert read_fasta(v, is_path=False) == []
-    assert read_fasta(">h\nACGT", is_path=False) == [("h", "ACGT")]
-
+    assert read_fasta('>h\nACGT', is_path=False) == [('h', 'ACGT')]
 
 def test_interpret_scalar_rows_and_non_string_class():
     """flaw 515: a scalar row in a bucket (or a non-dict passed to
     _report_coords/fmt_loc) reads as an empty row, not a crash; the app's
     class-color helper reads a non-string class as text."""
-    rep = interpret([None, 3, {"call": "detected", "gene": "gyrA"}], [3, {"gene": "gyrA", "codon": 86, "change": "T86I", "type": "point"}])
-    assert len(rep["detected"]) == 1
-    for bad in (None, 3, "ACGT", [], True, 1.5):
+    rep = interpret([None, 3, {'call': 'detected', 'gene': 'gyrA'}], [3, {'gene': 'gyrA', 'codon': 86, 'change': 'T86I', 'type': 'point'}])
+    assert len(rep['detected']) == 1
+    for bad in (None, 3, 'ACGT', [], True, 1.5):
         assert _report_coords(bad) == {}
     import app as appmod
-    for v in (None, 0, 1.5, [], True, float("nan")):
-        # a row that is not a dict carries no locus at all and reads as "?"
+    for v in (None, 0, 1.5, [], True, float('nan')):
         assert isinstance(appmod._class_color(v), str)
-        assert appmod.fmt_loc(v) == "?"
-    # a dict row (even empty) renders from its fields, not as a non-dict
-    assert appmod.fmt_loc({}) == "?:? (?)"
-
+        assert appmod.fmt_loc(v) == '?'
+    assert appmod.fmt_loc({}) == '?:? (?)'
 
 def test_dedupe_loci_tolerates_bad_shapes():
     """flaw 516: a locus list in a non-list shape reads as no loci, and a row
     that is not a dict asserts nothing and is dropped, not a crash."""
-    for bad in (None, "", 0, 1.5, {}, True, "ACGT", float("nan")):
+    for bad in (None, '', 0, 1.5, {}, True, 'ACGT', float('nan')):
         kept, n = _dedupe_loci(bad)
         assert kept == [] and n == 0
-    a = {"contig": "c1", "start": 0, "end": 100, "gene_family": "gyrA",
-         "call": "detected", "identity_pct": 90, "coverage_pct": 95}
+    a = {'contig': 'c1', 'start': 0, 'end': 100, 'gene_family': 'gyrA', 'call': 'detected', 'identity_pct': 90, 'coverage_pct': 95}
     b = dict(a, start=50, end=150)
-    kept, n = _dedupe_loci([a, b, None, "ACGT"])
+    kept, n = _dedupe_loci([a, b, None, 'ACGT'])
     assert len(kept) == 1 and n == 1
 
-    def test_dedupe_loci_tolerates_incomplete_and_odd_rows(self):
-        """flaw 517: a dict row missing a ranking field (call, identity_pct,
+def test_dedupe_loci_tolerates_incomplete_and_odd_rows():
+    """flaw 517: a dict row missing a ranking field (call, identity_pct,
         coverage_pct) or a locus field (contig, start, end, gene_family) must
         not crash _dedupe_loci: missing ranking fields read as the lowest tier
         and no numbers, a row with no usable locus overlaps nothing and
         survives, and non-numeric pct fields read as 0."""
-        import pathoshield_engine as E
-        a = {"contig": "c1", "start": 0, "end": 100, "gene_family": "gyrA",
-             "call": "detected", "identity_pct": 90, "coverage_pct": 95}
-        partial = dict(a, start=50, end=150, call="partial", identity_pct=80)
-        kept, n = E._dedupe_loci([a, partial])
-        assert n == 1 and len(kept) == 1 and kept[0]["call"] == "detected"
-        # missing ranking fields rank lowest, never crash
-        E._dedupe_loci([a, {"call": "detected"}, {}, {"contig": "c1"}])
-        # non-numeric pct fields read as 0
-        E._dedupe_loci([a, dict(a, identity_pct="abc", coverage_pct=None)])
-        # a row with no usable locus overlaps nothing and survives
-        weird = {"contig": None, "start": "x", "end": {}, "gene_family": 3,
-                 "call": "detected", "identity_pct": [], "coverage_pct": {}}
-        kept, n = E._dedupe_loci([a, weird])
-        assert n == 0 and len(kept) == 2
-        # non-list shape and non-dict rows still read as nothing (flaw 516)
-        for bad in (None, 3, "x", {"a": 1}, [None, 5, "x"]):
-            E._dedupe_loci(bad)
+    import pathoshield_engine as E
+    a = {'contig': 'c1', 'start': 0, 'end': 100, 'gene_family': 'gyrA', 'call': 'detected', 'identity_pct': 90, 'coverage_pct': 95}
+    partial = dict(a, start=50, end=150, call='partial', identity_pct=80)
+    kept, n = E._dedupe_loci([a, partial])
+    assert n == 1 and len(kept) == 1 and (kept[0]['call'] == 'detected')
+    E._dedupe_loci([a, {'call': 'detected'}, {}, {'contig': 'c1'}])
+    E._dedupe_loci([a, dict(a, identity_pct='abc', coverage_pct=None)])
+    weird = {'contig': None, 'start': 'x', 'end': {}, 'gene_family': 3, 'call': 'detected', 'identity_pct': [], 'coverage_pct': {}}
+    kept, n = E._dedupe_loci([a, weird])
+    assert n == 0 and len(kept) == 2
+    for bad in (None, 3, 'x', {'a': 1}, [None, 5, 'x']):
+        E._dedupe_loci(bad)
 
-    def test_dedupe_mutations_tolerates_bad_shapes(self):
-        """flaw 518: a mutation list in a non-list shape reads as no mutations
+def test_dedupe_mutations_tolerates_bad_shapes():
+    """flaw 518: a mutation list in a non-list shape reads as no mutations
         and a row that is not a dict asserts nothing and is dropped; a row
         missing the gene or change key field reads as empty text and merges
         only with rows carrying the exact same empty key, never with a real
         mutation, and one odd row cannot crash the merge."""
-        import pathoshield_engine as E
-        a = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Nalidixic acid"}
-        b = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Ciprofloxacin"}
-        out = E.dedupe_mutations([a, b])
-        assert len(out) == 1 and "Ciprofloxacin" in list(out.values())[0]["drug"]
-        # non-list shapes read as no mutations, never crash
-        for bad in (None, 3, "ACGT", True, {}, [None, 5, "x"]):
-            assert E.dedupe_mutations(bad) == {}
-        # a row missing a key field merges only with the same empty key
-        out = E.dedupe_mutations([a, {"gene": "x"}, {"gene": "x"}, {"change": "S83L"}])
-        assert len(out) == 3  # real + keyless-gene pair + keyless-change row
+    import pathoshield_engine as E
+    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Nalidixic acid'}
+    b = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Ciprofloxacin'}
+    out = E.dedupe_mutations([a, b])
+    assert len(out) == 1 and 'Ciprofloxacin' in list(out.values())[0]['drug']
+    for bad in (None, 3, 'ACGT', True, {}, [None, 5, 'x']):
+        assert E.dedupe_mutations(bad) == {}
+    out = E.dedupe_mutations([a, {'gene': 'x'}, {'gene': 'x'}, {'change': 'S83L'}])
+    assert len(out) == 3
 
-    def test_dedupe_mutations_folds_casing_only_twin_keys(self):
-        """flaw 519: the dedupe key reads gene and change CASE-INSENSITIVELY,
+def test_dedupe_mutations_folds_casing_only_twin_keys():
+    """flaw 519: the dedupe key reads gene and change CASE-INSENSITIVELY,
         like every merged cell it builds. The merge exists because species
         tables overlap and the same biological mutation fires from two
         tables, and two tables can spell the same gene ("gyrA" vs "GYRA") or
         the same change ("S83L" vs "s83l") two ways; casing is not biology.
         The first casing a reader saw is kept, exactly like the union
         fields' own rule, and genuinely different biology stays distinct."""
-        import pathoshield_engine as E
-        a = {"gene": "gyrA", "codon": 83, "change": "S83L", "drug": "Nalidixic acid",
-             "species": "E. coli"}
-        b = {"gene": "GYRA", "codon": 83, "change": "s83l", "drug": "Ciprofloxacin",
-             "species": "K. pneumoniae"}
-        out = E.dedupe_mutations([a, b])
-        assert len(out) == 1, len(out)
-        row = out[0]
-        assert row["gene"] == "gyrA" and row["change"] == "S83L"  # first casing kept
-        assert "Nalidixic acid" in row["drug"] and "Ciprofloxacin" in row["drug"]
-        # different change, codon or gene stays distinct
-        assert len(E.dedupe_mutations([a, dict(a, change="I83L")])) == 2
-        assert len(E.dedupe_mutations([a, dict(a, codon=84)])) == 2
-        assert len(E.dedupe_mutations([a, dict(a, gene="parC")])) == 2
+    import pathoshield_engine as E
+    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug': 'Nalidixic acid', 'species': 'E. coli'}
+    b = {'gene': 'GYRA', 'codon': 83, 'change': 's83l', 'drug': 'Ciprofloxacin', 'species': 'K. pneumoniae'}
+    out = E.dedupe_mutations([a, b])
+    assert len(out) == 1, len(out)
+    row = out[0]
+    assert row['gene'] == 'gyrA' and row['change'] == 'S83L'
+    assert 'Nalidixic acid' in row['drug'] and 'Ciprofloxacin' in row['drug']
+    assert len(E.dedupe_mutations([a, dict(a, change='I83L')])) == 2
+    assert len(E.dedupe_mutations([a, dict(a, codon=84)])) == 2
+    assert len(E.dedupe_mutations([a, dict(a, gene='parC')])) == 2
 
-    def test_required_gates_tolerate_bad_shapes(self):
-        """flaw 520: _required_gene_satisfied and _required_satisfied take
+def test_required_gates_tolerate_bad_shapes():
+    """flaw 520: _required_gene_satisfied and _required_satisfied take
         odd shapes without crashing the fixpoint. A non-string required reads
         as text (flaw 511's rule, which the gene twin had not received), a
         fired list in a non-list shape reads as no fired calls, non-string
         fired names assert nothing, a known-families lookup in a
         non-container shape reads as unknown (the not-checkable gate), and a
         fired set in a non-set shape reads as no fired companions."""
-        import pathoshield_engine as E
-        class _Refdb:
-            @staticmethod
-            def parse_allele_name(tok):
-                return (tok.split("_")[0],)
-        # non-string required reads as text, no crash
-        for bad in (None, 3, [], ["NarA"], {}, True):
-            E._required_gene_satisfied(bad, ["NarA_1_MN590304"], {"nara"}, _Refdb)
-        # non-list fired_names reads as no fired calls: conditional drops
-        assert E._required_gene_satisfied("NarA", None, {"nara"}, _Refdb) is False
-        # the real gate still works: companion present satisfies, absent drops
-        assert E._required_gene_satisfied("NarA_1_MN590304", ["NarA_1_MN590304"], {"nara"}, _Refdb) is True
-        assert E._required_gene_satisfied("NarA_1_MN590304", ["blaKPC_1"], {"nara"}, _Refdb) is False
-        # non-container known_fams reads as unknown: not checkable, met
-        assert E._required_gene_satisfied("Chromosomal", [], None, _Refdb) is True
-        # _required_satisfied: non-set fired reads as no companions
-        assert _required_satisfied("gyrA_D82G", None) is False
-        assert _required_satisfied("", None) is True
-        assert _required_satisfied("gyrA_D82G", {("gyrA", "D82G")}) is True
-        assert _required_satisfied("gyrA_D82G", {("parC", "D82G")}) is False
-        for bad in (None, 3, "gyrA_D82G", True, {}):
-            _required_satisfied("gyrA_D82G", bad)
+    import pathoshield_engine as E
 
-    def test_revcomp_non_string_reads_as_empty(self):
-        """flaw 521: a non-string input (None, a number, a consumer-supplied
+    class _Refdb:
+
+        @staticmethod
+        def parse_allele_name(tok):
+            return (tok.split('_')[0],)
+    for bad in (None, 3, [], ['NarA'], {}, True):
+        E._required_gene_satisfied(bad, ['NarA_1_MN590304'], {'nara'}, _Refdb)
+    assert E._required_gene_satisfied('NarA', None, {'nara'}, _Refdb) is False
+    assert E._required_gene_satisfied('NarA_1_MN590304', ['NarA_1_MN590304'], {'nara'}, _Refdb) is True
+    assert E._required_gene_satisfied('NarA_1_MN590304', ['blaKPC_1'], {'nara'}, _Refdb) is False
+    assert E._required_gene_satisfied('Chromosomal', [], None, _Refdb) is True
+    assert _required_satisfied('gyrA_D82G', None) is False
+    assert _required_satisfied('', None) is True
+    assert _required_satisfied('gyrA_D82G', {('gyrA', 'D82G')}) is True
+    assert _required_satisfied('gyrA_D82G', {('parC', 'D82G')}) is False
+    for bad in (None, 3, 'gyrA_D82G', True, {}):
+        _required_satisfied('gyrA_D82G', bad)
+
+def test_revcomp_non_string_reads_as_empty():
+    """flaw 521: a non-string input (None, a number, a consumer-supplied
         value where a sequence belongs) reads as an empty sequence, the same
         rule flaw 514 applied to read_fasta, instead of an AttributeError on
         .translate. Real sequences still reverse complement, ambiguity codes
         included."""
-        import pathoshield_engine as E
-        assert E.revcomp("ACGTN") == "NACGT"
-        assert E.revcomp("ACGTRYKM") == "MKRYCGT"
-        for bad in (None, 3, 2.5, [], ["A"], {}, True, False, b"ACGT"):
-            assert E.revcomp(bad) == ""
-        assert E._rc_cached("ACGT") == E.revcomp("ACGT")
+    import pathoshield_engine as E
+    assert E.revcomp('ACGTN') == 'NACGT'
+    assert E.revcomp('ACGTRYKM') == 'MKRYCGT'
+    for bad in (None, 3, 2.5, [], ['A'], {}, True, False, b'ACGT'):
+        assert E.revcomp(bad) == ''
+    assert E._rc_cached('ACGT') == E.revcomp('ACGT')
 
-    def test_allele_kmers_tolerates_odd_shapes(self):
-        """flaw 522: a non-string sequence reads as no k-mers (the flaw 514
+def test_allele_kmers_tolerates_odd_shapes():
+    """flaw 522: a non-string sequence reads as no k-mers (the flaw 514
         rule) and a stride that is not a positive integer reads as the
         default 1, instead of a crash on .upper() or the slice step. Real
         sequences still pack canonical k-mers: the fwd and revcomp passes
         give the same multiset in reversed order, lowercase soft-masking
         still matches the upper form, and striding thins the list."""
-        import pathoshield_engine as E
-        seq = "ACGTACGTAAACGTACGTAAGGTTCCACGTACGTAACGTACGTAA"
-        f = E.allele_kmers(seq)
-        assert len(f) == 31 and (f != 0).all()
-        r = E.allele_kmers(E.revcomp(seq))
-        assert (f == r[::-1]).all()
-        assert (E.allele_kmers(seq.lower()) == f).all()
-        assert len(E.allele_kmers(seq, stride=2)) == 16
-        for bad in (None, 3, 2.5, [], {}, True, b"ACGT"):
-            assert E.allele_kmers(bad).shape == (0,)
-        assert len(E.allele_kmers(seq, stride=0)) == len(f)
-        assert len(E.allele_kmers(seq, stride="2")) == len(f)
+    import pathoshield_engine as E
+    seq = 'ACGTACGTAAACGTACGTAAGGTTCCACGTACGTAACGTACGTAA'
+    f = E.allele_kmers(seq)
+    assert len(f) == 31 and (f != 0).all()
+    r = E.allele_kmers(E.revcomp(seq))
+    assert (f == r[::-1]).all()
+    assert (E.allele_kmers(seq.lower()) == f).all()
+    assert len(E.allele_kmers(seq, stride=2)) == 16
+    for bad in (None, 3, 2.5, [], {}, True, b'ACGT'):
+        assert E.allele_kmers(bad).shape == (0,)
+    assert len(E.allele_kmers(seq, stride=0)) == len(f)
+    assert len(E.allele_kmers(seq, stride='2')) == len(f)
 
-    def test_gene_rows_tolerates_odd_shapes(self):
-        """flaw 523: _gene_rows renders nothing for a hits list in a
+def test_gene_rows_tolerates_odd_shapes():
+    """flaw 523: _gene_rows renders nothing for a hits list in a
         non-list shape (the flaw 512 rule), drops rows that are not dicts
         (the flaw 515/516 law), and reads every per-row field through .get
         so a real dict row missing gene, allele, mechanism or notes still
         renders that row's columns instead of a KeyError stopping the
         report table."""
-        import app
-        real = {"gene": "gyrA", "allele": "gyrA_1_X", "accession": "X",
-                "mechanism": "DNA gyrase", "notes": "note",
-                "drug_class": "Quinolone", "phenotype": "resistant",
-                "pmids": "123", "identity_pct": 90, "coverage_pct": 95,
-                "contig": "c1", "start": 0, "end": 100}
-        rows = app._gene_rows([real], {"gyrA"})
-        assert len(rows) == 1 and "gyrA" in rows[0] and "CRITICAL" in rows[0]
-        assert "Quinolone" in rows[0]
-        partial = app._gene_rows([{"gene": "gyrA"}, {"allele": "a"}, {}], set())
-        assert len(partial) == 3 and "gyrA" in partial[0] and "a" in partial[1]
-        for bad in (None, 3, "ACGT", True, {}):
-            assert app._gene_rows(bad, set()) == []
+    import app
+    real = {'gene': 'gyrA', 'allele': 'gyrA_1_X', 'accession': 'X', 'mechanism': 'DNA gyrase', 'notes': 'note', 'drug_class': 'Quinolone', 'phenotype': 'resistant', 'pmids': '123', 'identity_pct': 90, 'coverage_pct': 95, 'contig': 'c1', 'start': 0, 'end': 100}
+    rows = app._gene_rows([real], {'gyrA'})
+    assert len(rows) == 1 and 'gyrA' in rows[0] and ('CRITICAL' in rows[0])
+    assert 'Quinolone' in rows[0]
+    partial = app._gene_rows([{'gene': 'gyrA'}, {'allele': 'a'}, {}], set())
+    assert len(partial) == 3 and 'gyrA' in partial[0] and ('a' in partial[1])
+    for bad in (None, 3, 'ACGT', True, {}):
+        assert app._gene_rows(bad, set()) == []
 
-    def test_display_helpers_accept_non_strings(self):
-        """flaw 524: the escape wrapper, citation formatter and cleanup-note
+def test_display_helpers_accept_non_strings():
+    """flaw 524: the escape wrapper, citation formatter and cleanup-note
         builder read a non-string value as its display form (None as empty,
         the flaw 513 law) instead of crashing the error card, the skipped
         upload note, the citations row or the cleanup note."""
-        import app
-        assert app._esc("<b>&\"'</script>") == "&lt;b&gt;&amp;&quot;&#x27;&lt;/script&gt;"
-        for bad in (None, 3, 2.5, True, [], {}, 1e18):
-            assert isinstance(app._esc(bad), str)
-        assert app._esc(None) == ""
-        c = app._cite_html("PMID 123; PMID 456")
-        assert "&middot;" in c and "PMID 123" in c and "PMID 456" in c
-        for bad in (None, 3, True, [], {}):
-            assert isinstance(app._cite_html(bad), str)
-        assert app._cite_html(None) == ""
-        note = app._cleanup_note({"total_removed": 3, "gap_chars_removed": 1,
-                                  "digits_removed": 1, "spaces_removed": 1,
-                                  "records_affected": 1, "unknown_chars_replaced": 0})
-        assert "3 character(s)" in note and "removed before screening" in note
-        for bad in (None, 3, "x", [], True):
-            assert app._cleanup_note(bad) == ""
-        assert "bad fasta" in app._error_card("bad fasta")[0]
-        assert "my_sample.fasta" in app._ignored_upload_note("my_sample.fasta")
+    import app
+    assert app._esc('<b>&"\'</script>') == '&lt;b&gt;&amp;&quot;&#x27;&lt;/script&gt;'
+    for bad in (None, 3, 2.5, True, [], {}, 1e+18):
+        assert isinstance(app._esc(bad), str)
+    assert app._esc(None) == ''
+    c = app._cite_html('PMID 123; PMID 456')
+    assert '&middot;' in c and 'PMID 123' in c and ('PMID 456' in c)
+    for bad in (None, 3, True, [], {}):
+        assert isinstance(app._cite_html(bad), str)
+    assert app._cite_html(None) == ''
+    note = app._cleanup_note({'total_removed': 3, 'gap_chars_removed': 1, 'digits_removed': 1, 'spaces_removed': 1, 'records_affected': 1, 'unknown_chars_replaced': 0})
+    assert '3 character(s)' in note and 'removed before screening' in note
+    for bad in (None, 3, 'x', [], True):
+        assert app._cleanup_note(bad) == ''
+    assert 'bad fasta' in app._error_card('bad fasta')[0]
+    assert 'my_sample.fasta' in app._ignored_upload_note('my_sample.fasta')
 
-    def test_report_writers_tolerate_odd_shapes(self):
-        """flaw 525: render_results, _write_txt and _write_csv read a report
+def test_report_writers_tolerate_odd_shapes():
+    """flaw 525: render_results, _write_txt and _write_csv read a report
         or meta value in a non-dict shape as empty (the flaw 516 law), read
         missing report fields (genome_bp, contigs, timings, point_mode_note)
         through .get defaults, and read every export row field through .get,
         so a partial report or row still renders and exports instead of a
         KeyError stopping the run's output step."""
-        import app
-        for bad in (None, 3, 2.5, "x", True, []):
-            assert isinstance(app.render_results(bad), str)
-        for bad in (None, 3, "x", True, []):
-            app._write_txt(bad, {}, "/tmp/f525_t.txt")
-            app._write_csv({}, bad, "/tmp/f525_t.csv")
-            t = open("/tmp/f525_t.txt").read()
-            c = open("/tmp/f525_t.csv", encoding="utf-8-sig").read()
-            assert "PathoShield" in t and "Input: pasted sequence" in t
-            assert c.startswith("call,gene,allele")
-        report = {"critical": [], "detected": [
-            {"gene": "gyrA", "allele": "gyrA_1", "accession": "X",
-             "identity_pct": 91, "coverage_pct": 96, "drug_class": "Quinolone",
-             "phenotype": "resistant", "mechanism": "DNA gyrase", "pmids": "123",
-             "contig": "c1", "start": 0, "end": 99}],
-            "partial": [], "low_confidence": [], "mutations": [], "by_class": [],
-            "genome_bp": 4800000, "contigs": 1, "point_mode_note": "off"}
-        meta = {"source": "paste", "point_scan_mode": "none", "species_tables": []}
-        html = app.render_results(report)
-        assert "gyrA" in html and "Quinolone" in html and "4,800,000 bp" in html
-        html2 = app.render_results({"critical": [{"display": "mcr-1.1", "gene": "mcr-1"}]})
-        assert "mcr-1.1" in html2 and "ritical" in html2
-        app._write_txt(report, meta, "/tmp/f525_r.txt")
-        app._write_csv(report, meta, "/tmp/f525_r.csv")
-        t = open("/tmp/f525_r.txt").read()
-        c = open("/tmp/f525_r.csv", encoding="utf-8-sig").read()
-        assert "gyrA" in t and "gyrA" in c and "detected" in c
+    import app
+    for bad in (None, 3, 2.5, 'x', True, []):
+        assert isinstance(app.render_results(bad), str)
+    for bad in (None, 3, 'x', True, []):
+        app._write_txt(bad, {}, '/tmp/f525_t.txt')
+        app._write_csv({}, bad, '/tmp/f525_t.csv')
+        t = open('/tmp/f525_t.txt').read()
+        c = open('/tmp/f525_t.csv', encoding='utf-8-sig').read()
+        assert 'PathoShield' in t and 'Input: pasted sequence' in t
+        assert c.startswith('call,gene,allele')
+    report = {'critical': [], 'detected': [{'gene': 'gyrA', 'allele': 'gyrA_1', 'accession': 'X', 'identity_pct': 91, 'coverage_pct': 96, 'drug_class': 'Quinolone', 'phenotype': 'resistant', 'mechanism': 'DNA gyrase', 'pmids': '123', 'contig': 'c1', 'start': 0, 'end': 99}], 'partial': [], 'low_confidence': [], 'mutations': [], 'by_class': [], 'genome_bp': 4800000, 'contigs': 1, 'point_mode_note': 'off'}
+    meta = {'source': 'paste', 'point_scan_mode': 'none', 'species_tables': []}
+    html = app.render_results(report)
+    assert 'gyrA' in html and 'Quinolone' in html and ('4,800,000 bp' in html)
+    html2 = app.render_results({'critical': [{'display': 'mcr-1.1', 'gene': 'mcr-1'}]})
+    assert 'mcr-1.1' in html2 and 'ritical' in html2
+    app._write_txt(report, meta, '/tmp/f525_r.txt')
+    app._write_csv(report, meta, '/tmp/f525_r.csv')
+    t = open('/tmp/f525_r.txt').read()
+    c = open('/tmp/f525_r.csv', encoding='utf-8-sig').read()
+    assert 'gyrA' in t and 'gyrA' in c and ('detected' in c)
 
-    def test_refdb_cache_has_tolerates_odd_shapes(self):
-        """flaw 526: a species set in a non-container shape reads as a cache
+def test_refdb_cache_has_tolerates_odd_shapes():
+    """flaw 526: a species set in a non-container shape reads as a cache
         miss (never a crash on the sort), non-string names are dropped from
         the key so a list with junk in it still matches its string twin, and
         a real hit/miss stays exact."""
-        import app
-        with app._refdb_lock:
-            app._refdb_cache[tuple(sorted(["E. coli"]))] = "dummy-entry"
-        assert app.refdb_cache_has(["E. coli"]) is True
-        assert app.refdb_cache_has(["E. coli", 3]) is True
-        assert app.refdb_cache_has(["E. coli", "3"]) is False
-        for bad in (None, 3, 2.5, "E. coli", True, {}, 1e18):
-            assert app.refdb_cache_has(bad) is False
+    import app
+    with app._refdb_lock:
+        app._refdb_cache[tuple(sorted(['E. coli']))] = 'dummy-entry'
+    assert app.refdb_cache_has(['E. coli']) is True
+    assert app.refdb_cache_has(['E. coli', 3]) is True
+    assert app.refdb_cache_has(['E. coli', '3']) is False
+    for bad in (None, 3, 2.5, 'E. coli', True, {}, 1e+18):
+        assert app.refdb_cache_has(bad) is False
 
-    def test_filesystem_helpers_reject_non_string_paths(self):
-        """flaw 527: the filesystem-boundary helpers read a path that is not
+def test_filesystem_helpers_reject_non_string_paths():
+    """flaw 527: the filesystem-boundary helpers read a path that is not
         a string as 'not there' (gzip reads as refused, a db root as never
         complete, an extraction root as no payload, prune as a no-op)
         instead of a raw TypeError from gzip.open or os."""
-        import app
-        for bad in (None, 3, 2.5, True, [], {}):
-            assert app._read_gzip_capped(bad, 1000) is None
-            assert app._db_complete_at(bad, "refdb") is False
-            assert app._locate_payload(bad, "refdb") == (None, "")
-            app._prune_report_files(bad, "pathoshield_report_")
-            app._prune_report_files("/tmp", bad)
-        import gzip, os, tempfile
-        d = tempfile.mkdtemp()
-        p = os.path.join(d, "t.fasta.gz")
-        with gzip.open(p, "wt") as fh:
-            fh.write(">s\nACGTACGT\n")
-        assert app._read_gzip_capped(p, 1000) == ">s\nACGTACGT\n"
-        assert app._read_gzip_capped(p, 2) is None
+    import app
+    for bad in (None, 3, 2.5, True, [], {}):
+        assert app._read_gzip_capped(bad, 1000) is None
+        assert app._db_complete_at(bad, 'refdb') is False
+        assert app._locate_payload(bad, 'refdb') == (None, '')
+        app._prune_report_files(bad, 'pathoshield_report_')
+        app._prune_report_files('/tmp', bad)
+    import gzip, os, tempfile
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, 't.fasta.gz')
+    with gzip.open(p, 'wt') as fh:
+        fh.write('>s\nACGTACGT\n')
+    assert app._read_gzip_capped(p, 1000) == '>s\nACGTACGT\n'
+    assert app._read_gzip_capped(p, 2) is None
 
-    def test_cluster_positions_reads_odd_input_as_no_clusters(self):
-        """flaw 528: positions that are not a collection of numbers read as
+def test_cluster_positions_reads_odd_input_as_no_clusters():
+    """flaw 528: positions that are not a collection of numbers read as
         no clusters, non-numeric entries inside a collection are dropped, and
         a gap that is not a real number reads as 0, never a TypeError or a
         ufunc error on the diff."""
-        import pathoshield_engine as eng
-        for bad in (None, 3, 2.5, "ACGT", ">", True, False, 1e18, float("nan"), 1j, b"ACGT"):
-            assert eng._cluster_positions(bad, 5) == []
-        assert eng._cluster_positions([1, "x", None, True, 2, float("nan"), float("inf")], 5) == [(1.0, 2.0, 2)]
-        assert eng._cluster_positions([1, 1, 1], "ACGT") == [(1.0, 1.0, 1)]
-        assert eng._cluster_positions([1, 2, 3], None) == [(1.0, 1.0, 1), (2.0, 2.0, 1), (3.0, 3.0, 1)]
-        assert eng._cluster_positions([10, 11, 20, 21, 30], 2) == [(10.0, 11.0, 2), (20.0, 21.0, 2), (30.0, 30.0, 1)]
-        assert eng._cluster_positions([], 5) == []
-        assert eng._cluster_positions({100, 101}, 2) == [(100.0, 101.0, 2)]
+    import pathoshield_engine as eng
+    for bad in (None, 3, 2.5, 'ACGT', '>', True, False, 1e+18, float('nan'), 1j, b'ACGT'):
+        assert eng._cluster_positions(bad, 5) == []
+    assert eng._cluster_positions([1, 'x', None, True, 2, float('nan'), float('inf')], 5) == [(1.0, 2.0, 2)]
+    assert eng._cluster_positions([1, 1, 1], 'ACGT') == [(1.0, 1.0, 1)]
+    assert eng._cluster_positions([1, 2, 3], None) == [(1.0, 1.0, 1), (2.0, 2.0, 1), (3.0, 3.0, 1)]
+    assert eng._cluster_positions([10, 11, 20, 21, 30], 2) == [(10.0, 11.0, 2), (20.0, 21.0, 2), (30.0, 30.0, 1)]
+    assert eng._cluster_positions([], 5) == []
+    assert eng._cluster_positions({100, 101}, 2) == [(100.0, 101.0, 2)]
 
-    def test_align_stats_reads_non_string_input_as_no_call(self):
-        """flaw 529: an allele or region that is not a non-empty string
+def test_align_stats_reads_non_string_input_as_no_call():
+    """flaw 529: an allele or region that is not a non-empty string
         cannot be aligned, so _align_stats reads it as no confident call
         (the zero tuple), instead of a TypeError from the aligner or a
         "sequence has zero length" ValueError."""
-        import pathoshield_engine as eng
-        for args in ((3, "ACGT"), ("ACGT", 3), ("", "ACGT"), ("ACGT", ""),
-                     (None, None), (2.5, "ACGTACGT"), (b"ACGT", "ACGTACGT")):
-            assert eng._align_stats(*args) == (0.0, 0.0, 0, 0, 0, 0)
+    import pathoshield_engine as eng
+    for args in ((3, 'ACGT'), ('ACGT', 3), ('', 'ACGT'), ('ACGT', ''), (None, None), (2.5, 'ACGTACGT'), (b'ACGT', 'ACGTACGT')):
+        assert eng._align_stats(*args) == (0.0, 0.0, 0, 0, 0, 0)
 
-    def test_pack_kmers_reads_non_array_input_as_too_short(self):
-        """flaw 530: codes that are not a numpy array cannot be packed, so
+def test_pack_kmers_reads_non_array_input_as_too_short():
+    """flaw 530: codes that are not a numpy array cannot be packed, so
         _pack_kmers reads them as too short (None, None); an ignore mask that
         is not a collection reads as no ignored positions, and a non-array
         codes side packs nothing there either."""
-        import pathoshield_engine as eng
-        import numpy as np
-        for bad in (None, 3, 2.5, True, False, "", "ACGT", {}, b"ACGT"):
-            assert eng._pack_kmers(bad) == (None, None)
-            assert eng._pack_kmers_masked(bad, []) == (None, None)
-            assert eng._pack_kmers_masked(bad, "") == (None, None)
-        codes = np.array([0, 1, 2, 3] * 8, dtype=np.uint8)
-        p, b = eng._pack_kmers(codes)
-        assert p is not None and b is not None
-        p2, b2 = eng._pack_kmers_masked(codes, "ACGT")
-        assert np.array_equal(p, p2) and np.array_equal(b, b2)
-        p3, b3 = eng._pack_kmers_masked(codes, None)
-        assert np.array_equal(p, p3) and np.array_equal(b, b3)
-        assert eng._pack_kmers_masked(codes, [2])[0] is not None
+    import pathoshield_engine as eng
+    import numpy as np
+    for bad in (None, 3, 2.5, True, False, '', 'ACGT', {}, b'ACGT'):
+        assert eng._pack_kmers(bad) == (None, None)
+        assert eng._pack_kmers_masked(bad, []) == (None, None)
+        assert eng._pack_kmers_masked(bad, '') == (None, None)
+    codes = np.array([0, 1, 2, 3] * 8, dtype=np.uint8)
+    p, b = eng._pack_kmers(codes)
+    assert p is not None and b is not None
+    p2, b2 = eng._pack_kmers_masked(codes, 'ACGT')
+    assert np.array_equal(p, p2) and np.array_equal(b, b2)
+    p3, b3 = eng._pack_kmers_masked(codes, None)
+    assert np.array_equal(p, p3) and np.array_equal(b, b3)
+    assert eng._pack_kmers_masked(codes, [2])[0] is not None
 
-    def test_reject_lost_orphan_reads_non_list_orphan_as_zero(self):
-        """flaw 531: an orphan block that is not a list/tuple of lines is not
+def test_reject_lost_orphan_reads_non_list_orphan_as_zero():
+    """flaw 531: an orphan block that is not a list/tuple of lines is not
         sequence data and drops as nothing (0 bp), never a TypeError on the
         join; non-string lines inside a real list are skipped like junk prose,
         and the real pure-ACGT orphan raise still fires at 200+ bp."""
-        import pathoshield_engine as eng
-        for bad in (None, 3, 2.5, True, "ACGT", {}, b"ACGT", 1e18):
-            assert eng._reject_lost_orphan(bad) == 0
-        assert eng._reject_lost_orphan([b"ACGT", 3, None]) == 0
-        try:
-            eng._reject_lost_orphan(["A" * 250])
-            assert False, "expected the orphan raise"
-        except ValueError as e:
-            assert "BEFORE the first" in str(e)
-        assert eng._reject_lost_orphan([]) == 0
-        assert eng._reject_lost_orphan(["junk prose here"]) == 0
+    import pathoshield_engine as eng
+    for bad in (None, 3, 2.5, True, 'ACGT', {}, b'ACGT', 1e+18):
+        assert eng._reject_lost_orphan(bad) == 0
+    assert eng._reject_lost_orphan([b'ACGT', 3, None]) == 0
+    try:
+        eng._reject_lost_orphan(['A' * 250])
+        assert False, 'expected the orphan raise'
+    except ValueError as e:
+        assert 'BEFORE the first' in str(e)
+    assert eng._reject_lost_orphan([]) == 0
+    assert eng._reject_lost_orphan(['junk prose here']) == 0
 
-    def test_rc_cached_reads_unhashable_input_as_empty(self):
-        """flaw 532: the lru_cache on the reverse-complement helper hashes its
+def test_rc_cached_reads_unhashable_input_as_empty():
+    """flaw 532: the lru_cache on the reverse-complement helper hashes its
         argument before any guard runs, so an unhashable value (a list, a
         dict) crashed on the cache wrapper itself. A non-string now reads as
         an empty reverse complement without touching the cache; real strings
         still cache and still reverse-complement."""
-        import pathoshield_engine as eng
-        for bad in (["x"], {}, {"a": 1}, [1, 2], (), None, 3, b"ACGT", 2.5, True):
-            assert eng._rc_cached(bad) == ""
-        assert eng._rc_cached("ACGT") == "ACGT"
-        assert eng._rc_cached("ACGT") == "ACGT"
+    import pathoshield_engine as eng
+    for bad in (['x'], {}, {'a': 1}, [1, 2], (), None, 3, b'ACGT', 2.5, True):
+        assert eng._rc_cached(bad) == ''
+    assert eng._rc_cached('ACGT') == 'ACGT'
+    assert eng._rc_cached('ACGT') == 'ACGT'
 
-    def test_write_fasta_writes_nothing_on_a_non_string_path(self):
-        """flaw 533: a path that is not a non-empty string is nowhere to
+def test_write_fasta_writes_nothing_on_a_non_string_path():
+    """flaw 533: a path that is not a non-empty string is nowhere to
         write, so write_fasta writes nothing and no file appears, instead of
         FileNotFoundError on '' or a TypeError inside open; a real path
         writes and the width guard still raises."""
-        import pathoshield_engine as eng
-        for bad in (None, 3, 2.5, True, "", b"/tmp/x.fasta"):
-            eng.write_fasta(bad, [("s1", "ACGT")])
-        import os, tempfile
-        p = os.path.join(tempfile.mkdtemp(), "out.fasta")
-        eng.write_fasta(p, [("s1", "ACGTACGT")])
-        assert open(p).read() == ">s1\nACGTACGT\n"
-        try:
-            eng.write_fasta(p, [("s1", "ACGT")], width=0)
-            assert False, "expected width raise"
-        except ValueError:
-            pass
+    import pathoshield_engine as eng
+    for bad in (None, 3, 2.5, True, '', b'/tmp/x.fasta'):
+        eng.write_fasta(bad, [('s1', 'ACGT')])
+    import os, tempfile
+    p = os.path.join(tempfile.mkdtemp(), 'out.fasta')
+    eng.write_fasta(p, [('s1', 'ACGTACGT')])
+    assert open(p).read() == '>s1\nACGTACGT\n'
+    try:
+        eng.write_fasta(p, [('s1', 'ACGT')], width=0)
+        assert False, 'expected width raise'
+    except ValueError:
+        pass
 
-    def test_hit_rank_reads_a_non_dict_row_at_the_lowest_tier(self):
-        """flaw 534: a hit row that is not a dict at all (a bool, a list, a
+def test_hit_rank_reads_a_non_dict_row_at_the_lowest_tier():
+    """flaw 534: a hit row that is not a dict at all (a bool, a list, a
         tuple, a bare number) has no ranking fields to read, so it ranks at
         the lowest tier instead of an AttributeError on .get."""
-        import pathoshield_engine as eng
-        for bad in (True, False, ["x"], (), None, 3, "x", b"ACGT"):
-            assert eng._hit_rank(bad) == (0, 0.0, 0.0)
-        assert eng._hit_rank({"call": "detected", "identity_pct": 95.5, "coverage_pct": 88}) == (2, 95.5, 88.0)
-        assert eng._hit_rank({"call": "partial"}) == (1, 0.0, 0.0)
+    import pathoshield_engine as eng
+    for bad in (True, False, ['x'], (), None, 3, 'x', b'ACGT'):
+        assert eng._hit_rank(bad) == (0, 0.0, 0.0)
+    assert eng._hit_rank({'call': 'detected', 'identity_pct': 95.5, 'coverage_pct': 88}) == (2, 95.5, 88.0)
+    assert eng._hit_rank({'call': 'partial'}) == (1, 0.0, 0.0)
 
-    def test_index_and_refdb_constructors_read_odd_input_honestly(self):
-        """flaw 535: a contigs argument that is not a list/tuple builds an
+def test_index_and_refdb_constructors_read_odd_input_honestly():
+    """flaw 535: a contigs argument that is not a list/tuple builds an
         empty genome index; a ReferenceDB directory that is not a path-like
         value gets the same does-not-exist ValueError a real missing
         directory gets (never a TypeError from os.stat); a species list that
         is not a collection reads as none requested; an empty real directory
         still raises its own honest missing-phenotypes FileNotFoundError."""
-        import pathoshield_engine as eng
-        for bad in (None, True, 3, 2.5, "ACGT", {}, b"ACGT"):
-            assert eng.GenomeIndex(bad).contigs == []
-        gi = eng.GenomeIndex([("c1", "acgt" * 8)])
-        assert gi.contigs == [("c1", "ACGT" * 8)] and gi.skipped_short_contigs == 0
-        for bad in (["x"], (), None, 3, 2.5):
-            try:
-                eng.ReferenceDB(bad)
-                assert False, "expected ValueError"
-            except ValueError as e:
-                assert "does not exist" in str(e)
-        import tempfile
+    import pathoshield_engine as eng
+    for bad in (None, True, 3, 2.5, 'ACGT', {}, b'ACGT'):
+        assert eng.GenomeIndex(bad).contigs == []
+    gi = eng.GenomeIndex([('c1', 'acgt' * 8)])
+    assert gi.contigs == [('c1', 'ACGT' * 8)] and gi.skipped_short_contigs == 0
+    for bad in (['x'], (), None, 3, 2.5):
         try:
-            eng.ReferenceDB(tempfile.mkdtemp())
-            assert False, "expected FileNotFoundError"
-        except FileNotFoundError as e:
-            assert "phenotypes.txt is missing" in str(e)
+            eng.ReferenceDB(bad)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'does not exist' in str(e)
+    import tempfile
+    try:
+        eng.ReferenceDB(tempfile.mkdtemp())
+        assert False, 'expected FileNotFoundError'
+    except FileNotFoundError as e:
+        assert 'phenotypes.txt is missing' in str(e)
 
-    def test_detector_stages_screen_nothing_on_wrong_typed_arguments(self):
-        """flaw 536: a database that is not a ReferenceDB and a genome index
+def test_detector_stages_screen_nothing_on_wrong_typed_arguments():
+    """flaw 536: a database that is not a ReferenceDB and a genome index
         that is not a GenomeIndex screen nothing: detect_alleles returns the
         same empty hits and zeroed stats an allele-free database gets, and
         detect_point_mutations walks zero species so its counters and point
         stats build themselves at zero, instead of an AttributeError."""
-        import pathoshield_engine as eng
-        gi = eng.GenomeIndex([("c1", "ACGT" * 10)])
-        for h, s in (eng.detect_alleles(gi, ""), eng.detect_alleles(3, ""),
-                     eng.detect_alleles(gi, 3)):
-            assert h == [] and s["alignments_done"] == 0
-        assert eng.detect_alleles(gi, "")[1]["families_total"] == 0
-        res, mapped, ps = eng.detect_point_mutations(gi, "")
-        assert res == [] and mapped == []
-        assert ps["genes_mapped"] == 0 and ps["mutation_calls_fired"] == 0
-        res, mapped, ps = eng.detect_point_mutations(3, eng.ReferenceDB)
-        assert res == [] and mapped == []
+    import pathoshield_engine as eng
+    gi = eng.GenomeIndex([('c1', 'ACGT' * 10)])
+    for h, s in (eng.detect_alleles(gi, ''), eng.detect_alleles(3, ''), eng.detect_alleles(gi, 3)):
+        assert h == [] and s['alignments_done'] == 0
+    assert eng.detect_alleles(gi, '')[1]['families_total'] == 0
+    res, mapped, ps = eng.detect_point_mutations(gi, '')
+    assert res == [] and mapped == []
+    assert ps['genes_mapped'] == 0 and ps['mutation_calls_fired'] == 0
+    res, mapped, ps = eng.detect_point_mutations(3, eng.ReferenceDB)
+    assert res == [] and mapped == []
 
-    def test_screen_source_treats_a_non_string_paste_box_as_empty(self):
-        """flaw 537: a paste box value that is not a string is not paste
+def test_screen_source_treats_a_non_string_paste_box_as_empty():
+    """flaw 537: a paste box value that is not a string is not paste
         text; it falls through to the empty-box path (the upload, or the
         honest no-sequence card) instead of an AttributeError on .strip."""
-        import os, importlib
-        appmod = importlib.import_module("app")
-        os.makedirs("/tmp/pr_probe_537", exist_ok=True)
-        for ft in (3, 2.5, [], {}, True, None, b"ACGT"):
-            html, paths, secs = appmod._screen_source(
-                os.path.join("/tmp/pr_probe_537", "x.fasta"), ft, "salmonella")
-            assert isinstance(html, str), (ft, type(html))
+    import os, importlib
+    appmod = importlib.import_module('app')
+    os.makedirs('/tmp/pr_probe_537', exist_ok=True)
+    for ft in (3, 2.5, [], {}, True, None, b'ACGT'):
+        html, paths, secs = appmod._screen_source(os.path.join('/tmp/pr_probe_537', 'x.fasta'), ft, 'salmonella')
+        assert isinstance(html, str), (ft, type(html))
 
-    def test_shorten_and_pmid_links_read_odd_limits_as_defaults(self):
-        """flaw 538: _shorten with a limit that is not a whole number reads
+def test_shorten_and_pmid_links_read_odd_limits_as_defaults():
+    """flaw 538: _shorten with a limit that is not a whole number reads
         as the default 140 (never a TypeError on the <=), and _pmid_links
         with a cap that is not a whole number reads as the default 4 (never
         a TypeError on the slice or the >); real limits still truncate."""
-        import importlib
-        appmod = importlib.import_module("app")
-        for lim in ("140", [], {}, None, 2.5, True, -3, 1e18):
-            t = appmod._shorten("A" * 200, lim)
-            assert t.endswith("\u2026") or len(t) <= 140, (lim, t)
-        assert appmod._shorten("A" * 200, 50) == "A" * 49 + "\u2026"
-        assert appmod._shorten("A" * 100) == "A" * 100
-        for cap in ("4", [], {}, None, 2.5, True, -1, 1e18):
-            r = appmod._pmid_links("19209951,24731071,18032414,17761843,17079681", cap)
-            assert isinstance(r, str), cap
-        assert appmod._pmid_links(
-            ["19209951", "24731071", "18032414", "17761843", "17079681"], 2).count("pubmed") == 2
+    import importlib
+    appmod = importlib.import_module('app')
+    for lim in ('140', [], {}, None, 2.5, True, -3, 1e+18):
+        t = appmod._shorten('A' * 200, lim)
+        assert t.endswith('…') or len(t) <= 140, (lim, t)
+    assert appmod._shorten('A' * 200, 50) == 'A' * 49 + '…'
+    assert appmod._shorten('A' * 100) == 'A' * 100
+    for cap in ('4', [], {}, None, 2.5, True, -1, 1e+18):
+        r = appmod._pmid_links('19209951,24731071,18032414,17761843,17079681', cap)
+        assert isinstance(r, str), cap
+    assert appmod._pmid_links(['19209951', '24731071', '18032414', '17761843', '17079681'], 2).count('pubmed') == 2
 
-    def test_pf_dirs_with_tables_reads_a_non_path_root_as_empty(self):
-        """flaw 539: a PointFinder database root that is not a path-like
+def test_pf_dirs_with_tables_reads_a_non_path_root_as_empty():
+    """flaw 539: a PointFinder database root that is not a path-like
         value holds no species directories, so it reads as none found
         (and _unused_pf_note returns the empty note), instead of a TypeError
         from os.listdir or os.path.join; a real directory still lists its
         .fsa-carrying species and a stray docs/ folder never counts."""
-        import importlib, os, tempfile
-        appmod = importlib.import_module("app")
-        for bad in (3, 2.5, [], {}, True, None):
-            assert appmod._pf_dirs_with_tables(bad) == []
-        assert appmod._pf_dirs_with_tables("/tmp/nonexistent_pathoshield") == []
-        d = tempfile.mkdtemp()
-        os.makedirs(os.path.join(d, "klebsiella"))
-        os.makedirs(os.path.join(d, "docs"))
-        open(os.path.join(d, "klebsiella", "wt.fsa"), "w").write(">x\nACGT\n")
-        assert appmod._pf_dirs_with_tables(d) == ["klebsiella"]
-        assert appmod._unused_pf_note(5, 3) == ""
-        assert appmod._unused_pf_note(5, d) == ""
+    import importlib, os, tempfile
+    appmod = importlib.import_module('app')
+    for bad in (3, 2.5, [], {}, True, None):
+        assert appmod._pf_dirs_with_tables(bad) == []
+    assert appmod._pf_dirs_with_tables('/tmp/nonexistent_pathoshield') == []
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, 'klebsiella'))
+    os.makedirs(os.path.join(d, 'docs'))
+    open(os.path.join(d, 'klebsiella', 'wt.fsa'), 'w').write('>x\nACGT\n')
+    assert appmod._pf_dirs_with_tables(d) == ['klebsiella']
+    assert appmod._unused_pf_note(5, 3) == ''
+    assert appmod._unused_pf_note(5, d) == ''
 
-    def test_run_example_reads_an_unknown_or_odd_key_as_an_error_card(self):
-        """flaw 540: an example key that is unknown or not a string loads no
+def test_run_example_reads_an_unknown_or_odd_key_as_an_error_card():
+    """flaw 540: an example key that is unknown or not a string loads no
         example; it comes back as the honest error card with an empty text
         box and no files, instead of a KeyError on 2.5 or a TypeError on an
         unhashable value; the real bundled example still loads and screens."""
-        import importlib
-        appmod = importlib.import_module("app")
-        for bad in (2.5, [], {}, 3, None, True, "no_such_key"):
-            text, sp, html, paths, secs = appmod.run_example(bad)
-            assert text == "" and isinstance(html, str)
-            assert "No bundled example" in html, (bad, html[:80])
-        text, sp, html, paths, secs = appmod.run_example("pmcr1")
-        assert len(text) > 100 and sp == "escherichia_coli" and html
+    import importlib
+    appmod = importlib.import_module('app')
+    for bad in (2.5, [], {}, 3, None, True, 'no_such_key'):
+        text, sp, html, paths, secs = appmod.run_example(bad)
+        assert text == '' and isinstance(html, str)
+        assert 'No bundled example' in html, (bad, html[:80])
+    text, sp, html, paths, secs = appmod.run_example('pmcr1')
+    assert len(text) > 100 and sp == 'escherichia_coli' and html
 
-    def test_wt_span_state_reads_odd_span_arguments_as_outside(self):
-        """flaw 541: a wild-type span whose start or length is not a whole
+def test_wt_span_state_reads_odd_span_arguments_as_outside():
+    """flaw 541: a wild-type span whose start or length is not a whole
         number, blocks that are not a collection, or a reference that is
         neither a string nor absent, has no reliable read: the classifier
         answers "outside" instead of a TypeError on the arithmetic, the
         unpacking or the slice; malformed block items are skipped; real
         aligned, deleted and slid classifications are untouched."""
-        import pathoshield_engine as eng
-        B = [(0, 10, 0, 10)]
-        for bad in ("ACGT", 2.5, None, [], True, 1e18):
-            assert eng._wt_span_alignment_state(B, bad, 3, "ACGT" * 5) == ("outside", None)
-            assert eng._wt_span_alignment_state(B, 0, bad, "ACGT" * 5) == ("outside", None)
-        assert eng._wt_span_alignment_state("notblocks", 0, 3, "ACGT" * 5) == ("outside", None)
-        assert eng._wt_span_alignment_state(B, 0, 3, 2.5) == ("aligned", None)
-        assert eng._wt_span_alignment_state(B, 0, 3) == ("aligned", None)
-        assert eng._wt_span_alignment_state([("x", 1), (0, 10, 0, 10)], 2, 3, "ACGT" * 5) == ("aligned", None)
-        assert eng._wt_span_alignment_state(
-            [(0, 2, 0, 2), (5, 12, 5, 12)], 3, 2, "ACGTACGTACGT") == ("deleted", (2, 5))
+    import pathoshield_engine as eng
+    B = [(0, 10, 0, 10)]
+    for bad in ('ACGT', 2.5, None, [], True, 1e+18):
+        assert eng._wt_span_alignment_state(B, bad, 3, 'ACGT' * 5) == ('outside', None)
+        assert eng._wt_span_alignment_state(B, 0, bad, 'ACGT' * 5) == ('outside', None)
+    assert eng._wt_span_alignment_state('notblocks', 0, 3, 'ACGT' * 5) == ('outside', None)
+    assert eng._wt_span_alignment_state(B, 0, 3, 2.5) == ('aligned', None)
+    assert eng._wt_span_alignment_state(B, 0, 3) == ('aligned', None)
+    assert eng._wt_span_alignment_state([('x', 1), (0, 10, 0, 10)], 2, 3, 'ACGT' * 5) == ('aligned', None)
+    assert eng._wt_span_alignment_state([(0, 2, 0, 2), (5, 12, 5, 12)], 3, 2, 'ACGTACGTACGT') == ('deleted', (2, 5))
 
-    def test_app_helpers_read_odd_arguments_honestly(self):
-        """flaw 542: four app helpers crashed on odd direct-call arguments -
+def test_app_helpers_read_odd_arguments_honestly():
+    """flaw 542: four app helpers crashed on odd direct-call arguments -
         _locate_payload raised NotADirectoryError on a string path that is
         not a directory, _read_gzip_capped raised BadGzipFile on a real file
         whose content is not gzip, _write_csv and _write_txt raised TypeError
@@ -4778,36 +3799,32 @@ def test_dedupe_loci_tolerates_bad_shapes():
         is not iterable on a species request that is not a collection. Each
         now reads an honest result: no payload, refused, nothing written,
         and an empty cache key."""
-        import gzip as gzmod
-        import os
-        import tempfile
-        import app as appmod
+    import gzip as gzmod
+    import os
+    import tempfile
+    import app as appmod
+    assert appmod._locate_payload('ACGT', 'refdb') == (None, '')
+    assert appmod._locate_payload(2.5, 'refdb') == (None, '')
+    with tempfile.TemporaryDirectory() as d:
+        plain = os.path.join(d, 'plain.txt')
+        with open(plain, 'w') as fh:
+            fh.write('ACGT' * 10)
+        assert appmod._read_gzip_capped(plain, 1000) is None
+        good = os.path.join(d, 'good.txt.gz')
+        with gzmod.open(good, 'wt', encoding='utf-8') as fh:
+            fh.write('ACGT' * 4)
+        assert appmod._read_gzip_capped(good, 1000) == 'ACGT' * 4
+        assert appmod._read_gzip_capped(good, 4) is None
+        appmod._write_csv({}, {'source': 'x'}, 2.5)
+        appmod._write_txt({}, {'source': 'x'}, None)
+        csvp = os.path.join(d, 'out.csv')
+        appmod._write_csv({'detected': []}, {'source': 'x'}, csvp)
+        assert os.path.exists(csvp)
+    db = appmod.load_refdb(True)
+    assert appmod.load_refdb('escherichia') is db
 
-        assert appmod._locate_payload("ACGT", "refdb") == (None, "")
-        assert appmod._locate_payload(2.5, "refdb") == (None, "")
-
-        with tempfile.TemporaryDirectory() as d:
-            plain = os.path.join(d, "plain.txt")
-            with open(plain, "w") as fh:
-                fh.write("ACGT" * 10)
-            assert appmod._read_gzip_capped(plain, 1000) is None
-            good = os.path.join(d, "good.txt.gz")
-            with gzmod.open(good, "wt", encoding="utf-8") as fh:
-                fh.write("ACGT" * 4)
-            assert appmod._read_gzip_capped(good, 1000) == "ACGT" * 4
-            assert appmod._read_gzip_capped(good, 4) is None
-
-            appmod._write_csv({}, {"source": "x"}, 2.5)
-            appmod._write_txt({}, {"source": "x"}, None)
-            csvp = os.path.join(d, "out.csv")
-            appmod._write_csv({"detected": []}, {"source": "x"}, csvp)
-            assert os.path.exists(csvp)
-
-        db = appmod.load_refdb(True)
-        assert appmod.load_refdb("escherichia") is db
-
-    def test_slid_codon_start_reads_odd_arguments_as_none(self):
-        """flaw 543: the slid-codon rescue helper crashed on arguments the
+def test_slid_codon_start_reads_odd_arguments_as_none():
+    """flaw 543: the slid-codon rescue helper crashed on arguments the
         real caller never builds - blocks that are not a collection or carry
         items that are not 4-tuples, a wild-type mapping that is not a dict,
         sequences that are not strings, or a wild-type start that is not a
@@ -4816,61 +3833,51 @@ def test_dedupe_loci_tolerates_bad_shapes():
         answer None (the codon read just stays the direct read); malformed
         pairs and out-of-range coordinates skip their gap; the real rescue
         still returns the slid query start."""
-        import random
-        import pathoshield_engine as eng
-
-        for bad in ("ACGT", 2.5, None, [], {}, 1e18, True, 1j, b"ACGT"):
-            assert eng._slid_codon_start(bad, {0: 0}, "ACGT", "ACGT", 0) is None
-            assert eng._slid_codon_start(
-                [(0, 2, 0, 2), (2, 5, 4, 7)], bad, "ACGT", "ACGT", 0) is None
-            assert eng._slid_codon_start(
-                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, bad, "ACGT", 0) is None
-            assert eng._slid_codon_start(
-                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, "ACGT", bad, 0) is None
-            assert eng._slid_codon_start(
-                [(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, "ACGT", "ACGT", bad) is None
-
-        assert eng._slid_codon_start(
-            [(0, 2, 99999, 2), (2, 5, 4, 7)], {1: 0, 2: 1, 3: 4},
-            "ACGTACG", "ACGACGT", 1) is None
-
-        random.seed(7)
-        found = None
-        for _ in range(4000):
-            seq = "".join(random.choice("ACGT") for _ in range(10))
-            seg = "".join(random.choice("ACGT") for _ in range(10))
-            a, b = sorted(random.sample(range(1, 7), 2))
-            blocks = [(0, a, 0, a), (a, a + 3, a + 2, a + 5)]
-            m = {w: random.choice([0, 1, 2, a, a + 1, a + 2, a + 3, None])
-                 for w in range(0, 8)}
-            for ws in range(0, 8):
-                r = eng._slid_codon_start(blocks, m, seq, seg, ws)
-                if isinstance(r, int):
-                    found = (blocks, m, seq, seg, ws, r)
-                    break
-            if found:
+    import random
+    import pathoshield_engine as eng
+    for bad in ('ACGT', 2.5, None, [], {}, 1e+18, True, 1j, b'ACGT'):
+        assert eng._slid_codon_start(bad, {0: 0}, 'ACGT', 'ACGT', 0) is None
+        assert eng._slid_codon_start([(0, 2, 0, 2), (2, 5, 4, 7)], bad, 'ACGT', 'ACGT', 0) is None
+        assert eng._slid_codon_start([(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, bad, 'ACGT', 0) is None
+        assert eng._slid_codon_start([(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, 'ACGT', bad, 0) is None
+        assert eng._slid_codon_start([(0, 2, 0, 2), (2, 5, 4, 7)], {0: 0}, 'ACGT', 'ACGT', bad) is None
+    assert eng._slid_codon_start([(0, 2, 99999, 2), (2, 5, 4, 7)], {1: 0, 2: 1, 3: 4}, 'ACGTACG', 'ACGACGT', 1) is None
+    random.seed(7)
+    found = None
+    for _ in range(4000):
+        seq = ''.join((random.choice('ACGT') for _ in range(10)))
+        seg = ''.join((random.choice('ACGT') for _ in range(10)))
+        a, b = sorted(random.sample(range(1, 7), 2))
+        blocks = [(0, a, 0, a), (a, a + 3, a + 2, a + 5)]
+        m = {w: random.choice([0, 1, 2, a, a + 1, a + 2, a + 3, None]) for w in range(0, 8)}
+        for ws in range(0, 8):
+            r = eng._slid_codon_start(blocks, m, seq, seg, ws)
+            if isinstance(r, int):
+                found = (blocks, m, seq, seg, ws, r)
                 break
-        assert found is not None, "the seeded sweep lost the real slid rescue"
-        assert eng._slid_codon_start(*found[:5]) == found[5]
+        if found:
+            break
+    assert found is not None, 'the seeded sweep lost the real slid rescue'
+    assert eng._slid_codon_start(*found[:5]) == found[5]
 
-    def test_finish_screen_reads_odd_timers_honestly(self):
-        """flaw 544: _finish_screen crashed with a TypeError while summing the
+def test_finish_screen_reads_odd_timers_honestly():
+    """flaw 544: _finish_screen crashed with a TypeError while summing the
         four stage timers when one of them was not a finite real number (a
         None, a string, a collection, nan or inf), killing the finished
         screen after the export files had already landed. A non-numeric timer
         now contributes nothing to the total and the display still formats."""
-        import app as appmod
-        for bad in (None, "", "3", [], {}, (), b"x", 1j, float("nan"), float("inf")):
-            html, paths, secs = appmod._finish_screen({}, {"source": "x"}, bad, 1.0, 2.0, 0.5)
-            assert isinstance(secs, str) and secs.endswith("s"), (bad, secs)
-            assert html and isinstance(paths, list)
-        html, paths, secs = appmod._finish_screen({}, {"source": "x"}, 1.0, 2.0, 0.5, 0.25)
-        assert secs == "3.8s", secs
-        html, _, secs = appmod._finish_screen({}, {"source": "x"}, 20.0, 0.0, 0.0, 0.0)
-        assert secs == "20s", secs
+    import app as appmod
+    for bad in (None, '', '3', [], {}, (), b'x', 1j, float('nan'), float('inf')):
+        html, paths, secs = appmod._finish_screen({}, {'source': 'x'}, bad, 1.0, 2.0, 0.5)
+        assert isinstance(secs, str) and secs.endswith('s'), (bad, secs)
+        assert html and isinstance(paths, list)
+    html, paths, secs = appmod._finish_screen({}, {'source': 'x'}, 1.0, 2.0, 0.5, 0.25)
+    assert secs == '3.8s', secs
+    html, _, secs = appmod._finish_screen({}, {'source': 'x'}, 20.0, 0.0, 0.0, 0.0)
+    assert secs == '20s', secs
 
-    def test_render_coerces_poisoned_report_leaves(self):
-        """flaw 545: the results renderer and the text export crashed when a
+def test_render_coerces_poisoned_report_leaves():
+    """flaw 545: the results renderer and the text export crashed when a
         report leaf carried a non-string where a name belongs: the sorted
         critical-name sets raised "unhashable type" on list/dict gene values,
         the name joins raised "sequence item 0: expected str instance" on
@@ -4879,54 +3886,34 @@ def test_dedupe_loci_tolerates_bad_shapes():
         genome size that was not a number crashed the stat pill's thousands
         format. Leaves now coerce (None reads empty, everything else reads as
         its str() form) and non-number stat fields read as their default."""
-        import copy
-        import os
-        import tempfile
-        import app as appmod
-
-        ROW = {"call": "detected", "gene": "geneX", "identity_pct": 95.5,
-               "coverage_pct": 88.0, "drug_class": "A", "display": "geneX",
-               "contig": "c1", "start": 10, "end": 12, "species_ref": "s",
-               "notes": "", "pmids": "PMID:1", "accession": "a", "allele": "x",
-               "mechanism": "m", "phenotype": "R", "codon_start": 1,
-               "codon_end": 2, "strand": "+"}
-        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
-             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
-             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
-                            "start": 10, "end": 12, "drug_class": "R",
-                            "phenotype": "R", "notes": ""}],
-             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
-             "contigs": 2, "thresholds": {"min_identity": 0.9,
-                                          "min_coverage": 0.9},
-             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
-             "seconds_index": None, "db_cached": False,
-             "ambiguous_bases_pct": 0.1}
-        bad_vals = [None, 3, "ACGT", [], ["x"], {"a": 1}, True, 2.5, 1e18, (),
-                    1j, b"x", float("nan"), float("inf")]
-        for path in [("genome_bp",), ("species_tables", 0),
-                     ("critical", 0, "gene"), ("detected", 0, "gene"),
-                     ("partial", 0, "gene"), ("low_confidence", 0, "gene"),
-                     ("critical", 0, "display")]:
-            for v in bad_vals:
-                r = copy.deepcopy(R)
-                obj = r
-                for p in path[:-1]:
-                    obj = obj[p]
-                obj[path[-1]] = v
-                html = appmod.render_results(r)
-                assert isinstance(html, str) and len(html) > 100, (path, v)
-        r = copy.deepcopy(R)
-        assert "4,800,000 bp" in appmod.render_results(r)
-        p = os.path.join(tempfile.gettempdir(), "ps545.txt")
+    import copy
+    import os
+    import tempfile
+    import app as appmod
+    ROW = {'call': 'detected', 'gene': 'geneX', 'identity_pct': 95.5, 'coverage_pct': 88.0, 'drug_class': 'A', 'display': 'geneX', 'contig': 'c1', 'start': 10, 'end': 12, 'species_ref': 's', 'notes': '', 'pmids': 'PMID:1', 'accession': 'a', 'allele': 'x', 'mechanism': 'm', 'phenotype': 'R', 'codon_start': 1, 'codon_end': 2, 'strand': '+'}
+    R = {'critical': [dict(ROW)], 'detected': [dict(ROW)], 'partial': [dict(ROW)], 'low_confidence': [dict(ROW)], 'mutations': [{'gene': 'rpoB', 'change': 'S526L', 'contig': 'c1', 'start': 10, 'end': 12, 'drug_class': 'R', 'phenotype': 'R', 'notes': ''}], 'species_tables': ['escherichia_coli'], 'genome_bp': 4800000, 'contigs': 2, 'thresholds': {'min_identity': 0.9, 'min_coverage': 0.9}, 'seconds_alleles': 1.0, 'seconds_point': 2.0, 'seconds_db': 0.5, 'seconds_index': None, 'db_cached': False, 'ambiguous_bases_pct': 0.1}
+    bad_vals = [None, 3, 'ACGT', [], ['x'], {'a': 1}, True, 2.5, 1e+18, (), 1j, b'x', float('nan'), float('inf')]
+    for path in [('genome_bp',), ('species_tables', 0), ('critical', 0, 'gene'), ('detected', 0, 'gene'), ('partial', 0, 'gene'), ('low_confidence', 0, 'gene'), ('critical', 0, 'display')]:
         for v in bad_vals:
             r = copy.deepcopy(R)
-            r["critical"][0]["gene"] = v
-            r["detected"][0]["gene"] = v
-            appmod._write_txt(r, {"source": "x"}, p)
-        assert os.path.exists(p)
+            obj = r
+            for p in path[:-1]:
+                obj = obj[p]
+            obj[path[-1]] = v
+            html = appmod.render_results(r)
+            assert isinstance(html, str) and len(html) > 100, (path, v)
+    r = copy.deepcopy(R)
+    assert '4,800,000 bp' in appmod.render_results(r)
+    p = os.path.join(tempfile.gettempdir(), 'ps545.txt')
+    for v in bad_vals:
+        r = copy.deepcopy(R)
+        r['critical'][0]['gene'] = v
+        r['detected'][0]['gene'] = v
+        appmod._write_txt(r, {'source': 'x'}, p)
+    assert os.path.exists(p)
 
-    def test_report_stats_read_non_number_values_honestly(self):
-        """flaw 546: the report's number readers crashed on values that are
+def test_report_stats_read_non_number_values_honestly():
+    """flaw 546: the report's number readers crashed on values that are
         not numbers: _gene_rows raised "argument of type 'float' is not
         iterable" on a critical-genes argument that is not a collection, the
         TXT and HTML threshold footers raised "Unknown format code 'f'" on a
@@ -4935,87 +3922,45 @@ def test_dedupe_loci_tolerates_bad_shapes():
         counts, and the plain-language summary raised int() errors on a
         list/dict genome size. Non-numbers now read as their defaults and a
         non-collection critical-genes argument reads as no critical genes."""
-        import copy
-        import app as appmod
+    import copy
+    import app as appmod
+    ROW = {'call': 'detected', 'gene': 'geneX', 'identity_pct': 95.5, 'coverage_pct': 88.0, 'drug_class': 'A', 'display': 'geneX', 'contig': 'c1', 'start': 10, 'end': 12, 'species_ref': 's', 'notes': '', 'pmids': 'PMID:1', 'accession': 'a', 'allele': 'x', 'mechanism': 'm', 'phenotype': 'R', 'codon_start': 1, 'codon_end': 2, 'strand': '+'}
+    R = {'critical': [dict(ROW)], 'detected': [dict(ROW)], 'partial': [dict(ROW)], 'low_confidence': [dict(ROW)], 'mutations': [{'gene': 'rpoB', 'change': 'S526L', 'contig': 'c1', 'start': 10, 'end': 12, 'drug_class': 'R', 'phenotype': 'R', 'notes': ''}], 'species_tables': ['escherichia_coli'], 'genome_bp': 4800000, 'contigs': 2, 'thresholds': {'min_identity': 0.9, 'min_coverage': 0.9}, 'seconds_alleles': 1.0, 'seconds_point': 2.0, 'seconds_db': 0.5, 'seconds_index': None, 'db_cached': False, 'ambiguous_bases_pct': 0.1, 'point_stats': {'genes_attempted': 50, 'genes_mapped': 40, 'wildtype_genes_loaded': 10, 'tables_missing': [], 'codons_read_stop': 0, 'codons_read_other': 2}, 'point_mode': 'full', 'point_mode_note': '', 'mapped_genes': 40}
+    bad = [None, 3, 'ACGT', [], ['x'], {'a': 1}, True, 2.5, 1e+18, (), 1j, b'x', float('nan'), float('inf')]
+    for v in bad:
+        rows = appmod._gene_rows([dict(ROW)], v)
+        assert isinstance(rows, list), v
 
-        ROW = {"call": "detected", "gene": "geneX", "identity_pct": 95.5,
-               "coverage_pct": 88.0, "drug_class": "A", "display": "geneX",
-               "contig": "c1", "start": 10, "end": 12, "species_ref": "s",
-               "notes": "", "pmids": "PMID:1", "accession": "a", "allele": "x",
-               "mechanism": "m", "phenotype": "R", "codon_start": 1,
-               "codon_end": 2, "strand": "+"}
-        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
-             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
-             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
-                            "start": 10, "end": 12, "drug_class": "R",
-                            "phenotype": "R", "notes": ""}],
-             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
-             "contigs": 2, "thresholds": {"min_identity": 0.9,
-                                          "min_coverage": 0.9},
-             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
-             "seconds_index": None, "db_cached": False,
-             "ambiguous_bases_pct": 0.1,
-             "point_stats": {"genes_attempted": 50, "genes_mapped": 40,
-                             "wildtype_genes_loaded": 10, "tables_missing": [],
-                             "codons_read_stop": 0, "codons_read_other": 2},
-             "point_mode": "full", "point_mode_note": "", "mapped_genes": 40}
-        bad = [None, 3, "ACGT", [], ["x"], {"a": 1}, True, 2.5, 1e18, (), 1j,
-               b"x", float("nan"), float("inf")]
-
-        for v in bad:
-            rows = appmod._gene_rows([dict(ROW)], v)
-            assert isinstance(rows, list), v
-
-        def branch_case(strip, path, value):
-            r = copy.deepcopy(R)
-            for k in strip:
-                r.pop(k, None)
-            obj = r
-            for p in path[:-1]:
-                obj = obj[p]
-            obj[path[-1]] = value
-            html = appmod.render_results(r)
-            return isinstance(html, str) and len(html) > 100
-
-        for strip in [("critical", "detected", "mutations"),
-                      ("critical", "detected", "mutations", "low_confidence",
-                       "partial")]:
-            for path in [("thresholds", "min_identity"),
-                         ("thresholds", "min_coverage"),
-                         ("thresholds", "partial_coverage"),
-                         ("thresholds", "min_report_identity"),
-                         ("point_stats", "genes_attempted"),
-                         ("point_stats", "genes_mapped"),
-                         ("point_stats", "wildtype_genes_loaded"),
-                         ("genome_bp",), ("mapped_genes",)]:
-                for v in bad:
-                    assert branch_case(strip, path, v), (strip, path, v)
-
+    def branch_case(strip, path, value):
         r = copy.deepcopy(R)
-        for k in ("critical", "detected", "mutations"):
-            r.pop(k)
+        for k in strip:
+            r.pop(k, None)
+        obj = r
+        for p in path[:-1]:
+            obj = obj[p]
+        obj[path[-1]] = value
         html = appmod.render_results(r)
-        assert "90% identity" in html and "40 wild-type gene(s) mapped" in html
-        meta = {"source": "x", "thresholds": {"min_identity": 0.9},
-                "point_scan_mode": "all",
-                "point_stats": {"genes_mapped": 40, "genes_distinct": 40,
-                                "tables_missing": []}}
-        appmod._write_txt(copy.deepcopy(R), meta, "/tmp/ps546.txt")
-        txt = open("/tmp/ps546.txt").read()
-        assert ">=90% identity" in txt and "(40 wild-type gene(s) mapped)" in txt
-        meta2 = {"source": "x",
-                 "thresholds": {"min_identity": "ACGT", "min_coverage": ["x"],
-                                "partial_coverage": {},
-                                "min_report_identity": None},
-                 "point_scan_mode": "all",
-                 "point_stats": {"genes_mapped": ["x"], "genes_distinct": {},
-                                 "tables_missing": []}}
-        appmod._write_txt(copy.deepcopy(R), meta2, "/tmp/ps546b.txt")
-        txt2 = open("/tmp/ps546b.txt").read()
-        assert ">=90% identity" in txt2 and "(0 wild-type gene(s) mapped)" in txt2
+        return isinstance(html, str) and len(html) > 100
+    for strip in [('critical', 'detected', 'mutations'), ('critical', 'detected', 'mutations', 'low_confidence', 'partial')]:
+        for path in [('thresholds', 'min_identity'), ('thresholds', 'min_coverage'), ('thresholds', 'partial_coverage'), ('thresholds', 'min_report_identity'), ('point_stats', 'genes_attempted'), ('point_stats', 'genes_mapped'), ('point_stats', 'wildtype_genes_loaded'), ('genome_bp',), ('mapped_genes',)]:
+            for v in bad:
+                assert branch_case(strip, path, v), (strip, path, v)
+    r = copy.deepcopy(R)
+    for k in ('critical', 'detected', 'mutations'):
+        r.pop(k)
+    html = appmod.render_results(r)
+    assert '90% identity' in html and '40 wild-type gene(s) mapped' in html
+    meta = {'source': 'x', 'thresholds': {'min_identity': 0.9}, 'point_scan_mode': 'all', 'point_stats': {'genes_mapped': 40, 'genes_distinct': 40, 'tables_missing': []}}
+    appmod._write_txt(copy.deepcopy(R), meta, '/tmp/ps546.txt')
+    txt = open('/tmp/ps546.txt').read()
+    assert '>=90% identity' in txt and '(40 wild-type gene(s) mapped)' in txt
+    meta2 = {'source': 'x', 'thresholds': {'min_identity': 'ACGT', 'min_coverage': ['x'], 'partial_coverage': {}, 'min_report_identity': None}, 'point_scan_mode': 'all', 'point_stats': {'genes_mapped': ['x'], 'genes_distinct': {}, 'tables_missing': []}}
+    appmod._write_txt(copy.deepcopy(R), meta2, '/tmp/ps546b.txt')
+    txt2 = open('/tmp/ps546b.txt').read()
+    assert '>=90% identity' in txt2 and '(0 wild-type gene(s) mapped)' in txt2
 
-    def test_renderers_read_non_list_by_class_and_scan_honestly(self):
-        """flaw 547: a report whose by-class summary or scan block arrived in
+def test_renderers_read_non_list_by_class_and_scan_honestly():
+    """flaw 547: a report whose by-class summary or scan block arrived in
         a non-dict/non-list shape crashed both renderers: iterating a float,
         int, None, bool or complex by_class raised "'X' object is not
         iterable", a dict item without drug_class raised KeyError in the
@@ -5024,55 +3969,31 @@ def test_dedupe_loci_tolerates_bad_shapes():
         machinery note. Non-list by_class reads as no rows, a missing
         drug_class reads as "unknown class", and a non-dict scan reads as no
         scan; a real scan dict still shows its index-mismatch number."""
-        import copy
-        import app as appmod
+    import copy
+    import app as appmod
+    ROW = {'call': 'detected', 'gene': 'geneX', 'allele': 'alleleX', 'accession': 'ACC1', 'identity_pct': 95.5, 'coverage_pct': 88.0, 'drug_class': 'Aminoglycoside', 'phenotype': 'R', 'mechanism': 'efflux', 'pmids': 'PMID:12345', 'contig': 'c1', 'start': 10, 'end': 12, 'codon_start': 1, 'codon_end': 2, 'strand': '+', 'species_ref': 'eco', 'notes': 'note', 'display': 'geneX', 'critical': ''}
+    R = {'critical': [dict(ROW)], 'detected': [dict(ROW)], 'partial': [dict(ROW)], 'low_confidence': [dict(ROW)], 'mutations': [{'gene': 'rpoB', 'change': 'S526L', 'contig': 'c1', 'start': 10, 'end': 12, 'drug_class': 'Rifampicin', 'phenotype': 'R', 'notes': ''}], 'species_tables': ['escherichia_coli'], 'genome_bp': 4800000, 'contigs': 2, 'thresholds': {'min_identity': 0.9, 'min_coverage': 0.9}, 'seconds_alleles': 1.0, 'seconds_point': 2.0, 'seconds_db': 0.5, 'seconds_index': None, 'db_cached': False, 'ambiguous_bases_pct': 0.1, 'point_stats': {'genes_attempted': 50, 'genes_mapped': 40, 'wildtype_genes_loaded': 10, 'tables_missing': [], 'codons_read_stop': 0, 'codons_read_other': 2}, 'point_mode': 'full', 'point_mode_note': '', 'mapped_genes': 40}
+    bad = [None, 3, -1, 2.5, '', 'ACGT', 1e+18, float('nan'), float('inf'), ['x'], {'a': 1}, True, (), 1j, b'ACGT', [{'a': 1}]]
+    for key in ('by_class', 'scan'):
+        for v in bad:
+            r = copy.deepcopy(R)
+            r[key] = v
+            html = appmod.render_results(r)
+            assert isinstance(html, str) and len(html) > 100, (key, v)
+            appmod._write_txt(r, {'source': 'x', 'thresholds': {}, 'point_scan_mode': 'none'}, '/tmp/ps547.txt')
+    r = copy.deepcopy(R)
+    r['by_class'] = [{'drug_class': 'Aminoglycoside', 'drugs': ['gentamicin'], 'genes': ['geneX']}]
+    html = appmod.render_results(r)
+    assert 'Drug classes found' in html and 'gentamicin' in html
+    r2 = copy.deepcopy(R)
+    r2['by_class'] = [{'a': 1}]
+    assert 'unknown class' in appmod.render_results(r2)
+    r3 = copy.deepcopy(R)
+    r3['scan'] = {'genome_bp_indexed': 999}
+    assert '999' in appmod.render_results(r3)
 
-        ROW = {"call": "detected", "gene": "geneX", "allele": "alleleX",
-               "accession": "ACC1", "identity_pct": 95.5, "coverage_pct": 88.0,
-               "drug_class": "Aminoglycoside", "phenotype": "R",
-               "mechanism": "efflux", "pmids": "PMID:12345", "contig": "c1",
-               "start": 10, "end": 12, "codon_start": 1, "codon_end": 2,
-               "strand": "+", "species_ref": "eco", "notes": "note",
-               "display": "geneX", "critical": ""}
-        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
-             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
-             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
-                            "start": 10, "end": 12, "drug_class": "Rifampicin",
-                            "phenotype": "R", "notes": ""}],
-             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
-             "contigs": 2, "thresholds": {"min_identity": 0.9,
-                                          "min_coverage": 0.9},
-             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
-             "seconds_index": None, "db_cached": False,
-             "ambiguous_bases_pct": 0.1,
-             "point_stats": {"genes_attempted": 50, "genes_mapped": 40,
-                             "wildtype_genes_loaded": 10, "tables_missing": [],
-                             "codons_read_stop": 0, "codons_read_other": 2},
-             "point_mode": "full", "point_mode_note": "", "mapped_genes": 40}
-        bad = [None, 3, -1, 2.5, "", "ACGT", 1e18, float("nan"), float("inf"),
-               ["x"], {"a": 1}, True, (), 1j, b"ACGT", [{"a": 1}]]
-        for key in ("by_class", "scan"):
-            for v in bad:
-                r = copy.deepcopy(R)
-                r[key] = v
-                html = appmod.render_results(r)
-                assert isinstance(html, str) and len(html) > 100, (key, v)
-                appmod._write_txt(r, {"source": "x", "thresholds": {},
-                                      "point_scan_mode": "none"}, "/tmp/ps547.txt")
-        r = copy.deepcopy(R)
-        r["by_class"] = [{"drug_class": "Aminoglycoside",
-                          "drugs": ["gentamicin"], "genes": ["geneX"]}]
-        html = appmod.render_results(r)
-        assert "Drug classes found" in html and "gentamicin" in html
-        r2 = copy.deepcopy(R)
-        r2["by_class"] = [{"a": 1}]
-        assert "unknown class" in appmod.render_results(r2)
-        r3 = copy.deepcopy(R)
-        r3["scan"] = {"genome_bp_indexed": 999}
-        assert "999" in appmod.render_results(r3)
-
-    def test_detect_alleles_reads_damaged_family_records_honestly(self):
-        """flaw 548: a family record that is not a collection of allele
+def test_detect_alleles_reads_damaged_family_records_honestly():
+    """flaw 548: a family record that is not a collection of allele
         positions (a None, a number, a bare string a damaged index file
         carries) crashed detect_alleles - len() on None/int, iterating a
         bare string, and list-index lookups on string positions - and an
@@ -5082,221 +4003,195 @@ def test_dedupe_loci_tolerates_bad_shapes():
         dropped, and a memberless family reads as length 0 in the ranking
         pass; the seed pass, the masked-rescue pass and the ranking pass all
         see the same sanitized list."""
-        import copy
-        import pathoshield_engine as eng
-
-        seq = ("ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA" * 30)
-        base = eng.ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
-        for v in (None, 3, 2.5, "notalist", True, {"a": 1}, float("nan"), 1e18,
-                  [0.5], ["x"], [99999], [-1]):
-            refdb = copy.copy(base)
-            refdb.family_index = copy.copy(base.family_index)
-            refdb.family_index["aac(6')-Ib"] = copy.copy(v)
-            idx = eng.GenomeIndex([(">contig1", seq)])
-            hits, stats = eng.detect_alleles(idx, refdb)
-            assert isinstance(hits, list) and isinstance(stats, dict), (v, type(hits))
+    import copy
+    import pathoshield_engine as eng
+    seq = 'ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA' * 30
+    base = eng.ReferenceDB('refdb', 'pfdb', pointfinder_species=['escherichia_coli'])
+    for v in (None, 3, 2.5, 'notalist', True, {'a': 1}, float('nan'), 1e+18, [0.5], ['x'], [99999], [-1]):
         refdb = copy.copy(base)
         refdb.family_index = copy.copy(base.family_index)
-        refdb.family_index["aac(6')-Ib"] = [0, "x", 99999, None, 1]
-        idx = eng.GenomeIndex([(">contig1", seq)])
+        refdb.family_index["aac(6')-Ib"] = copy.copy(v)
+        idx = eng.GenomeIndex([('>contig1', seq)])
         hits, stats = eng.detect_alleles(idx, refdb)
-        assert isinstance(hits, list) and isinstance(stats, dict)
-        assert stats["families_total"] == len(base.family_index)
+        assert isinstance(hits, list) and isinstance(stats, dict), (v, type(hits))
+    refdb = copy.copy(base)
+    refdb.family_index = copy.copy(base.family_index)
+    refdb.family_index["aac(6')-Ib"] = [0, 'x', 99999, None, 1]
+    idx = eng.GenomeIndex([('>contig1', seq)])
+    hits, stats = eng.detect_alleles(idx, refdb)
+    assert isinstance(hits, list) and isinstance(stats, dict)
+    assert stats['families_total'] == len(base.family_index)
 
-    def test_point_scan_reads_non_dict_species_tables_honestly(self):
-        """flaw 549: detect_point_mutations crashed with "'X' object has no
+def test_point_scan_reads_non_dict_species_tables_honestly():
+    """flaw 549: detect_point_mutations crashed with "'X' object has no
         attribute 'items'" when the species view or one species table
         arrived in a non-dict shape (a None, a list, a string, a number, a
         bool) from a damaged database load. A non-dict species view reads as
         no species (the loop walks zero species and the zeroed stats build
         themselves) and a non-dict table reads as a species with no
         wild-type genes."""
-        import copy
-        import pathoshield_engine as eng
-
-        seq = ("ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA" * 30)
-        base = eng.ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
-        for v in (None, [], {}, "ACGT", 3, 2.5, True, 1e18, float("nan")):
-            refdb = copy.copy(base)
-            refdb.species_tables = copy.copy(base.species_tables)
-            refdb.species_tables["escherichia_coli"] = copy.copy(v)
-            idx = eng.GenomeIndex([(">contig1", seq)])
-            results, mapped, stats = eng.detect_point_mutations(idx, refdb)
-            assert isinstance(results, list) and isinstance(stats, dict), (v, type(results))
+    import copy
+    import pathoshield_engine as eng
+    seq = 'ATGAAATTTAAACGTGGCTGCAATGGCTGAAGATCCCGAAAAAAATCGCGTTCGATCCCGAA' * 30
+    base = eng.ReferenceDB('refdb', 'pfdb', pointfinder_species=['escherichia_coli'])
+    for v in (None, [], {}, 'ACGT', 3, 2.5, True, 1e+18, float('nan')):
         refdb = copy.copy(base)
-        refdb.species_tables = "notadict"
-        idx = eng.GenomeIndex([(">contig1", seq)])
+        refdb.species_tables = copy.copy(base.species_tables)
+        refdb.species_tables['escherichia_coli'] = copy.copy(v)
+        idx = eng.GenomeIndex([('>contig1', seq)])
         results, mapped, stats = eng.detect_point_mutations(idx, refdb)
-        assert isinstance(results, list) and isinstance(stats, dict)
+        assert isinstance(results, list) and isinstance(stats, dict), (v, type(results))
+    refdb = copy.copy(base)
+    refdb.species_tables = 'notadict'
+    idx = eng.GenomeIndex([('>contig1', seq)])
+    results, mapped, stats = eng.detect_point_mutations(idx, refdb)
+    assert isinstance(results, list) and isinstance(stats, dict)
 
-    def test_point_scan_reads_non_dict_mutation_table_rows_honestly(self):
-        # flaw 550: a mutation-table entry that is not a dict, or a row without
-        # a usable integer codon and gene key, cannot crash the point scan with
-        # TypeError/KeyError; it reads as no row and the scan completes
-        import copy, os, tempfile
-        with tempfile.TemporaryDirectory() as td:
-            for cls, phenos in [("Beta-lactam", ["ampicillin"])]:
-                with open(os.path.join(td, cls + ".pheno"), "w", encoding="utf-8") as fh:
-                    for i in range(1, 62):
-                        fh.write(f"blaTEM-1_{i}_X{i}\t{cls}\t{phenos[0]}\tTEM\t100000{i}\n")
-            base_seq = "ACGT" * 60
-            with open(os.path.join(td, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
+def test_point_scan_reads_non_dict_mutation_table_rows_honestly():
+    import copy, os, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        for cls, phenos in [('Beta-lactam', ['ampicillin'])]:
+            with open(os.path.join(td, cls + '.pheno'), 'w', encoding='utf-8') as fh:
                 for i in range(1, 62):
-                    seq = list(base_seq)
-                    seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
-                    fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
-            refdb = ReferenceDB(td, "pfdb")
-            gi = GenomeIndex([("chr", "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50)])
-            odd = [
-                [None, "junk", 7, {"codon": "5", "gene": "g"}],
-                [{"codon": None, "gene": "g"}, {"gene": "g"}, {"codon": 3}],
-                [{"codon": True, "gene": "g"}, {"codon": 3.5, "wt_key": "g"},
-                 {"wt_key": "", "codon": 2}],
-                {"not": "a list"},
-            ]
-            baseline_hits, _ = detect_alleles(gi, refdb)
-            baseline_muts, baseline_genes, baseline_stats = detect_point_mutations(gi, refdb)
-            for shape in odd:
-                r2 = copy.deepcopy(refdb)
-                sp = "escherichia_coli"
-                r2.mutation_tables[sp] = shape
-                muts, genes, stats = detect_point_mutations(gi, r2)
-                self.assertEqual(muts, baseline_muts)
-                self.assertEqual(genes, baseline_genes)
-                self.assertEqual(stats, baseline_stats)
-
-    def test_scan_reads_non_pair_contig_entries_honestly(self):
-        # flaw 551: a contig entry that is not a (name, sequence) pair (a None,
-        # a bare name, a three-tuple) cannot crash the allele or point scans
-        # with an unpacking TypeError/ValueError; it reads as no contig
-        import copy, os, tempfile
-        with tempfile.TemporaryDirectory() as td:
-            with open(os.path.join(td, "Beta-lactam.pheno"), "w", encoding="utf-8") as fh:
-                for i in range(1, 62):
-                    fh.write(f"blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n")
-            base_seq = "ACGT" * 60
-            with open(os.path.join(td, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
-                for i in range(1, 62):
-                    seq = list(base_seq)
-                    seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
-                    fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
-            refdb = ReferenceDB(td, "pfdb")
-            gi = GenomeIndex([("chr", "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50)])
-            baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
-            baseline_muts, baseline_genes, baseline_pstats = detect_point_mutations(
-                copy.deepcopy(gi), refdb)
-            for shape in [None, "chr", ("chr", "ACGT", "extra"), ("chr", 123), ("chr",)]:
-                g2 = copy.deepcopy(gi)
-                g2.contigs = list(g2.contigs)
-                g2.contigs[0] = shape
-                hits, stats = detect_alleles(g2, refdb)
-                self.assertIsInstance(hits, list)
-                self.assertIsInstance(stats, dict)
-                muts, genes, pstats = detect_point_mutations(g2, refdb)
-                self.assertIsInstance(muts, list)
-                self.assertIsInstance(genes, list)
-                self.assertIsInstance(pstats, dict)
-            hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
-            self.assertEqual(hits, baseline_hits)
-            self.assertEqual(stats, baseline_stats)
-            muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+                    fh.write(f'blaTEM-1_{i}_X{i}\t{cls}\t{phenos[0]}\tTEM\t100000{i}\n')
+        base_seq = 'ACGT' * 60
+        with open(os.path.join(td, 'Beta-lactam.fsa'), 'w', encoding='utf-8') as fh:
+            for i in range(1, 62):
+                seq = list(base_seq)
+                seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
+                fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        refdb = ReferenceDB(td, 'pfdb')
+        gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
+        odd = [[None, 'junk', 7, {'codon': '5', 'gene': 'g'}], [{'codon': None, 'gene': 'g'}, {'gene': 'g'}, {'codon': 3}], [{'codon': True, 'gene': 'g'}, {'codon': 3.5, 'wt_key': 'g'}, {'wt_key': '', 'codon': 2}], {'not': 'a list'}]
+        baseline_hits, _ = detect_alleles(gi, refdb)
+        baseline_muts, baseline_genes, baseline_stats = detect_point_mutations(gi, refdb)
+        for shape in odd:
+            r2 = copy.deepcopy(refdb)
+            sp = 'escherichia_coli'
+            r2.mutation_tables[sp] = shape
+            muts, genes, stats = detect_point_mutations(gi, r2)
             self.assertEqual(muts, baseline_muts)
             self.assertEqual(genes, baseline_genes)
-            self.assertEqual(pstats, baseline_pstats)
+            self.assertEqual(stats, baseline_stats)
 
-    def test_allele_scan_reads_odd_allele_records_honestly(self):
-        # flaw 552: an allele record that is not a dict, or a dict missing its
-        # sequence, gene, name or accession key, cannot crash the allele scan;
-        # it reads as an empty allele (no seeds, no hit) and the scan completes
-        import copy, os, tempfile
-        with tempfile.TemporaryDirectory() as td:
-            with open(os.path.join(td, "Beta-lactam.pheno"), "w", encoding="utf-8") as fh:
-                for i in range(1, 62):
-                    fh.write(f"blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n")
-            base_seq = "ACGT" * 60
-            with open(os.path.join(td, "Beta-lactam.fsa"), "w", encoding="utf-8") as fh:
-                for i in range(1, 62):
-                    seq = list(base_seq)
-                    seq[i * 3] = "A" if base_seq[i * 3] != "A" else "C"
-                    fh.write(f">blaTEM-1_{i}_X{i}\n" + "".join(seq) + "\n")
-            refdb = ReferenceDB(td, "pfdb")
-            gi = GenomeIndex([("chr", "T" * 50 + refdb.alleles[4]["seq"] + "T" * 50)])
-            baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
-            baseline_muts, baseline_genes, baseline_pstats = detect_point_mutations(
-                copy.deepcopy(gi), refdb)
-            shapes = [None, "junk", 7, {"seq": "ACGT"}, {"gene": "g", "name": "n"},
-                      {"seq": "ACGT", "gene": "g", "name": "n", "pheno": None},
-                      {"seq": "ACGT", "gene": "g", "name": "n", "pheno": "x"}]
-            for shape in shapes:
-                r2 = copy.deepcopy(refdb)
-                r2.alleles = list(r2.alleles)
-                r2.alleles[0] = shape
-                hits, stats = detect_alleles(gi, r2)
-                self.assertIsInstance(hits, list)
-                self.assertIsInstance(stats, dict)
+def test_scan_reads_non_pair_contig_entries_honestly():
+    import copy, os, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, 'Beta-lactam.pheno'), 'w', encoding='utf-8') as fh:
+            for i in range(1, 62):
+                fh.write(f'blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n')
+        base_seq = 'ACGT' * 60
+        with open(os.path.join(td, 'Beta-lactam.fsa'), 'w', encoding='utf-8') as fh:
+            for i in range(1, 62):
+                seq = list(base_seq)
+                seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
+                fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        refdb = ReferenceDB(td, 'pfdb')
+        gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
+        baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
+        baseline_muts, baseline_genes, baseline_pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+        for shape in [None, 'chr', ('chr', 'ACGT', 'extra'), ('chr', 123), ('chr',)]:
+            g2 = copy.deepcopy(gi)
+            g2.contigs = list(g2.contigs)
+            g2.contigs[0] = shape
+            hits, stats = detect_alleles(g2, refdb)
+            self.assertIsInstance(hits, list)
+            self.assertIsInstance(stats, dict)
+            muts, genes, pstats = detect_point_mutations(g2, refdb)
+            self.assertIsInstance(muts, list)
+            self.assertIsInstance(genes, list)
+            self.assertIsInstance(pstats, dict)
+        hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
+        self.assertEqual(hits, baseline_hits)
+        self.assertEqual(stats, baseline_stats)
+        muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+        self.assertEqual(muts, baseline_muts)
+        self.assertEqual(genes, baseline_genes)
+        self.assertEqual(pstats, baseline_pstats)
+
+def test_allele_scan_reads_odd_allele_records_honestly():
+    import copy, os, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, 'Beta-lactam.pheno'), 'w', encoding='utf-8') as fh:
+            for i in range(1, 62):
+                fh.write(f'blaTEM-1_{i}_X{i}\tBeta-lactam\tampicillin\tTEM\t100000{i}\n')
+        base_seq = 'ACGT' * 60
+        with open(os.path.join(td, 'Beta-lactam.fsa'), 'w', encoding='utf-8') as fh:
+            for i in range(1, 62):
+                seq = list(base_seq)
+                seq[i * 3] = 'A' if base_seq[i * 3] != 'A' else 'C'
+                fh.write(f'>blaTEM-1_{i}_X{i}\n' + ''.join(seq) + '\n')
+        refdb = ReferenceDB(td, 'pfdb')
+        gi = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[4]['seq'] + 'T' * 50)])
+        baseline_hits, baseline_stats = detect_alleles(copy.deepcopy(gi), refdb)
+        baseline_muts, baseline_genes, baseline_pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+        shapes = [None, 'junk', 7, {'seq': 'ACGT'}, {'gene': 'g', 'name': 'n'}, {'seq': 'ACGT', 'gene': 'g', 'name': 'n', 'pheno': None}, {'seq': 'ACGT', 'gene': 'g', 'name': 'n', 'pheno': 'x'}]
+        for shape in shapes:
             r2 = copy.deepcopy(refdb)
-            r2.alleles = None
+            r2.alleles = list(r2.alleles)
+            r2.alleles[0] = shape
             hits, stats = detect_alleles(gi, r2)
             self.assertIsInstance(hits, list)
             self.assertIsInstance(stats, dict)
-            hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
-            self.assertEqual(hits, baseline_hits)
-            self.assertEqual(stats, baseline_stats)
-            muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
-            self.assertEqual(muts, baseline_muts)
-            self.assertEqual(genes, baseline_genes)
-            self.assertEqual(pstats, baseline_pstats)
-    def test_allele_cap_reads_non_int_as_default(self):
-        """flaw 553: a non-integer max_alleles_per_family reads as the default."""
-        refdb = ReferenceDB("refdb", "pfdb", pointfinder_species=["escherichia_coli"])
-        genome = GenomeIndex([("chr", "T" * 50 + refdb.alleles[0]["seq"] + "T" * 50)])
-        base_hits, base_stats = detect_alleles(genome, refdb)
-        for bad in (None, "3", -1, 0, 1.5, [3], True):
-            hits, stats = detect_alleles(genome, refdb, max_alleles_per_family=bad)
-            self.assertEqual(hits, base_hits)
-            self.assertEqual(stats, base_stats)
-    def test_genome_index_skips_non_pair_entries(self):
-        """flaw 554: a contigs entry that is not a (str, str) pair reads as no contig."""
-        for bad in ([("chr", None)], [("chr", 9)], [("chr", ["A"])],
-                    [("chr", b"ACGT")], [(None, "A")], ["ACGT"], [5], [None]):
-            gi = GenomeIndex(bad)
-            self.assertEqual(len(gi.contigs), 0)
-        mixed = GenomeIndex([("good", "ACGTACGTACGT"), None, 7, ("bad", 5)])
-        self.assertEqual(len(mixed.contigs), 1)
-        self.assertEqual(mixed.contigs[0], ("good", "ACGTACGTACGT"))
+        r2 = copy.deepcopy(refdb)
+        r2.alleles = None
+        hits, stats = detect_alleles(gi, r2)
+        self.assertIsInstance(hits, list)
+        self.assertIsInstance(stats, dict)
+        hits, stats = detect_alleles(copy.deepcopy(gi), refdb)
+        self.assertEqual(hits, baseline_hits)
+        self.assertEqual(stats, baseline_stats)
+        muts, genes, pstats = detect_point_mutations(copy.deepcopy(gi), refdb)
+        self.assertEqual(muts, baseline_muts)
+        self.assertEqual(genes, baseline_genes)
+        self.assertEqual(pstats, baseline_pstats)
 
-if __name__ == "__main__":
-    print(f"PathoShield {PATHOSHIELD_VERSION} engine tests")
-    """Run EVERY test_* function defined in this module, in definition order.
-    The old runner named tests in a hand-maintained tuple: any test added
-    later silently never ran - 25 of 67 were skipped, including a regression
-    test that FAILS (its fixture lacked a field the readout reads) and the
-    multi-copy readout tests. Discovery here is structural: a test defined in
-    this file runs in this file, and a failing test fails the exit code."""
+def test_allele_cap_reads_non_int_as_default():
+    """flaw 553: a non-integer max_alleles_per_family reads as the default."""
+    refdb = ReferenceDB('refdb', 'pfdb', pointfinder_species=['escherichia_coli'])
+    genome = GenomeIndex([('chr', 'T' * 50 + refdb.alleles[0]['seq'] + 'T' * 50)])
+    base_hits, base_stats = detect_alleles(genome, refdb)
+    for bad in (None, '3', -1, 0, 1.5, [3], True):
+        hits, stats = detect_alleles(genome, refdb, max_alleles_per_family=bad)
+        self.assertEqual(hits, base_hits)
+        self.assertEqual(stats, base_stats)
+
+def test_genome_index_skips_non_pair_entries():
+    """flaw 554: a contigs entry that is not a (str, str) pair reads as no contig."""
+    for bad in ([('chr', None)], [('chr', 9)], [('chr', ['A'])], [('chr', b'ACGT')], [(None, 'A')], ['ACGT'], [5], [None]):
+        gi = GenomeIndex(bad)
+        self.assertEqual(len(gi.contigs), 0)
+    mixed = GenomeIndex([('good', 'ACGTACGTACGT'), None, 7, ('bad', 5)])
+    assert len(mixed.contigs) == 1
+    assert mixed.contigs[0] == ('good', 'ACGTACGTACGT')
+
+def test_lookup_reads_non_numeric_query_as_no_hits():
+    """flaw 555: a lookup query that is not a numeric array reads as no hits."""
+    import numpy as np
+    gi = GenomeIndex([('chr', 'T' * 40 + 'ACGTACGTACGTACGT' + 'T' * 40)])
+    for bad in (None, np.array(['ACGT']), [None], ['ACGT'], {'a': 1}, np.array([1.5]), np.array([], dtype=np.uint64)):
+        k, p, c = gi.lookup(bad)
+        assert len(k) == 0
+        assert len(p) == 0
+        assert len(c) == 0
+    k, p, c = gi.lookup([1, 2, 3])
+    assert isinstance(k, np.ndarray)
+if __name__ == '__main__':
+    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
+    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
     import types
-    ran, failed = [], []
+    ran, failed = ([], [])
     for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+        if name.startswith('test_') and isinstance(obj, types.FunctionType):
             ran.append(name)
             try:
                 obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
+                print(f'  PASS {name}')
+            except Exception as e:
                 failed.append((name, repr(e)))
-                print(f"  FAIL {name}: {e!r}")
-    print(f"RAN {len(ran)} tests")
+                print(f'  FAIL {name}: {e!r}')
+    print(f'RAN {len(ran)} tests')
     if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
         raise SystemExit(1)
-    print("ALL PASS")
-    def test_lookup_reads_non_numeric_query_as_no_hits(self):
-        """flaw 555: a lookup query that is not a numeric array reads as no hits."""
-        gi = GenomeIndex([("chr", "T" * 40 + "ACGTACGTACGTACGT" + "T" * 40)])
-        for bad in (None, np.array(["ACGT"]), [None], ["ACGT"], {"a": 1},
-                    np.array([1.5]), np.array([], dtype=np.uint64)):
-            k, p, c = gi.lookup(bad)
-            self.assertEqual(len(k), 0)
-            self.assertEqual(len(p), 0)
-            self.assertEqual(len(c), 0)
-        k, p, c = gi.lookup([1, 2, 3])  # a real int list is a legit query, no crash
-        self.assertIsInstance(k, np.ndarray)
+    print('ALL PASS')
