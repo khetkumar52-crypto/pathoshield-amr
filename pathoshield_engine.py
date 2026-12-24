@@ -1546,9 +1546,21 @@ def _cluster_positions(positions, gap=None):
     Returns (start, end, count) tuples over the sorted unique positions, where
     count is the number of distinct seed positions in the cluster.
     """
-    if len(positions) == 0:
+    # flaw 528: positions that are not a collection of numbers read as no
+    # seed positions (no clusters), non-numeric entries inside a collection
+    # are dropped, and a gap that is not a real number cannot merge anything
+    # (reads as 0), instead of a TypeError or a ufunc error on the diff
+    if not isinstance(positions, (list, tuple, set, frozenset, np.ndarray)):
         return []
-    positions = np.sort(np.unique(positions))
+    vals = [p for p in positions
+            if isinstance(p, (int, float, np.integer, np.floating))
+            and not isinstance(p, bool)
+            and p == p
+            and -float("inf") < p < float("inf")]
+    if not vals:
+        return []
+    gap = gap if isinstance(gap, (int, float, np.integer, np.floating)) and not isinstance(gap, bool) else 0
+    positions = np.sort(np.unique(np.asarray(vals)))
     breaks = np.flatnonzero(np.diff(positions) > gap)
     starts = np.concatenate(([0], breaks + 1))
     ends = np.concatenate((breaks + 1, [len(positions)]))

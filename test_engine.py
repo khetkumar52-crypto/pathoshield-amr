@@ -4551,3 +4551,18 @@ def test_dedupe_loci_tolerates_bad_shapes():
             fh.write(">s\nACGTACGT\n")
         assert app._read_gzip_capped(p, 1000) == ">s\nACGTACGT\n"
         assert app._read_gzip_capped(p, 2) is None
+
+    def test_cluster_positions_reads_odd_input_as_no_clusters(self):
+        """flaw 528: positions that are not a collection of numbers read as
+        no clusters, non-numeric entries inside a collection are dropped, and
+        a gap that is not a real number reads as 0, never a TypeError or a
+        ufunc error on the diff."""
+        import pathoshield_engine as eng
+        for bad in (None, 3, 2.5, "ACGT", ">", True, False, 1e18, float("nan"), 1j, b"ACGT"):
+            assert eng._cluster_positions(bad, 5) == []
+        assert eng._cluster_positions([1, "x", None, True, 2, float("nan"), float("inf")], 5) == [(1.0, 2.0, 2)]
+        assert eng._cluster_positions([1, 1, 1], "ACGT") == [(1.0, 1.0, 1)]
+        assert eng._cluster_positions([1, 2, 3], None) == [(1.0, 1.0, 1), (2.0, 2.0, 1), (3.0, 3.0, 1)]
+        assert eng._cluster_positions([10, 11, 20, 21, 30], 2) == [(10.0, 11.0, 2), (20.0, 21.0, 2), (30.0, 30.0, 1)]
+        assert eng._cluster_positions([], 5) == []
+        assert eng._cluster_positions({100, 101}, 2) == [(100.0, 101.0, 2)]
