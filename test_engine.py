@@ -4695,3 +4695,15 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert ps["genes_mapped"] == 0 and ps["mutation_calls_fired"] == 0
         res, mapped, ps = eng.detect_point_mutations(3, eng.ReferenceDB)
         assert res == [] and mapped == []
+
+    def test_screen_source_treats_a_non_string_paste_box_as_empty(self):
+        """flaw 537: a paste box value that is not a string is not paste
+        text; it falls through to the empty-box path (the upload, or the
+        honest no-sequence card) instead of an AttributeError on .strip."""
+        import os, tempfile, importlib
+        appmod = importlib.import_module("app")
+        os.makedirs("/tmp/pr_probe_537", exist_ok=True)
+        for ft in (3, 2.5, [], {}, True, None, b"ACGT"):
+            html, paths, secs = appmod._screen_source(
+                os.path.join("/tmp/pr_probe_537", "x.fasta"), ft, "salmonella")
+            assert isinstance(html, str), (ft, type(html))

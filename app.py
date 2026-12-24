@@ -1778,7 +1778,10 @@ def _screen_source(f, fasta_text, species):
     instead. The upload event already screens the file on arrival, so a
     re-screen after a species change still happens through an empty paste
     box."""
-    if fasta_text and fasta_text.strip():
+    # flaw 537: a paste box value that is not a string is not paste text; it
+    # falls through to the empty-box path (the upload, or the honest
+    # no-sequence card), instead of an AttributeError on .strip
+    if isinstance(fasta_text, str) and fasta_text.strip():
         html, paths, secs = run_screen(fasta_text, species)
         if f is not None:
             html = _ignored_upload_note(_upload_name(f)) + html
