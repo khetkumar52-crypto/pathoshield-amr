@@ -4861,3 +4861,19 @@ def test_dedupe_loci_tolerates_bad_shapes():
                 break
         assert found is not None, "the seeded sweep lost the real slid rescue"
         assert eng._slid_codon_start(*found[:5]) == found[5]
+
+    def test_finish_screen_reads_odd_timers_honestly(self):
+        """flaw 544: _finish_screen crashed with a TypeError while summing the
+        four stage timers when one of them was not a finite real number (a
+        None, a string, a collection, nan or inf), killing the finished
+        screen after the export files had already landed. A non-numeric timer
+        now contributes nothing to the total and the display still formats."""
+        import app as appmod
+        for bad in (None, "", "3", [], {}, (), b"x", 1j, float("nan"), float("inf")):
+            html, paths, secs = appmod._finish_screen({}, {"source": "x"}, bad, 1.0, 2.0, 0.5)
+            assert isinstance(secs, str) and secs.endswith("s"), (bad, secs)
+            assert html and isinstance(paths, list)
+        html, paths, secs = appmod._finish_screen({}, {"source": "x"}, 1.0, 2.0, 0.5, 0.25)
+        assert secs == "3.8s", secs
+        html, _, secs = appmod._finish_screen({}, {"source": "x"}, 20.0, 0.0, 0.0, 0.0)
+        assert secs == "20s", secs

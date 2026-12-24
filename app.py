@@ -995,7 +995,14 @@ def _finish_screen(report, meta, t_db, t_index, t_alleles, t_point):
             "try again, and if it keeps failing please open an issue on the "
             "GitHub repo with the file description.",
             title="The report could not be assembled")
-    total_secs = t_db + t_index + t_alleles + t_point
+    # flaw 544: a stage timer that is not a finite real number (a None, a
+    # string, a collection, nan or inf) contributes nothing to the total
+    # instead of a TypeError that would kill the finished screen after the
+    # exports already landed; the display still formats honestly
+    _timers = [t for t in (t_db, t_index, t_alleles, t_point)
+               if isinstance(t, (int, float)) and not isinstance(t, bool)
+               and t == t and t != float("inf") and t != float("-inf")]
+    total_secs = sum(_timers)
     secs = f"{total_secs:.1f}s" if total_secs < 10 else f"{total_secs:.0f}s"
     return html, out_paths, secs
 
