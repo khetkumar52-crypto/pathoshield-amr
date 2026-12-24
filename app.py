@@ -10,6 +10,31 @@ from html import escape as _escape
 import gradio as gr
 
 
+def _text(v):
+    """flaw 545: a report leaf that is not a string (a number a caller wrote,
+    a None for an optional field, a collection that should have been a name)
+    still has to render: None reads as empty, a string passes through, and
+    anything else reads as its str() form, which also makes it hashable for
+    the sorted name sets."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    return str(v)
+
+
+def _num_or(v, default):
+    """flaw 545: a report number (a genome size, a percentage, a count) that
+    arrived as a collection or a string reads as the caller's default in the
+    stat pills instead of a format crash; a real number keeps its value."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return default
+    return v
+
+
 def _esc(v):
     """flaw 524: the HTML escape wrapper. html.escape crashes on a non-string
     ('float' object has no attribute 'replace'), and a display value such as a
@@ -577,7 +602,7 @@ def _write_txt(report, meta, path):
         # named once per marker, sorted: two copies of one gene fired two
         # rows, and the line used to read "blaOXA-48, blaOXA-48"
         L.append("CRITICAL PRIORITY MARKERS: "
-                 + ", ".join(sorted({(h.get("display") or h.get("gene", ""))
+                 + ", ".join(sorted({_text(h.get("display") or h.get("gene", ""))
                                      for h in crit if isinstance(h, dict)})))
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
@@ -599,8 +624,8 @@ def _write_txt(report, meta, path):
                     _fmt_pct(best.get("coverage_pct"))))
     for c in report.get("by_class", []):
         if isinstance(c, dict):
-            L.append("  %s: %s" % (c.get("drug_class", "") or "unknown class",
-                                    ", ".join(c.get("genes", []))))
+            L.append("  %s: %s" % (_text(c.get("drug_class", "")) or "unknown class",
+                                    ", ".join(_text(g) for g in c.get("genes", []) or [])))
         else:
             L.append("  %s" % c)
     if muts:
@@ -1190,7 +1215,7 @@ def _gene_rows(hits, critical_genes):
     hits = [h for h in hits if isinstance(h, dict)]
     rows = []
     for h in hits:
-        crit = h.get("gene", "") in critical_genes
+        crit = _text(h.get("gene", "")) in critical_genes
         badge = '<span class="ps-badge ps-badge-crit">CRITICAL</span>' if crit else ""
         color = _class_color(h.get("drug_class", ""))
         sub_plain = _esc(h.get("accession", ""))
@@ -1222,7 +1247,7 @@ def render_results(r):
     part = r.get("partial", [])
     low = r.get("low_confidence", [])
     muts = r.get("mutations", [])
-    crit_genes = {h.get("gene", "") for h in crit if isinstance(h, dict)}
+    crit_genes = {_text(h.get("gene", "")) for h in crit if isinstance(h, dict)}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
     n_classes = len({c.lower() for h in det for c in split_drug_classes(h.get("drug_class")) if c})
@@ -1232,7 +1257,8 @@ def render_results(r):
         # a multi-copy gene fires one row per locus, so the raw rows read
         # "blaOXA-48, blaOXA-48" and called one marker "markers": name each
         # MARKER once, sorted, and count the distinct names for the plural
-        crit_names = sorted({(h.get("display") or h.get("gene", "")) for h in crit if isinstance(h, dict)})
+        crit_names = sorted({_text(h.get("display") or h.get("gene", ""))
+                             for h in crit if isinstance(h, dict)})
         names = ", ".join(crit_names)
         verdict = (f'<div class="ps-card ps-verdict-crit"><h2>&#9888; Critical resistance marker'
                    f'{"s" if len(crit_names) > 1 else ""} detected</h2>'
@@ -1250,7 +1276,7 @@ def render_results(r):
     elif muts:
         verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance point mutation'
                    f'{"s" if len(muts) > 1 else ""} found</h2>'
-                   f'<p><b style="color:#fde68a">{_esc(", ".join(m.get("gene", "?") + " " + m.get("change", "?") for m in muts[:4]))}'
+                   f'<p><b style="color:#fde68a">{_esc(", ".join(_text(m.get("gene", "?")) + " " + _text(m.get("change", "?")) for m in muts[:4]))}'
                    f'{" and " + str(len(muts) - 4) + " more" if len(muts) > 4 else ""}</b> '
                    'in house genes (no acquired gene reached the threshold). Mutations are '
                    'organism-specific: check the species table used.</p></div>')
@@ -1270,11 +1296,13 @@ def render_results(r):
                    'Point-mutation reading is organism-dependent.</p></div>')
 
     # ---- stat pills
-    species_str = ", ".join(r.get("species_tables", [])[:3]) or "none"
-    if len(r.get("species_tables", [])) > 3:
+    _tables = r.get("species_tables", [])
+    _tables = [_text(t) for t in _tables] if isinstance(_tables, (list, tuple)) else []
+    species_str = ", ".join(_tables[:3]) or "none"
+    if len(_tables) > 3:
         species_str += f" +{len(r['species_tables']) - 3} more"
     pills = (f'<div class="ps-pills">'
-             f'<span class="ps-pill">Genome <b>{r.get("genome_bp", 0):,} bp</b> &middot; '
+             f'<span class="ps-pill">Genome <b>{_num_or(r.get("genome_bp"), 0):,} bp</b> &middot; '
              f'{r.get("contigs", 0)} contig{"s" if r.get("contigs", 0) != 1 else ""}</span>'
              f'<span class="ps-pill">Genes <b>{len(det)}</b></span>'
              f'<span class="ps-pill">Classes <b>{n_classes}</b></span>'
@@ -1286,7 +1314,7 @@ def render_results(r):
              + (f' + index <b>{r.get("seconds_index")}s</b>' if r.get("seconds_index") is not None else "")
              + (" (cached)" if r.get("db_cached") else "") + '</span>'
              f'<span class="ps-pill" title="N plus other IUPAC ambiguity codes (R, Y, K, M, ...)">Ambiguous bases <b>{r.get("ambiguous_bases_pct", 0)}%</b></span>'
-             f'<span class="ps-pill" title="{_esc(", ".join(r.get("species_tables", [])))}">Species tables <b>{_esc(species_str)}</b></span>'
+             f'<span class="ps-pill" title="{_esc(", ".join(_tables))}">Species tables <b>{_esc(species_str)}</b></span>'
              '</div>')
 
     # ---- plain-language summary
@@ -1294,8 +1322,8 @@ def render_results(r):
     if det:
         by_class = [c for c in r.get("by_class", []) if isinstance(c, dict)]
         for c in by_class:
-            plain.append(f'- Looks resistant to <b>{_esc(", ".join(c.get("drugs", [])) or "(see alleles)")}</b> '
-                         f'because of <b>{_esc(", ".join(c.get("genes", [])))}</b> '
+            plain.append(f'- Looks resistant to <b>{_esc(", ".join(_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
+                         f'because of <b>{_esc(", ".join(_text(g) for g in (c.get("genes", []) or [])))}</b> '
                          f'({_esc(c.get("drug_class", "") or "unknown class")}).')
     for m in muts[:6]:
         ph = m.get("phenotype", "") or "drug"
@@ -1312,7 +1340,8 @@ def render_results(r):
         # "(partial)" display name and hoists them into the red banner. The
         # old copy called EVERY partial "usually a harmless relative", so the
         # same page reassured about a locus its own banner called critical.
-        _crit_part = sorted({(h.get("display") or h.get("gene", "")) for h in part if isinstance(h, dict) and h.get("display")})
+        _crit_part = sorted({_text(h.get("display") or h.get("gene", ""))
+                             for h in part if isinstance(h, dict) and h.get("display")})
         _harm_n = len(part) - len(_crit_part)
         if _crit_part:
             _cn = ", ".join(_crit_part)
@@ -1683,9 +1712,11 @@ def render_results(r):
                  f"partial: {len(part)}; low-confidence: {len(low)}"]
     for c in r.get("by_class", []):
         if isinstance(c, dict):
-            txt_lines.append("  %s: %s" % (c.get("drug_class", ""), ", ".join(c.get("genes", []))))
+            txt_lines.append("  %s: %s" % (_text(c.get("drug_class", "")),
+                                            ", ".join(_text(g) for g in (c.get("genes", []) or []))))
     if muts:
-        txt_lines.append("  Point mutations: " + "; ".join(f'{m["gene"]} {m["change"]}' for m in muts))
+        txt_lines.append("  Point mutations: "
+                         + "; ".join(f'{_text(m.get("gene", ""))} {_text(m.get("change", ""))}' for m in muts))
     if crit:
         # flaw 490: the copy-paste summary used the bare gene name, so a
         # critical PARTIAL hit read "CRITICAL: mcr-1" in copied text while
@@ -1693,7 +1724,8 @@ def render_results(r):
         # the qualifier that tells the reader it is a truncated copy, not a
         # whole-gene call, was silently dropped on copy
         txt_lines.insert(2, "CRITICAL: "
-                      + ", ".join(sorted({(h.get("display") or h.get("gene", "")) for h in crit if isinstance(h, dict)})))
+                      + ", ".join(sorted({_text(h.get("display") or h.get("gene", ""))
+                        for h in crit if isinstance(h, dict)})))
     txt_lines.append("Generated by %s on %s" % (r.get("tool", "PathoShield"),
                                                 r.get("generated_human", r.get("generated", ""))))
     extras.append('<details class="ps-d"><summary>Copy-paste text summary</summary><div>'

@@ -4877,3 +4877,59 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert secs == "3.8s", secs
         html, _, secs = appmod._finish_screen({}, {"source": "x"}, 20.0, 0.0, 0.0, 0.0)
         assert secs == "20s", secs
+
+    def test_render_coerces_poisoned_report_leaves(self):
+        """flaw 545: the results renderer and the text export crashed when a
+        report leaf carried a non-string where a name belongs: the sorted
+        critical-name sets raised "unhashable type" on list/dict gene values,
+        the name joins raised "sequence item 0: expected str instance" on
+        None/number display and gene values, the species-table joins and the
+        by-class summary raised the same on non-string members, and a
+        genome size that was not a number crashed the stat pill's thousands
+        format. Leaves now coerce (None reads empty, everything else reads as
+        its str() form) and non-number stat fields read as their default."""
+        import copy
+        import os
+        import tempfile
+        import app as appmod
+
+        ROW = {"call": "detected", "gene": "geneX", "identity_pct": 95.5,
+               "coverage_pct": 88.0, "drug_class": "A", "display": "geneX",
+               "contig": "c1", "start": 10, "end": 12, "species_ref": "s",
+               "notes": "", "pmids": "PMID:1", "accession": "a", "allele": "x",
+               "mechanism": "m", "phenotype": "R", "codon_start": 1,
+               "codon_end": 2, "strand": "+"}
+        R = {"critical": [dict(ROW)], "detected": [dict(ROW)],
+             "partial": [dict(ROW)], "low_confidence": [dict(ROW)],
+             "mutations": [{"gene": "rpoB", "change": "S526L", "contig": "c1",
+                            "start": 10, "end": 12, "drug_class": "R",
+                            "phenotype": "R", "notes": ""}],
+             "species_tables": ["escherichia_coli"], "genome_bp": 4800000,
+             "contigs": 2, "thresholds": {"min_identity": 0.9,
+                                          "min_coverage": 0.9},
+             "seconds_alleles": 1.0, "seconds_point": 2.0, "seconds_db": 0.5,
+             "seconds_index": None, "db_cached": False,
+             "ambiguous_bases_pct": 0.1}
+        bad_vals = [None, 3, "ACGT", [], ["x"], {"a": 1}, True, 2.5, 1e18, (),
+                    1j, b"x", float("nan"), float("inf")]
+        for path in [("genome_bp",), ("species_tables", 0),
+                     ("critical", 0, "gene"), ("detected", 0, "gene"),
+                     ("partial", 0, "gene"), ("low_confidence", 0, "gene"),
+                     ("critical", 0, "display")]:
+            for v in bad_vals:
+                r = copy.deepcopy(R)
+                obj = r
+                for p in path[:-1]:
+                    obj = obj[p]
+                obj[path[-1]] = v
+                html = appmod.render_results(r)
+                assert isinstance(html, str) and len(html) > 100, (path, v)
+        r = copy.deepcopy(R)
+        assert "4,800,000 bp" in appmod.render_results(r)
+        p = os.path.join(tempfile.gettempdir(), "ps545.txt")
+        for v in bad_vals:
+            r = copy.deepcopy(R)
+            r["critical"][0]["gene"] = v
+            r["detected"][0]["gene"] = v
+            appmod._write_txt(r, {"source": "x"}, p)
+        assert os.path.exists(p)
