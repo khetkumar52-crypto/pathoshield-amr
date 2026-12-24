@@ -4161,6 +4161,37 @@ def test_allele_scan_reads_odd_allele_records_honestly():
         assert genes == baseline_genes
         assert pstats == baseline_pstats
 
+def test_write_csv_tolerates_odd_hit_groups():
+    """flaw 559: a hit or mutation group inside an otherwise accepted report
+    that is not a list of dicts (a string, None, a row that is not a dict,
+    a mutation row missing its gene) crashed the CSV export; the flaw 516
+    law reads the bad shape as skipped/empty and good rows still export."""
+    import app, tempfile, os
+    tmp = tempfile.mkdtemp()
+    out = os.path.join(tmp, "out.csv")
+    for label, report in [
+        ("missing gene", {"mutations": [{"change": "S83L"}]}),
+        ("row not dict", {"mutations": ["oops"]}),
+        ("muts None", {"mutations": None}),
+        ("muts str", {"mutations": "oops"}),
+        ("hit row not dict", {"detected": ["oops"]}),
+        ("hits str", {"detected": "oops"}),
+        ("hits None", {"detected": None}),
+    ]:
+        app._write_csv(report, {}, out)
+    good = {"detected": [{"gene": "gyrA", "allele": "gyrA_1", "accession": "CP073768.1",
+                          "identity_pct": 99.9, "coverage_pct": 100.0, "drug_class": "Quinolone",
+                          "phenotype": "Nalidixic acid", "mechanism": "point", "pmids": "11451702",
+                          "contig": "c1", "start": 1, "end": 100, "strand": "+", "notes": ""}],
+            "mutations": [{"gene": "gyrA", "change": "S83L", "codon_start": 83, "codon_end": 83,
+                           "drug_class": "Quinolone", "phenotype": "Nalidixic acid",
+                           "gene_ref": "gyrA_1_CP073768.1", "identity_pct": 99.9,
+                           "coverage_pct": 100.0, "pmids": "11451702", "contig": "c1",
+                           "start": 5, "end": 7, "strand": "+", "notes": ""}]}
+    app._write_csv(good, {}, out)
+    lines = open(out, encoding="utf-8-sig").read().splitlines()
+    assert len(lines) == 3 and lines[1].split(",")[1] == "gyrA"
+
 def test_read_gzip_capped_reads_non_int_cap_as_default():
     """flaw 558: a decompression cap that is not a positive int crashed the
     size check with a TypeError (None, str), and a tiny/negative cap would

@@ -514,12 +514,20 @@ def _write_csv(report, meta, path):
                 else:
                     out.append(str(c))
             return out
+        # flaw 559: a group that is not a list of dicts (a string, None, a
+        # hit row that is not a dict) crashed the export after the report
+        # itself was already accepted; the flaw 516 law reads the bad shape
+        # as empty/skipped, never invented data
+        def _rows(group):
+            return group if isinstance(group, (list, tuple)) else []
         for call, group in (("detected", report.get("detected", [])),
                             ("partial", report.get("partial", [])),
                             # the TXT summary points readers at the CSV for the
                             # low-confidence clusters, so the CSV must carry them
                             ("low-confidence", report.get("low_confidence", []))):
-            for h in group:
+            for h in _rows(group):
+                if not isinstance(h, dict):
+                    continue
                 row = [call, h.get("gene", ""), h.get("allele", ""), h.get("accession", ""),
                        h.get("identity_pct", ""), h.get("coverage_pct", ""),
                        h.get("drug_class", ""),
@@ -528,8 +536,10 @@ def _write_csv(report, meta, path):
                        h.get("notes", ""),
                        _crit_flag(h) if call in ("detected", "partial") else ""]
                 w.writerow(guarded(row))
-        for m in report.get("mutations", []):
-            row = ["point_mutation", m["gene"], m.get("change", ""),
+        for m in _rows(report.get("mutations", [])):
+            if not isinstance(m, dict):
+                continue
+            row = ["point_mutation", m.get("gene", ""), m.get("change", ""),
                    m.get("gene_ref", ""), m.get("identity_pct", ""),
                    m.get("coverage_pct", ""), m.get("drug_class", ""),
                    m.get("phenotype", ""), m.get("mechanism", ""), _csv_pmids(m.get("pmids", "")),
