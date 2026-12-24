@@ -4531,3 +4531,23 @@ def test_dedupe_loci_tolerates_bad_shapes():
         assert app.refdb_cache_has(["E. coli", "3"]) is False
         for bad in (None, 3, 2.5, "E. coli", True, {}, 1e18):
             assert app.refdb_cache_has(bad) is False
+
+    def test_filesystem_helpers_reject_non_string_paths(self):
+        """flaw 527: the filesystem-boundary helpers read a path that is not
+        a string as 'not there' (gzip reads as refused, a db root as never
+        complete, an extraction root as no payload, prune as a no-op)
+        instead of a raw TypeError from gzip.open or os."""
+        import app
+        for bad in (None, 3, 2.5, True, [], {}):
+            assert app._read_gzip_capped(bad, 1000) is None
+            assert app._db_complete_at(bad, "refdb") is False
+            assert app._locate_payload(bad, "refdb") == (None, "")
+            app._prune_report_files(bad, "pathoshield_report_")
+            app._prune_report_files("/tmp", bad)
+        import gzip, os, tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "t.fasta.gz")
+        with gzip.open(p, "wt") as fh:
+            fh.write(">s\nACGTACGT\n")
+        assert app._read_gzip_capped(p, 1000) == ">s\nACGTACGT\n"
+        assert app._read_gzip_capped(p, 2) is None

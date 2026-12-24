@@ -96,7 +96,9 @@ def _cite_html(text):
 def _db_complete_at(root, target):
     """A database folder is usable only with its manifest present (refdb) or at
     least one species table (pfdb); a bare empty directory must not count."""
-    if not os.path.isdir(root):
+    # flaw 527: a root that is not a string is not a directory and never
+    # counts as a complete database, instead of a TypeError from os.path
+    if not isinstance(root, str) or not os.path.isdir(root):
         return False
     if target == REFDB:
         if not os.path.isfile(os.path.join(root, "phenotypes.txt")):
@@ -119,6 +121,10 @@ def _locate_payload(tmp, target):
     usable subdirectory; note explains why nothing was chosen when none or
     several were. A wrapper archive that carries a README or LICENSE beside the
     payload folder used to fail validation on the stray-file count alone."""
+    # flaw 527: an extraction root that is not a string is not a directory,
+    # so no payload is found there, instead of a TypeError from os.listdir
+    if not isinstance(tmp, str):
+        return None, ""
     if _db_complete_at(tmp, target):
         return tmp, ""
     usable = [d for d in os.listdir(tmp)
@@ -240,6 +246,11 @@ def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     `keep` in the minutes between one user's screen finishing and their
     download click, and the old count-only prune deleted exactly that file:
     the run's own user pressed download onto a vanished file."""
+    # flaw 527: a directory or prefix that is not a string is not a
+    # report dir: pruning does nothing there, instead of a TypeError
+    if not isinstance(directory, str) or not isinstance(prefix, str):
+        return
+
     try:
         import time as _time
         now = _time.time()
@@ -262,7 +273,6 @@ def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
         return pruned
     except OSError:
         return 0
-
 def load_refdb(species):
     key = tuple(sorted(species))
     with _refdb_lock:
@@ -280,6 +290,11 @@ def _read_gzip_capped(path, cap_bytes):
     while a decompression bomb (highly repetitive FASTA) expands 100x+. The cap
     counts real decompressed BYTES: a text-mode read returns characters, and a
     multi-byte-encoded file slips ~4x past a character-counted cap."""
+    # flaw 527: a path that is not a string cannot be opened, so the
+    # archive reads as refused (None), the same answer read_upload already
+    # maps to a friendly message, instead of a raw TypeError
+    if not isinstance(path, str):
+        return None
     chunks, total = [], 0
     with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
         while True:
