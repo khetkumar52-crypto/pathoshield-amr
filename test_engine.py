@@ -4707,3 +4707,21 @@ def test_dedupe_loci_tolerates_bad_shapes():
             html, paths, secs = appmod._screen_source(
                 os.path.join("/tmp/pr_probe_537", "x.fasta"), ft, "salmonella")
             assert isinstance(html, str), (ft, type(html))
+
+    def test_shorten_and_pmid_links_read_odd_limits_as_defaults(self):
+        """flaw 538: _shorten with a limit that is not a whole number reads
+        as the default 140 (never a TypeError on the <=), and _pmid_links
+        with a cap that is not a whole number reads as the default 4 (never
+        a TypeError on the slice or the >); real limits still truncate."""
+        import importlib
+        appmod = importlib.import_module("app")
+        for lim in ("140", [], {}, None, 2.5, True, -3, 1e18):
+            t = appmod._shorten("A" * 200, lim)
+            assert t.endswith("\u2026") or len(t) <= 140, (lim, t)
+        assert appmod._shorten("A" * 200, 50) == "A" * 49 + "\u2026"
+        assert appmod._shorten("A" * 100) == "A" * 100
+        for cap in ("4", [], {}, None, 2.5, True, -1, 1e18):
+            r = appmod._pmid_links("19209951,24731071,18032414,17761843,17079681", cap)
+            assert isinstance(r, str), cap
+        assert appmod._pmid_links(
+            ["19209951", "24731071", "18032414", "17761843", "17079681"], 2).count("pubmed") == 2

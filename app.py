@@ -1094,6 +1094,11 @@ def _shorten(text, limit=140):
     is only whitespace collapses to empty."""
     if not isinstance(text, str):
         text = str(text) if text else ""
+    # flaw 538: a limit that is not a whole number has no sensible length to
+    # compare against, so it reads as the default 140, instead of a TypeError
+    # on the <=
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        limit = 140
     text = text.strip()
     if len(text) <= limit:
         return text
@@ -1114,6 +1119,10 @@ def _drug_chips(phenotype):
 def _pmid_links(pmids, cap=4):
     """PubMed links for a row; cap keeps table rows short, the rest live in the
     exports. Accepts the same shapes the CSV writer accepts."""
+    # flaw 538: a cap that is not a whole number keeps no rows short, so it
+    # reads as the default 4, instead of a TypeError on the slice or the >
+    if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
+        cap = 4
     if isinstance(pmids, (list, tuple)):      # same input shapes the CSV writer accepts
         pmids = "; ".join(str(x) for x in pmids)
     elif not isinstance(pmids, str):          # flaw 513: a non-string row field reads as its text
