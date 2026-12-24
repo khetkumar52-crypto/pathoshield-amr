@@ -4725,3 +4725,22 @@ def test_dedupe_loci_tolerates_bad_shapes():
             assert isinstance(r, str), cap
         assert appmod._pmid_links(
             ["19209951", "24731071", "18032414", "17761843", "17079681"], 2).count("pubmed") == 2
+
+    def test_pf_dirs_with_tables_reads_a_non_path_root_as_empty(self):
+        """flaw 539: a PointFinder database root that is not a path-like
+        value holds no species directories, so it reads as none found
+        (and _unused_pf_note returns the empty note), instead of a TypeError
+        from os.listdir or os.path.join; a real directory still lists its
+        .fsa-carrying species and a stray docs/ folder never counts."""
+        import importlib, os, tempfile
+        appmod = importlib.import_module("app")
+        for bad in (3, 2.5, [], {}, True, None):
+            assert appmod._pf_dirs_with_tables(bad) == []
+        assert appmod._pf_dirs_with_tables("/tmp/nonexistent_pathoshield") == []
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "klebsiella"))
+        os.makedirs(os.path.join(d, "docs"))
+        open(os.path.join(d, "klebsiella", "wt.fsa"), "w").write(">x\nACGT\n")
+        assert appmod._pf_dirs_with_tables(d) == ["klebsiella"]
+        assert appmod._unused_pf_note(5, 3) == ""
+        assert appmod._unused_pf_note(5, d) == ""

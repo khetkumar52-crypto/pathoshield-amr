@@ -647,6 +647,12 @@ def _pf_dirs_with_tables(root=PFDB):
     """Species directories in the bundled PointFinder database that carry at
     least one wild-type .fsa, whatever the curated species list offers. A
     stray folder like docs/ has no .fsa and never counts."""
+    # flaw 539: a root that is not a path-like value holds no species
+    # directories, so it reads as none found, instead of a TypeError from
+    # os.listdir or os.path.join; a species directory whose own listing
+    # fails (permissions) is skipped, not fatal
+    if not isinstance(root, (str, bytes, os.PathLike)):
+        return []
     try:
         names = os.listdir(root)
     except OSError:
@@ -654,7 +660,12 @@ def _pf_dirs_with_tables(root=PFDB):
     out = []
     for d in sorted(names):
         p = os.path.join(root, d)
-        if os.path.isdir(p) and any(f.endswith(".fsa") for f in os.listdir(p)):
+        try:
+            has_fsa = os.path.isdir(p) and any(
+                f.endswith(".fsa") for f in os.listdir(p))
+        except OSError:
+            continue
+        if has_fsa:
             out.append(d)
     return out
 
