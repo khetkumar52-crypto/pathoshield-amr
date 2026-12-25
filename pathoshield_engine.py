@@ -166,6 +166,25 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     return True
 
 
+def _dedupe_family_key(h):
+    # flaw 569-B: the same-family merge needs a USABLE family string. A row
+    # missing gene_family (or carrying junk there) read as "same family"
+    # against every other such row (None == None, 7 == 7), so two co-located
+    # DIFFERENT genes whose rows both lacked the field merged into one call
+    # and the second vanished - the exact loss the >=50% cross-family rule
+    # exists to prevent. Missing families fall back to the gene name, so a
+    # same-gene duplicate still merges; genes unknown or different fall
+    # through to the overlap rule. Returns None when neither is usable: that
+    # row asserts no family and merges with nothing.
+    fam = h.get("gene_family") if isinstance(h, dict) else None
+    if isinstance(fam, str) and fam:
+        return ("fam", fam)
+    gene = h.get("gene") if isinstance(h, dict) else None
+    if isinstance(gene, str) and gene:
+        return ("gene", gene)
+    return None
+
+
 def _dedupe_loci(hits):
     """Keep the best call per genomic locus. Same gene family merges on any
     overlap; different families must overlap >=50% of the shorter span
@@ -201,19 +220,35 @@ def _dedupe_loci(hits):
         # overlaps nothing and survives instead of crashing the overlap math
         h_contig = h.get("contig")
         h_s, h_e = h.get("start"), h.get("end")
-        h_fam = h.get("gene_family")
-        h_locus = isinstance(h_s, (int, float)) and isinstance(h_e, (int, float))
+        # flaw 569-B: a bool is an int to isinstance, so True read as
+        # coordinate 1 and False as 0; exclude it like every other locus
+        # reader (flaw 551's law). And an inverted span (start > end a
+        # damaged row carries) still names one stretch of bases: the overlap
+        # math reads it sorted, min..max, so a same-family duplicate is
+        # deduped instead of surviving as a second call.
+        h_num = (isinstance(h_s, (int, float)) and not isinstance(h_s, bool)
+                 and isinstance(h_e, (int, float)) and not isinstance(h_e, bool))
+        if h_num and h_s > h_e:
+            h_s, h_e = h_e, h_s
+        h_fam = _dedupe_family_key(h)
+        h_locus = h_num
         for k in kept:
             if k.get("contig") != h_contig:
                 continue
             k_s, k_e = k.get("start"), k.get("end")
-            if not h_locus or not (isinstance(k_s, (int, float)) and isinstance(k_e, (int, float))):
+            k_num = (isinstance(k_s, (int, float)) and not isinstance(k_s, bool)
+                     and isinstance(k_e, (int, float)) and not isinstance(k_e, bool))
+            if not h_locus or not k_num:
                 continue
+            if k_s > k_e:
+                k_s, k_e = k_e, k_s
             ov = min(h_e, k_e) - max(h_s, k_s)
             if ov <= 0:
                 continue
             shorter = min(h_e - h_s, k_e - k_s)
-            if h_fam == k.get("gene_family") or (shorter and ov >= 0.5 * shorter):
+            k_fam = _dedupe_family_key(k)
+            if ((h_fam is not None and h_fam == k_fam)
+                    or (shorter and ov >= 0.5 * shorter)):
                 shadowed = True   # an already-surviving call owns this locus
                 break
         if shadowed:

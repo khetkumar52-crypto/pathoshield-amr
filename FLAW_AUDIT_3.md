@@ -688,3 +688,26 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   under load: interrupted full run logged 201 PASS / 0 FAIL before the run
   window expired, final 19 tests + both new lane tests rerun clean in a chunk
   (19/19 PASS), exports suite RAN 87 PASS.
+
+## flaw 569-B [lane B] - _dedupe_loci merged two co-located DIFFERENT genes as "same family" when both rows lacked gene_family, and an inverted span read as no overlap (2026-12-25 ~5:50 PM PKT)
+- FOUND: (1) The same-family merge compared h_fam == k.get("gene_family") on
+  the raw values: two rows both MISSING the field merged as "same family"
+  (None == None), as did two rows carrying identical junk there (7 == 7). A
+  different-family overlap that the >=50% rule would reject (aac(6')-Ib at
+  [100,300] vs aph(2'')-Ia at [250,650]: ov 50 < 0.5*200) shadowed the second
+  call and it vanished from the report - the exact loss the cross-family rule
+  exists to prevent. Probe: real distinct families keep both; missing fields
+  kept 1. (2) The overlap arithmetic read a span with start > end (a damaged
+  row) raw: [60,50] against [0,100] computed ov = min(100,50) - max(0,60) =
+  -10, so a same-family duplicate SURVIVED as a second call. And a bool
+  start/end read as a coordinate (True == 1), against the flaw-551/528 law
+  every other locus reader already follows.
+- FIX: _dedupe_family_key(h) turns a row into a merge key - a usable family
+  string ("fam", fam), else a usable gene name ("gene", gene), else None
+  (merges with nothing). A same-gene duplicate still merges; distinct genes
+  fall through to the >=50% rule. Bool locus fields are excluded and an
+  inverted span is read sorted (min..max) on both sides.
+- VERIFY: probes above; the two new dedupe tests (committed with the other
+  lane's flaw 569 push via the shared workspace - noted, no rework) pass
+  alongside the pre-existing dedupe tests; suite RAN 223 (111+112 split
+  halves under load) ALL PASS, pyflakes clean on engine, app and tests.
