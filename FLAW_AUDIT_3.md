@@ -938,3 +938,20 @@ triple the flaw 555 shapes return. Real numeric-array queries are
 untouched (verified in the test).
 Test: test_lookup_scalar_query_reads_as_no_hits. Suite 231 ALL PASS;
 pyflakes clean.
+## flaw 577-B [POINTFINDER-WALK] _load_pointfinder crashed on a non-string species item at os.path.join
+### found (2026-12-25 ~3:00 PM PKT, lane B)
+Probed the reference-db build with junk inside pointfinder_species:
+ReferenceDB("refdb", "pfdb", pointfinder_species=["nonexistent_species",
+None, 7]) crashed the whole db build with TypeError "join() argument
+must be str, bytes, or os.PathLike object, not 'NoneType'". Flaw 535
+guards the CONTAINER, flaw 570-B fixed the walk reading the raw argument
+- but neither dropped a junk ITEM, and os.path.join refuses one. One
+junk species item inside an otherwise good list killed the build.
+### fixed
+Non-string items drop out of pf_species_requested right after the flaw
+535 normalization (the same law the flaw 574 cache key and the flaw 542
+container guard apply): a non-string names no species. The walk sees
+only strings; junk never leaks into pf_tables_missing either.
+Test: test_pointfinder_drops_non_string_species_items (junk items
+filtered, missing-but-string species still recorded, junk-only list
+reads as empty). Suite 231 ALL PASS; pyflakes clean.

@@ -793,6 +793,14 @@ class ReferenceDB:
         self.pf_species_requested = (list(species_list)
                                      if isinstance(species_list, (list, tuple, set, frozenset))
                                      else [])
+        # flaw 577: an item inside the list that is not a string (None, a
+        # number a caller passed) crashed the walk below at os.path.join with
+        # "join() argument must be str..." - one junk item killed the whole
+        # db build. A non-string names no species, so it drops out here the
+        # same way the flaw 574 cache key and the flaw 542 container guard
+        # drop junk before it.
+        self.pf_species_requested = [s for s in self.pf_species_requested
+                                     if isinstance(s, str)]
         self.pf_tables_missing = []
         self.pf_rows_skipped = 0
         self.pf_multi_record_genes = 0

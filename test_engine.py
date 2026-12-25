@@ -4976,3 +4976,19 @@ def test_lookup_scalar_query_reads_as_no_hits():
     # matches, but the call shape is intact and the arrays come back)
     k2, p2, c2 = gi.lookup([1, 2, 3])
     assert k2.size == 0 and p2.size == 0 and c2.size == 0
+
+def test_pointfinder_drops_non_string_species_items():
+    """flaw 577: _load_pointfinder walked the requested species list raw, so
+        one item that is not a string (None, a number a caller passed inside
+        the list) crashed the whole db build at os.path.join with "join()
+        argument must be str..." instead of reading as no species requested.
+        Non-string items drop out before the walk, like the flaw 574 cache
+        key and the flaw 542 container guard drop theirs."""
+    import pathoshield_engine as pe
+    db = pe.ReferenceDB("refdb", "pfdb", pointfinder_species=[
+        "nonexistent_species", None, 7, {"a": 1}, True])
+    assert db.pf_species_requested == ["nonexistent_species"]
+    assert db.pf_tables_missing == ["nonexistent_species"]
+    # the junk never leaked into the missing-tables record either
+    db2 = pe.ReferenceDB("refdb", "pfdb", pointfinder_species=[None, 7])
+    assert db2.pf_species_requested == [] and db2.pf_tables_missing == []
