@@ -4626,6 +4626,34 @@ def test_render_results_drops_non_dict_rows_instead_of_crashing():
     assert "blaTEM" in html
 
 
+def test_render_tables_missing_non_list_reads_as_none():
+    """flaw 589-B: the results page's tables_missing note read the stat with a
+    bare truthy `or []` guard at three sites, so a truthy NON-list (an int a
+    hand-edited report carried) passed the guard and crashed the whole page
+    with "'int' object is not iterable" from sorted(). Under the flaw 516 law
+    it is normalized once: a non-list reads as no missing tables, non-string
+    items are dropped, and a real list still renders its names."""
+    import app as appmod
+    base = {"detected": [], "partial": [], "low_confidence": [],
+            "mutations": [], "critical": [], "by_class": [],
+            "meta": {"db_line": "x", "thresholds": {}}}
+    for missing in [7, "x", {"a": 1}, [None, 7, "", "geneX"]]:
+        r = dict(base)
+        r.update({"point_stats": {"tables_missing": missing,
+                                  "wildtype_genes_loaded": 0}})
+        html = appmod.render_results(r)
+        assert isinstance(html, str) and html, f"empty html for {missing!r}"
+        if missing == 7:
+            assert "Point-mutation tables were missing" not in html
+    r = dict(base)
+    r.update({"point_stats": {"tables_missing": ["tblA", "tblB"],
+                              "wildtype_genes_loaded": 0,
+                              "genes_mapped": 0}})
+    html = appmod.render_results(r)
+    assert "Point-mutation tables were missing" in html
+    assert "tblA, tblB" in html
+
+
 def test_num_or_reads_bool_as_default():
     """flaw 564: _num_or turned a bool into int (True -> 1), so a True
     threshold rendered as 100% and a True count as 1, inventing values."""
@@ -4979,7 +5007,15 @@ def test_usable_mut_rows_container_shapes():
     assert pe._usable_mut_rows("xx") == []
     good = [{"codon": 5, "gene": "g"}, {"codon": "5", "gene": "g"},
             {"codon": 6}, "junk", None]
-    assert pe._usable_mut_rows(good) == [{"codon": 5, "gene": "g"}]
+    # flaw 578 (lane A) later made _usable_mut_rows return each surviving row
+    # with its metadata fields normalized to their empty shapes, so the
+    # surviving codon-5 row carries those keys beside codon and gene; the
+    # substance (codon 5, gene "g") is unchanged and the junk rows still drop.
+    rows = pe._usable_mut_rows(good)
+    assert len(rows) == 1, rows
+    assert rows[0]["codon"] == 5 and rows[0]["gene"] == "g"
+    assert rows[0]["acc"] == "" and rows[0]["phenotype"] == ""
+    assert rows[0]["res_nucs"] == [] and rows[0]["res_list"] == []
     assert pe._usable_mut_rows([]) == []
 
 def test_load_refdb_drops_non_string_species_items():

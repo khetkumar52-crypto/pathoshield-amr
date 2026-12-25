@@ -1452,6 +1452,16 @@ def render_results(r):
     _pstat = r.get("point_stats", {})
     if not isinstance(_pstat, dict):
         _pstat = {}
+    # flaw 589-B: a tables_missing value that is not a list (a truthy int or
+    # dict a consumer-supplied report carried) passed the bare truthy `or []`
+    # guard at three sites below and crashed the whole results page with
+    # "'int' object is not iterable" from sorted(), after the exports had
+    # already landed. It is normalized once, here, under the flaw 516 law:
+    # a non-list reads as no missing tables and non-string items are dropped.
+    _pst_missing = _pstat.get("tables_missing") or []
+    _pst_missing = ([_text(t) for t in _pst_missing
+                     if isinstance(t, str) and t]
+                    if isinstance(_pst_missing, (list, tuple, set)) else [])
     crit_genes = {_text(h.get("gene", "")) for h in crit}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
@@ -1706,8 +1716,8 @@ def render_results(r):
         mut_tbl = f'<p class="ps-note">{_esc(r.get("point_mode_note", ""))}</p>'
     elif _pstat and (_num_or(_pstat.get("wildtype_genes_loaded"), 0) > 0
                                    or _num_or(r.get("mapped_genes"), 0) > 0
-                                   or (_pstat.get("tables_missing") or [])):
-        if ((_pstat.get("tables_missing") or [])
+                                   or _pst_missing):
+        if (_pst_missing
                 and _num_or(_pstat.get("wildtype_genes_loaded"), 0) == 0
                 and _num_or(_pstat.get("genes_mapped"), 0) == 0):
             # the scan ran but its species tables are missing from the bundle:
@@ -1741,7 +1751,7 @@ def render_results(r):
                    'run: either no species table applies to this selection, or the bundled '
                    'tables loaded nothing. The run details below name what was requested and '
                    'loaded.</p>')
-    pst_missing = (_pstat.get("tables_missing") or [])
+    pst_missing = _pst_missing
     if pst_missing:
         mut_tbl += ('<p class="ps-note">Point-mutation tables were missing from the bundled '
                     'database for: <b>' + _esc(", ".join(sorted(pst_missing))) + '</b>. '

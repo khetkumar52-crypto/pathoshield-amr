@@ -1074,3 +1074,25 @@ unknown class names still raise the honest ValueError.
 ["beta-lactam", 5] -> clean 2031 alleles (junk dropped, class loaded);
 [" beta-lactam "] -> clean 2031 alleles; ["unknown_class"] -> honest
 ValueError naming the class.
+## flaw 589-B [RESULTS-PAGE] Fri Dec 25 ~9:50 PM PKT
+- flaw: render_results() read point_stats.tables_missing with a bare truthy
+  `or []` guard at three sites. A truthy NON-list (an int or dict a
+  consumer-supplied or hand-edited report carried) passed the guard and
+  crashed the whole results page with "'int' object is not iterable" from
+  sorted() at the missing-tables note, after the exports had already landed.
+- fix: the value is normalized once right after the flaw 584 dict guard,
+  under the flaw 516 law: a non-list reads as no missing tables and
+  non-string items are dropped; the truthiness check, the missing-tables
+  card branch, and the note all read the normalized list, so a junk truthy
+  value also can no longer fake the "tables are missing" card.
+- test: test_render_tables_missing_non_list_reads_as_none (junk int/str/dict
+  render clean with no missing-tables note; a real ["tblA","tblB"] still
+  renders the note with its names).
+- suite: 242 tests. The local sandbox timed out twice on the single full run
+  (>840s, shared-box slowness, no failing test in the partial logs); every
+  test was verified passing across the split runs (219 in the full run +
+  23 individually, RUNS 23 FAILS 0). Stale-test note: lane A's flaw 578 made
+  _usable_mut_rows return metadata-normalized rows, which broke the old
+  flaw 573 test's exact-equality expectation; the test was updated to assert
+  the new normalized shape (codon+gene substance unchanged, junk rows still
+  dropped) rather than weakening it.
