@@ -840,3 +840,40 @@ read as [], good rows still load, bad rows still drop). Pyflakes clean.
   None semantics unchanged. +1 regression test
   test_as_progress_reads_a_noncallable_as_no_progress; suites: test_engine
   231/231 PASS (two chunks, 115+116), test_exports 87/87 PASS.
+
+## flaw 573 [lane A] - a non-string source_name carried its raw shape into the JSON report (2026-12-25 ~2:15 PM PKT)
+
+- FLAW: the report's source label is a text field everywhere a reader meets
+  it (the CSV/TXT cells, the results page), but run_screen's report built
+  `"source": source_name or "pasted sequence"`, so a truthy NON-STRING
+  source_name (a dict, a list, a number, a bool) carried its raw shape into
+  the machine-readable JSON report, where every other report field is a
+  string. A consumer reading report["source"] as text met {'a': 1}.
+- FIX: the flaw 467 law: a non-string value a consumer supplied reads as its
+  text form (str()); a falsy one (None, "", 0, an empty collection) keeps
+  the "pasted sequence" default. The label keeps whatever information the
+  consumer put in it, honestly spelled as text.
+- VERIFY: probe over 9 shapes ({'a': 1}, ["weird"], 12345, True, 0.5, None,
+  "", 0, []): every JSON report now carries a string source (the first five
+  as their text forms, the falsy four as "pasted sequence"); +1 regression
+  test test_run_screen_reads_a_nonstring_source_as_text; suites: test_engine
+  234/234 PASS (two chunks, 118+116; defs count includes the parallel lane's
+  in-flight test additions), test_exports 87/87 PASS.
+## flaw 574-B [REFDB-CACHE-KEY] load_refdb sorted raw species items into its cache key
+### found (2026-12-25 ~2:05 PM PKT, lane B)
+Flaw 542 guarded the species CONTAINER (a non-list/tuple/set species reads
+as an empty request) but sorted the items raw: `tuple(sorted(species))`
+crashed with "'<' not supported between instances of 'NoneType' and 'str'"
+when one item inside the list was not a string (None, a number, a dict an
+API caller passed). One junk item killed the whole db build. Probed:
+sorted(["a", None]) and sorted(["a", {"b": 2}]) both raise; sorted([{"a":
+1}]) alone survives only because a single item never compares.
+### fixed
+Non-string items drop out of the species list before the sort - a
+non-string names no species, exactly the way the point-scan plan drops
+them when it filters against the supported species table. Cache key,
+lock, and single-live-db semantics untouched.
+Test: test_load_refdb_drops_non_string_species_items (junk items inside
+the list all build the db, None species still reads as empty; the caller's
+cache is saved and restored so the shared suite stays deterministic).
+Suite 230 split-runs ALL PASS; pyflakes clean.

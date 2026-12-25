@@ -338,6 +338,13 @@ def load_refdb(species):
     # the cache keys the empty tuple instead of a TypeError from sorted()
     if not isinstance(species, (list, tuple, set, frozenset)):
         species = []
+    # flaw 574: an ITEM inside the species list that is not a string (None,
+    # a number, a dict an API caller passed) crashed the cache key with
+    # "'<' not supported between instances..." from sorted(), killing the
+    # db build instead of reading as no species requested. A non-string
+    # names no species, so it drops out here, the same way the point-scan
+    # plan drops it when it filters against the supported table.
+    species = [s for s in species if isinstance(s, str)]
     key = tuple(sorted(species))
     with _refdb_lock:
         if key not in _refdb_cache:
@@ -1040,7 +1047,16 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         "tool": f"PathoShield {PATHOSHIELD_VERSION}",
         "generated": gen_dt.isoformat(timespec="seconds"),
         "generated_human": gen_dt.strftime("%a %b %d, %Y %H:%M UTC"),
-        "source": source_name or "pasted sequence",
+        # flaw 573: the source label is a text field everywhere a reader
+        # meets it (the CSV/TXT cells, the results page), but this line let a
+        # truthy NON-STRING source_name (a dict, a list, a number) carry its
+        # raw shape into the machine-readable JSON report, where every other
+        # report field is a string. The flaw 467 law: a non-string value a
+        # consumer supplied reads as its text form; a falsy one (None, "", 0,
+        # an empty collection) keeps the "pasted sequence" default.
+        "source": (source_name if isinstance(source_name, str)
+                   else ("" if not source_name else str(source_name)))
+        or "pasted sequence",
         "genome_bp": total_bp, "contigs": len(contigs),
         # capped: a fragmented assembly can carry tens of thousands of contigs
         # and the JSON report must not bloat with their lengths

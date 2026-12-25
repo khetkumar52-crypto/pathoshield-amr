@@ -4798,6 +4798,31 @@ def test_as_progress_reads_a_noncallable_as_no_progress():
     assert isinstance(res, tuple) and len(res) == 3
 
 
+def test_run_screen_reads_a_nonstring_source_as_text():
+    """flaw 573: the report's source label is a text field everywhere a
+    reader meets it, but a truthy NON-STRING source_name (a dict, a list, a
+    number) carried its raw shape into the machine-readable JSON report
+    uncoerced, where every other report field is a string. The flaw 467 law:
+    a non-string value a consumer supplied reads as its text form; a falsy
+    one (None, "", 0, an empty collection) keeps the "pasted sequence"
+    default."""
+    import app as appmod, json as _json, random as _random
+    _random.seed(573)
+    seq = "".join(_random.choice("ACGT") for _ in range(2400))
+    fasta = ">probe\n" + "\n".join(seq[i:i+70] for i in range(0, len(seq), 70)) + "\n"
+    seen = []
+    for src in ({"a": 1}, ["weird"], 12345, True, 0.5, None, "", 0, []):
+        _html, paths, _secs = appmod.run_screen(fasta, "escherichia_coli", source_name=src)
+        rep = None
+        for p in paths or []:
+            if p.endswith(".json"):
+                rep = _json.load(open(p))
+        assert isinstance(rep, dict) and isinstance(rep.get("source"), str), (src, rep.get("source"))
+        seen.append(rep["source"])
+    assert seen[:5] == ["{'a': 1}", "['weird']", "12345", "True", "0.5"], seen[:5]
+    assert seen[5:] == ["pasted sequence"] * 4, seen[5:]
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
@@ -4877,3 +4902,25 @@ def test_usable_mut_rows_container_shapes():
             {"codon": 6}, "junk", None]
     assert pe._usable_mut_rows(good) == [{"codon": 5, "gene": "g"}]
     assert pe._usable_mut_rows([]) == []
+
+def test_load_refdb_drops_non_string_species_items():
+    """flaw 574: load_refdb sorted the raw species list into its cache key,
+        so one item that is not a string (None, a number, a dict an API
+        caller passed inside the list) crashed the db build with "'<' not
+        supported between instances..." instead of reading as no species
+        requested. Non-string items drop out before the sort, the same way
+        the point-scan plan drops them when filtering supported species."""
+    import app
+    import pathoshield_engine as pe
+    with app._refdb_lock:
+        saved = dict(app._refdb_cache)
+    try:
+        for bad_item in (None, 7, {"a": 1}, 2.5, True):
+            db = app.load_refdb(["escherichia_coli", bad_item])
+            assert isinstance(db, pe.ReferenceDB), bad_item
+        db = app.load_refdb(None)
+        assert isinstance(db, pe.ReferenceDB)
+    finally:
+        with app._refdb_lock:
+            app._refdb_cache.clear()
+            app._refdb_cache.update(saved)
