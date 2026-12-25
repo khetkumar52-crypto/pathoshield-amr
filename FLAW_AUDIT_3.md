@@ -909,3 +909,18 @@ interpret()'s critical display line reads m.get("gene", "?") with the
 same fallback the genes sort uses (flaw 510) instead of indexing the key
 raw; no gene reads as "?", a non-string gene renders its text form, a
 real gene is untouched.
+
+## flaw 575 [lane A] interpret: crit_muts display indexes m["gene"] directly and a row with no gene key is a KeyError
+**Class:** readout crash on a missing dict key.
+**Probe:** `interpret([], [{"phenotype": "Meropenem", "notes": ""}])` - a mutation row with no
+`gene` field still earns its critical badge (both `is_critical` and
+`phenotype_names_carbapenem` read via `.get`), and then the display line
+`m["display"] = f'{m["gene"]} {m.get("change", "")}'` raised `KeyError 'gene'`, killing the
+whole bucketing step. A consumer-built row (flaw 504 boundary) with a phenotype but no gene
+is exactly the shape this boundary accepts.
+**Fix:** the display reads via `.get("gene", "?")`, matching every other gene access in
+interpret (the by_class genes sort reads "?" per flaw 510; the partials loop already used
+`.get` with "?"). Non-string gene keeps the f-string's own text coercion, verified
+unchanged: dict gene -> `"{'junk': 1} "`, real gene -> `"blaKPC G56D"`, no gene -> `"? "`.
+**Test:** `test_interpret_critical_display_reads_a_missing_gene_key` (all three shapes).
+**Status:** patched, 236/236 test_engine + 87/87 exports PASS.
