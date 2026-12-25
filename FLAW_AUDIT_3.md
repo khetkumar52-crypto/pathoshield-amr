@@ -605,3 +605,25 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   all read False instead of crashing, case-match unchanged); +1 regression test
   test_required_gate_folds_casing_and_tolerates_bad_fired_rows; suite RAN 216 ALL PASS, exports
   RAN 87 PASS, benchmark 18/18 matched 0 missed 0 extra wall 142s (no result shift).
+
+## flaw 566-B [lane B] - the benchmark's regression harness crashed on odd previous-results rows instead of comparing honestly (2026-12-25 ~4:50 PM PKT)
+- FOUND: three crash shapes + one invented regression, all reachable from a hand-edited or
+  corrupt-but-valid benchmark_results.json (the file load_previous reads):
+  * a row whose "key" is a list or dict crashed the dict build with
+    TypeError('unhashable type') and killed the whole benchmark BEFORE it started (the only
+    try clauses there are JSONDecodeError and OSError);
+  * name_set_changed raised TypeError iterating a previous matched/missed/extra that was None
+    or another non-list (main's guard checked only "matched" in old, and "matched": None
+    passes that);
+  * mutation_set_changed raised the same TypeError on a non-list side;
+  * the partials/point_tables_missing compare flagged a FAKE regression ("None -> 0")
+    out of a garbage count, inventing a regression line from a broken file.
+- FIX: a row key that is not a str reads as no record this harness wrote (row skipped);
+  a field that is not a list on either side reads as no usable set for that comparison
+  (skipped, not crashed, matching the flaw 516 law); a count that is not a real int (bool
+  excluded, flaw 545's law) skips the count compare instead of inventing "None -> 0".
+- VERIFY: probe (unhashable/junk/nested-key rows skipped, real row kept; None/str/int sides
+  read False; real set change still True; all-garbage old row flags nothing invented, real
+  regression still fires); +1 regression test
+  test_benchmark_regression_reads_odd_previous_rows_honestly (first benchmark.py coverage);
+  suite RAN 217 ALL PASS.

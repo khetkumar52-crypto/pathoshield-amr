@@ -37,6 +37,9 @@ def mutation_set_changed(old, new):
     """True when this run's point mutations differ from the previous run's:
     a count drop, a count jump, or any swapped (gene, change) pair is a
     behavior change worth flagging, not just a loss."""
+    # flaw 566-B: a side that is not a list read as no usable mutation set
+    if not isinstance(old, list) or not isinstance(new, list):
+        return False
     def norm(ms):
         return sorted(tuple(m) for m in ms
                       if isinstance(m, (list, tuple)) and len(m) == 2)
@@ -48,9 +51,15 @@ def name_set_changed(old, entry, field):
     just as much as a drop, and the old count-only checks could never see it.
     matched/missed hold truth-gene names, extra holds detected families; either
     way a sorted comparison is the honest check."""
+    # flaw 566-B: a side whose field is not a list (None, a string, a number
+    # a hand-edited previous file carries) crashed norm() with a TypeError
+    # instead of reading as no usable set for that field
+    ov, ev = old.get(field), entry.get(field)
+    if not isinstance(ov, list) or not isinstance(ev, list):
+        return False   # no honest set on one side: nothing to compare
     def norm(xs):
         return sorted(x for x in xs if isinstance(x, str))
-    return norm(old.get(field, [])) != norm(entry.get(field, []))
+    return norm(ov) != norm(ev)
 
 
 def check_truth_shape():
@@ -91,7 +100,12 @@ def load_previous():
             prev = json.load(fh)
         rows = prev.get("results") if isinstance(prev, dict) else prev
         if isinstance(rows, list):
-            return {r["key"]: r for r in rows if isinstance(r, dict) and "key" in r}
+            # flaw 566-B: a row whose key is not a hashable scalar (a list, a
+            # dict) crashed the dict build with "unhashable type" and killed the
+            # whole benchmark before it started; a non-string key names no
+            # record this harness wrote, so the row reads as no previous run
+            return {r["key"]: r for r in rows
+                    if isinstance(r, dict) and isinstance(r.get("key"), str)}
     except json.JSONDecodeError:
         # a corrupt previous file must not look identical to "no previous run":
         # the cross-release comparison would silently disappear
@@ -166,8 +180,15 @@ def regression_worse(old, entry):
             worse.append("%s set changed %s -> %s"
                          % (field, old.get(field, []), entry.get(field, [])))
     for field in ("partials", "point_tables_missing"):
-        if field in old and field in entry and old[field] != entry[field]:
-            worse.append("%s count changed %s -> %s" % (field, old[field], entry[field]))
+        # flaw 566-B: a previous count that is not a real number (None, a
+        # string, a bool the flaw 545 law rejects) carries no honest count to
+        # compare, so the field is skipped instead of inventing a regression
+        # like "None -> 0" out of a broken file
+        ov, ev = old.get(field), entry.get(field)
+        if (isinstance(ov, int) and not isinstance(ov, bool)
+                and isinstance(ev, int) and not isinstance(ev, bool)
+                and ov != ev):
+            worse.append("%s count changed %s -> %s" % (field, ov, ev))
     return worse
 
 def final_exit(regressed, errored):

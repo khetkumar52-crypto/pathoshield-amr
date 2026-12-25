@@ -3284,6 +3284,55 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     assert 'blaOXA-51' not in crit, crit
     assert 'blaSME-1' in crit, crit
 
+def test_benchmark_regression_reads_odd_previous_rows_honestly():
+    """flaw 566-B: the regression harness crashed on odd previous-results
+    rows instead of reading them honestly: load_previous raised
+    TypeError('unhashable type') when a row's key was a list or dict (killing
+    the whole benchmark before it started), name_set_changed raised TypeError
+    when a previous matched/missed/extra was None or another non-list, and
+    mutation_set_changed raised the same on a non-list side; the
+    partials/point_tables_missing compare flagged a fake regression
+    ("None -> 0") out of a broken count."""
+    import benchmark as bm
+    import json as _json
+    import os as _os
+    import tempfile as _tempfile
+    # load_previous: unhashable and non-string row keys are skipped, real rows kept
+    with _tempfile.TemporaryDirectory() as td:
+        cwd = _os.getcwd()
+        try:
+            _os.chdir(td)
+            with open("benchmark_results.json", "w", encoding="utf-8") as fh:
+                _json.dump({"results": [
+                    {"key": ["unhashable"], "matched": []},
+                    "junk-row",
+                    {"key": {"nested": 1}, "matched": []},
+                    {"matched": []},
+                    {"key": "real", "matched": ["vanA"], "mutations": []},
+                ]}, fh)
+            prev = bm.load_previous()
+        finally:
+            _os.chdir(cwd)
+    assert prev == {"real": {"key": "real", "matched": ["vanA"], "mutations": []}}, prev
+    # name_set_changed: a None / non-list side reads as no usable set, not a crash
+    assert bm.name_set_changed({"matched": None}, {"matched": ["vanA"]}, "matched") is False
+    assert bm.name_set_changed({"matched": "vanA"}, {"matched": ["vanA"]}, "matched") is False
+    assert bm.name_set_changed({"matched": 7}, {"matched": ["vanA"]}, "matched") is False
+    assert bm.name_set_changed({"matched": ["vanA"]}, {"matched": ["vanH"]}, "matched") is True
+    # mutation_set_changed: a non-list side reads as no usable set, not a crash
+    assert bm.mutation_set_changed(None, [("gyrA", "S83L")]) is False
+    assert bm.mutation_set_changed([("gyrA", "S83L")], "junk") is False
+    assert bm.mutation_set_changed([("gyrA", "S83L")], []) is True
+    # regression_worse: an all-garbage previous row flags nothing invented
+    entry = {"matched": ["vanA"], "mutations": [], "partials": 0, "point_tables_missing": 0}
+    assert bm.regression_worse(
+        {"matched": None, "missed": "x", "extra": 3, "mutations": None,
+         "partials": None, "point_tables_missing": True}, entry) == []
+    # and the real regression still fires
+    assert bm.regression_worse({"matched": ["vanA"], "mutations": [], "partials": 0},
+                               {"matched": [], "mutations": [], "partials": 1})
+
+
 def test_required_gate_folds_casing_and_tolerates_bad_fired_rows():
     """flaw 565-B: the companion gate reads a fired entry that is not a
         (gene, change) pair as no companion instead of an unpack ValueError
