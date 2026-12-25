@@ -809,10 +809,18 @@ def _point_scan_plan(species_choice):
     """
     if isinstance(species_choice, str) and species_choice in PF_SPECIES:
         return [species_choice], "one", ""
-    if species_choice:
-        return [], "skipped", (f"the organism choice {species_choice!r} matched no supported "
-                               "PointFinder species, so the point-mutation scan was skipped")
-    return list(PF_SPECIES), "all", ""
+    # flaw 569: truthiness made the branches disagree about what an
+    # unrecognized choice is. A non-empty bad value (a list [1], a float 3.5)
+    # took the honest "skipped" path, but a falsy non-string one (0, False,
+    # [], {}, set()) fell through to "all tables" - the slowest scan the app
+    # offers - even though it is exactly as unrecognized. Only the values that
+    # actually mean "no species picked" take the all-tables path now: the
+    # dropdown's own "" sentinel and None; every other shape degrades the same
+    # way the docstring already promises.
+    if species_choice is None or species_choice == "":
+        return list(PF_SPECIES), "all", ""
+    return [], "skipped", (f"the organism choice {species_choice!r} matched no supported "
+                           "PointFinder species, so the point-mutation scan was skipped")
 
 
 def run_screen(fasta_text, species_choice, source_name=None, progress=None):

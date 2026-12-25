@@ -666,3 +666,25 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   'gyrA_1_S83L' (('gyrA','gyrA','S83L')); None/123/'   ' -> ('','',''), no crash;
   +2 regression tests (first parse_allele_name non-string/whitespace coverage);
   suite RAN 220 (110+110 split halves under load) ALL PASS, pyflakes clean.
+
+## flaw 569 [lane A] - _point_scan_plan's truthiness split made a falsy non-string choice take the all-tables path (2026-12-25 ~12:35 PM PKT)
+
+- FLAW: the branch order in _point_scan_plan was `str in PF_SPECIES -> one`,
+  `truthy -> skipped/unrecognized`, `fallback -> all tables`. A non-empty bad
+  value (list [1], float 3.5) took the honest skipped path, but a falsy
+  non-string one (0, False, [], {}, set()) fell through to "all tables" - the
+  slowest scan the app offers, several times over - even though it is exactly
+  as unrecognized. An API caller sending species_choice=[] or 0 paid the full
+  multi-table point scan for a value nobody chose; the docstring's own promise
+  ("a bad TYPE must degrade the same way") already said skipped.
+- FIX: only the values that actually mean "no species picked" keep the
+  all-tables path now: the dropdown's own "" sentinel (the UI's All-species
+  value) and None. Every other shape returns the skipped plan with the same
+  "matched no supported" note, so all unrecognized values degrade one way.
+- VERIFY: probe (0/False/[]/{}/set() -> skipped, 0 species, honest note; "" and
+  None -> all, all 10 offered species; escherichia_coli -> one; [1]/3.5 ->
+  skipped unchanged); +1 regression test
+  test_point_scan_plan_reads_falsy_non_strings_as_unrecognized; suite evidence
+  under load: interrupted full run logged 201 PASS / 0 FAIL before the run
+  window expired, final 19 tests + both new lane tests rerun clean in a chunk
+  (19/19 PASS), exports suite RAN 87 PASS.

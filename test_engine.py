@@ -3378,6 +3378,39 @@ def test_benchmark_regression_reads_odd_previous_rows_honestly():
                                {"matched": [], "mutations": [], "partials": 1})
 
 
+def test_dedupe_loci_missing_family_does_not_merge_distinct_genes():
+    """flaw 569-B: two co-located DIFFERENT genes whose rows both lack
+    gene_family merged as "same family" (None == None) and the second call
+    vanished, the exact loss the >=50% cross-family rule exists to prevent.
+    Missing families fall back to the gene name: a same-gene duplicate still
+    merges, distinct genes fall through to the overlap rule and both
+    survive."""
+    a = {"gene": "aac(6')-Ib", "contig": "c", "start": 100, "end": 300,
+         "identity_pct": 99.0, "coverage_pct": 99.0, "call": "detected"}
+    b = {"gene": "aph(2'')-Ia", "contig": "c", "start": 250, "end": 650,
+         "identity_pct": 99.0, "coverage_pct": 99.0, "call": "detected"}
+    kept, n = _dedupe_loci([a, b])
+    assert len(kept) == 2 and n == 0
+    kept2, n2 = _dedupe_loci([a, {"gene": "aac(6')-Ib", "contig": "c",
+                                  "start": 150, "end": 200,
+                                  "identity_pct": 98.0,
+                                  "coverage_pct": 99.0, "call": "detected"}])
+    assert len(kept2) == 1 and n2 == 1
+
+
+def test_dedupe_loci_reads_inverted_span_sorted():
+    """flaw 569-B: an inverted span (start > end, a damaged row) still names
+    one stretch of bases; the old raw arithmetic read [60,50] as no overlap
+    with [0,100], so a same-family duplicate survived as a second call. The
+    overlap math reads the span sorted, min..max."""
+    a = {"gene_family": "vanA", "contig": "c", "start": 0, "end": 100,
+         "identity_pct": 99.0, "coverage_pct": 99.0, "call": "detected"}
+    inv = {"gene_family": "vanA", "contig": "c", "start": 60, "end": 50,
+           "identity_pct": 97.0, "coverage_pct": 99.0, "call": "detected"}
+    kept, n = _dedupe_loci([a, inv])
+    assert len(kept) == 1 and n == 1
+
+
 def test_parse_allele_name_reads_non_string_header_as_no_name():
     """flaw 568-B: a header that is not a string (None from a consumer that
     read an empty row, a number) crashed with a raw AttributeError on .split;
@@ -4549,6 +4582,27 @@ def test_read_fasta_rejects_non_path_and_non_dict_notes():
     n = {}
     pe.read_fasta(">c\nAC-GT", False, n)
     assert n["gap_chars_removed"] == 1
+
+
+def test_point_scan_plan_reads_falsy_non_strings_as_unrecognized():
+    """flaw 569: _point_scan_plan used bare truthiness to split its branches,
+    so a falsy non-string choice (0, False, [], {}, set()) fell through to the
+    all-tables path even though it is exactly as unrecognized as [1] or 3.5,
+    which took the honest skipped path - the slowest scan offered for a value
+    nobody chose. Only the values that actually mean "no species picked" (the
+    dropdown's "" sentinel and None) take all tables now; every other shape
+    degrades the same way the docstring already promises."""
+    import app as appmod
+    for v in (0, False, [], {}, set(), [1], 3.5):
+        plan = appmod._point_scan_plan(v)
+        assert plan[1] == "skipped", (v, plan)
+        assert plan[0] == [], (v, plan)
+        assert "matched no supported" in plan[2], (v, plan)
+    for v in ("", None):
+        plan = appmod._point_scan_plan(v)
+        assert plan[1] == "all" and len(plan[0]) == len(appmod.PF_SPECIES), (v, plan)
+    plan = appmod._point_scan_plan("escherichia_coli")
+    assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
 
 
 if __name__ == '__main__':
