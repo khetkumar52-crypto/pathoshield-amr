@@ -1361,7 +1361,7 @@ def _drug_chips(phenotype):
     """Phenotype strings are comma-separated drug lists from the database.
     flaw 513: a non-string row field reads as its text, like every other
     field, instead of crashing the row render."""
-    if isinstance(phenotype, (list, tuple)):
+    if isinstance(phenotype, (list, tuple, dict, set, frozenset)):
         # flaw 576: a LIST phenotype must read as one chip per item, not as
         # its str() text split on commas - str(["a", {"b": 1}]) is
         # "['a', {'b': 1}]", and splitting THAT on "," produced two broken
@@ -1370,6 +1370,12 @@ def _drug_chips(phenotype):
         # list PMIDs with "; " before its own regex. Items read as their text
         # (a falsy item drops out); a non-string non-list value keeps the
         # flaw 513 read of one chip with its text.
+        # flaw 590: the 576 law covered only list/tuple, so a multi-item DICT
+        # (str() carries commas: "{'Aminoglycosides': 1, 'Astromicin': 2}")
+        # and a SET/FROZENSET still rendered the same bracket-fragment chips;
+        # the 576 test's dict pin covered only a single-item dict with no
+        # comma. Now every collection reads one chip per item (iterating a
+        # dict yields its keys, a set its elements).
         phenotype = ", ".join(str(x) for x in phenotype if x)
     elif not isinstance(phenotype, str):
         phenotype = str(phenotype) if phenotype else ""
@@ -1383,7 +1389,10 @@ def _pmid_links(pmids, cap=4):
     # reads as the default 4, instead of a TypeError on the slice or the >
     if not isinstance(cap, int) or isinstance(cap, bool) or cap < 0:
         cap = 4
-    if isinstance(pmids, (list, tuple)):      # same input shapes the CSV writer accepts
+    if isinstance(pmids, (list, tuple, dict, set, frozenset)):
+        # same input shapes the CSV writer accepts; flaw 590 extends the join
+        # to dicts/sets/frozensets (a dict yields its keys) so no str() brace
+        # text rides into the provenance parse
         pmids = "; ".join(str(x) for x in pmids)
     elif not isinstance(pmids, str):          # flaw 513: a non-string row field reads as its text
         pmids = str(pmids) if pmids else ""

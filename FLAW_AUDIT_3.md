@@ -1155,7 +1155,11 @@ regression asserts + a `_pmid_links` dict case. Verify with the focused
 drug-chips battery + exports suite, then commit ONLY app.py + test_engine.py +
 this audit file (lane-B's tree edits respected, never git add -A).
 
-**status:** QUEUED, patch not yet applied (shared-file lock).
+**status:** LANDED (segment 24, Fri Dec 25 11:27 PM PKT, after lane-B committed 680ad94 and
+the app.py/test_engine.py locks freed): _drug_chips collection read extended to
+(list, tuple, dict, set, frozenset), _pmid_links list branch same, 576 test dict pin
+updated + multi-item dict/list-nested/set/frozenset + _pmid_links dict asserts added.
+Focused battery 7/7 OK, both affected test functions PASS, exports 87/87 PASS.
 ## flaw 591-B [render+writer] crash on two report-leaf shapes (fixed Fri Dec 25 ~11:00 PM PKT)
 Flaw: the fuzz pass that mutated 222 top-level report keys with JUNK=(7,None,{"a":1},[7],"x",True) through render_results+_write_csv+_write_txt found TWO crash sites outside render's own row guard (flaw 584).
 Site 1: `_write_txt` iterated the report's "critical" list directly; a critical that is an int/bool (7/True) raised TypeError: 'int'/'bool' object is not iterable -> 500 on the report view. Patched: _write_txt reads the critical bucket through the same safe row normalization the other buckets use; a non-list critical renders as no markers.

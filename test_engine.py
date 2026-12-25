@@ -4930,7 +4930,9 @@ def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
     "{'b': 1}]") with bracket and quote fragments rendered as drug names. The
     list now joins its items (each read as text, falsy items dropped) before
     the split - one chip per item - the same law _pmid_links applies to list
-    PMIDs. Strings, dicts and None are unchanged."""
+    PMIDs. Strings and None are unchanged; flaw 590 extended the law
+    to dicts, sets and frozensets (one chip per item, a dict yields
+    its keys)."""
     import app
     assert app._drug_chips(["a", {"b": 1}]) == (
         '<span class="ps-drug">a</span>'
@@ -4941,8 +4943,28 @@ def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
     assert app._drug_chips("Ampicillin, Ciprofloxacin") == (
         '<span class="ps-drug">Ampicillin</span>'
         '<span class="ps-drug">Ciprofloxacin</span>')
+    # flaw 590: the 576 pin here covered only a single-item dict (no comma in
+    # its str()), so multi-item dicts and sets still rendered bracket-fragment
+    # chips; every collection now reads one chip per item
     assert app._drug_chips({"x": "y"}) == (
-        '<span class="ps-drug">{&#x27;x&#x27;: &#x27;y&#x27;}</span>')
+        '<span class="ps-drug">x</span>')
+    assert app._drug_chips({"Ampicillin": 1, "Ciprofloxacin": 2}) == (
+        '<span class="ps-drug">Ampicillin</span>'
+        '<span class="ps-drug">Ciprofloxacin</span>')
+    # a nested dict ITEM still reads as its text (the 576 pin above), only the
+    # list/dict/set/frozenset container itself now joins per item
+    assert app._drug_chips(["Ampicillin", {"Ciprofloxacin": 1}, None, 5]) == (
+        '<span class="ps-drug">Ampicillin</span>'
+        '<span class="ps-drug">{&#x27;Ciprofloxacin&#x27;: 1}</span>'
+        '<span class="ps-drug">5</span>')
+    assert app._drug_chips({"Ampicillin", "Ciprofloxacin"}) in (
+        '<span class="ps-drug">Ampicillin</span>'
+        '<span class="ps-drug">Ciprofloxacin</span>',
+        '<span class="ps-drug">Ciprofloxacin</span>'
+        '<span class="ps-drug">Ampicillin</span>')
+    assert app._drug_chips(frozenset(["Ampicillin"])) == (
+        '<span class="ps-drug">Ampicillin</span>')
+    assert 'PMID 19209951' in app._pmid_links({"19209951": "primary"})
     assert app._drug_chips(None) == ""
     assert app._drug_chips(["a", None, "c"]) == (
         '<span class="ps-drug">a</span>'
