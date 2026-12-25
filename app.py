@@ -571,6 +571,21 @@ def _finite_report(obj):
         return {k: _finite_report(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [_finite_report(v) for v in obj]
+    # flaw 597: the CSV/HTML readers read set/frozenset/bytes row fields as
+    # text (flaws 590/596/513/595), but the JSON writer's _finite_report
+    # fell every other container straight through to json.dumps'
+    # default=str, so a hand-built report row carrying a set of PMIDs
+    # exported the Python repr string "{'12345678', '87654321'}", a
+    # frozenset drug class exported "frozenset({'carbapenem'})", and a
+    # bytes gene name exported "b'ndm1'" - repr junk in a file meant for
+    # machine readers, and hash-seed-dependent for a set. Sets and
+    # frozensets export as a real JSON array, sorted by text so one report
+    # exports identically on every run; bytes and bytearrays decode as
+    # text (the flaw 595 law: the content, never the repr).
+    if isinstance(obj, (bytes, bytearray)):
+        return obj.decode("utf-8", "replace")
+    if isinstance(obj, (set, frozenset)):
+        return [_finite_report(v) for v in sorted(obj, key=str)]
     return obj
 
 

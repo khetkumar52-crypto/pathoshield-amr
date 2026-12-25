@@ -1240,3 +1240,26 @@ verify: regression test test_csv_pmids_set_and_dict_read_as_text_not_repr
 (set/dict/frozenset/tuple/list shapes, no brace or quote text in the cell,
 HTML==CSV on the same set, order-independent). test_exports 89/89 (88+1),
 test_engine 243/243 ALL PASS.
+## flaw 597 [EXPORT LAYER]
+_finite_report (app.py) recursed dict/list/tuple but fell every other
+container straight through to json.dumps' default=str, so a hand-built report
+row carrying a set/frozenset/bytes field exported the Python repr string into
+the JSON file: "{'12345678', '87654321'}" for a set of PMIDs,
+"frozenset({'carbapenem'})" for a frozenset drug class, "b'ndm1'" for a bytes
+gene name - repr junk in the one export meant for MACHINE readers, and
+hash-seed-dependent for a set, while the CSV/HTML readers read those same
+shapes as text (flaws 590/596/513/595). Three exporters, two laws.
+
+probe: json.dumps(_finite_report({gene: b"ndm1", pmids: {"12345678",
+"87654321"}, class: frozenset(["carbapenem"])})) -> "b'ndm1'",
+"{'12345678', '87654321'}", "frozenset({'carbapenem'})".
+
+fix: _finite_report decodes bytes/bytearray as text (the flaw 595 law: the
+content, never the repr) and converts set/frozenset to a real JSON array,
+sorted by text so one report exports identically on every run; dicts,
+lists, tuples and the non-finite float null law keep working.
+
+verify: regression test test_json_export_reads_set_bytes_as_real_json_not_repr
+(bytes/set/frozenset shapes read as real JSON, no repr text in the file,
+nested containers still recurse, non-finite inside them still null).
+test_exports 90/90 (89+1), test_engine 243/243 ALL PASS.

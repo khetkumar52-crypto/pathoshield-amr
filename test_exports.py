@@ -1597,6 +1597,38 @@ def test_csv_pmids_set_and_dict_read_as_text_not_repr():
     assert a == b == "a; b; c"
 
 
+def test_json_export_reads_set_bytes_as_real_json_not_repr():
+    """flaw 597: the JSON writer's _finite_report recursed dict/list/tuple but
+    fell set/frozenset/bytes straight through to json.dumps' default=str, so
+    a hand-built report row carried the Python repr into the JSON export -
+    "{'12345678', '87654321'}", "frozenset({'carbapenem'})", "b'ndm1'" - the
+    repr junk the CSV/HTML readers stopped writing (flaws 590/596/513/595),
+    and hash-seed-dependent for a set. Sets and frozensets now export as a
+    real JSON array, sorted by text so one report exports identically on
+    every run; bytes/bytearrays decode as text, the flaw 595 law."""
+    import json as _json
+    rep = {"results": [{"gene": b"ndm1", "call": "detected",
+                        "pmids": {"12345678", "87654321"},
+                        "class": frozenset(["carbapenem"])}]}
+    out = _json.loads(_json.dumps(app._finite_report(rep), default=str))
+    row = out["results"][0]
+    assert row["gene"] == "ndm1", row["gene"]
+    assert row["pmids"] == ["12345678", "87654321"], row["pmids"]
+    assert row["class"] == ["carbapenem"], row["class"]
+    raw = _json.dumps(app._finite_report(rep), default=str)
+    assert "b'" not in raw and "frozenset" not in raw, raw
+    assert "{'12345678'" not in raw and "'p1'" not in raw, raw   # no Python repr of a set or dict in the file
+    # a set exports the same no matter the order it was built in
+    a = app._finite_report({"x": {"a", "b", "c"}})
+    assert a["x"] == ["a", "b", "c"]
+    # nested containers still recurse; non-finite floats inside them still null
+    rep2 = {"scan": {"seed": b"\xff", "notes": (1.5,)},
+            "row": {"bad": float("nan"), "good": 3}}
+    out2 = app._finite_report(rep2)
+    assert out2["scan"]["seed"] == "\ufffd"
+    assert out2["row"]["bad"] is None and out2["row"]["good"] == 3
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later
