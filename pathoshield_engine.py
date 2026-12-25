@@ -1638,6 +1638,13 @@ class GenomeIndex:
         if query_hashes.dtype.kind not in "iuf":
             return (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64),
                     np.zeros(0, dtype=np.int32))
+        # flaw 576: a scalar number (7, 2.5) asarrays into a 0-d array whose
+        # dtype kind passes the numeric check above, and then the len() below
+        # crashed with "len() of unsized object" - a bare number names no
+        # k-mer list, so it reads as no hits exactly like the flaw 555 shapes
+        if query_hashes.ndim == 0:
+            return (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64),
+                    np.zeros(0, dtype=np.int32))
         if len(query_hashes) == 0 or len(self.keys) == 0:
             return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int32)
         qi = np.searchsorted(self.keys, query_hashes)

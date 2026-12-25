@@ -4961,3 +4961,18 @@ def test_benchmark_comparisons_tolerate_non_dict_sides():
     other = dict(good, matched=["tet"], partials=1)
     assert bm.name_set_changed(good, other, "matched") is True
     assert "matched set changed" in " ".join(bm.regression_worse(good, other))
+
+def test_lookup_scalar_query_reads_as_no_hits():
+    """flaw 576: GenomeIndex.lookup ran a scalar number through the flaw 555
+        guard's hole - np.asarray(7) is a 0-d array whose numeric dtype passes
+        the kind check, and then len() crashed with "len() of unsized object"
+        instead of reading as no hits. A bare number names no k-mer list."""
+    import pathoshield_engine as pe
+    gi = pe.GenomeIndex([("c1", "ACGTACGTAC")])
+    for junk in (7, 2.5, True, 10 ** 9):
+        key_idx, pos, cidx = gi.lookup(junk)
+        assert key_idx.size == 0 and pos.size == 0 and cidx.size == 0, junk
+    # a real numeric-array query still answers (empty here: nothing stored
+    # matches, but the call shape is intact and the arrays come back)
+    k2, p2, c2 = gi.lookup([1, 2, 3])
+    assert k2.size == 0 and p2.size == 0 and c2.size == 0

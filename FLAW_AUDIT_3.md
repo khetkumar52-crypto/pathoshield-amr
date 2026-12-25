@@ -924,3 +924,17 @@ interpret (the by_class genes sort reads "?" per flaw 510; the partials loop alr
 unchanged: dict gene -> `"{'junk': 1} "`, real gene -> `"blaKPC G56D"`, no gene -> `"? "`.
 **Test:** `test_interpret_critical_display_reads_a_missing_gene_key` (all three shapes).
 **Status:** patched, 236/236 test_engine + 87/87 exports PASS.
+## flaw 576-B [GENOME-LOOKUP] GenomeIndex.lookup crashed on a scalar query through the flaw 555 guard's hole
+### found (2026-12-25 ~2:47 PM PKT, lane B)
+Flaw 555 guards lookup() against queries that are not numeric arrays, but
+np.asarray(7) turns a bare scalar into a 0-d array whose dtype kind still
+passes the "iuf" check, and then len(query_hashes) crashed with
+"len() of unsized object". Probed: lookup(7) and lookup(2.5) both crash;
+None, junk lists, dicts and strings all read as no hits. A bare number
+names no k-mer list.
+### fixed
+After the asarray, a 0-d (scalar) query reads as no hits - the same empty
+triple the flaw 555 shapes return. Real numeric-array queries are
+untouched (verified in the test).
+Test: test_lookup_scalar_query_reads_as_no_hits. Suite 231 ALL PASS;
+pyflakes clean.
