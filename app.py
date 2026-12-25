@@ -1515,7 +1515,7 @@ def render_results(r):
                          f'({_esc(c.get("drug_class", "") or "unknown class")}).')
     for m in muts[:6]:
         ph = m.get("phenotype", "") or "drug"
-        plain.append(f'- A point mutation <b>{_esc(m["gene"])} {_esc(m.get("change", ""))}</b> is linked to '
+        plain.append(f'- A point mutation <b>{_esc(m.get("gene", "?"))} {_esc(m.get("change", ""))}</b> is linked to '
                      f'{_esc(ph)} resistance in the literature.')
     if len(muts) > 6:
         plain.append(f'- ...and {len(muts) - 6} more point mutation(s), all listed in the table below.')
@@ -1643,11 +1643,11 @@ def render_results(r):
                           or phenotype_names_carbapenem(m.get("phenotype", ""),
                                                         m.get("notes"))) else "")
             mrows.append("<tr>"
-                         f'<td>{mbadge}<span class="ps-gene">{_esc(m["gene"])}</span>'
+                         f'<td>{mbadge}<span class="ps-gene">{_esc(m.get("gene", "?"))}</span>'
                          f'<br><span class="ps-note">{_esc(m.get("species_ref", ""))}'
                          f' &middot; mapped {_esc(str(m.get("identity_pct")) if m.get("identity_pct") is not None else "?")}% id, '
                          f'{_esc(str(m.get("coverage_pct")) if m.get("coverage_pct") is not None else "?")}% cov</span></td>'
-                         f'<td><span class="ps-allele">{_esc(m["change"])}</span></td>'
+                         f'<td><span class="ps-allele">{_esc(m.get("change", ""))}</span></td>'
                          f'<td><span class="ps-chip" style="background:{_class_color(m.get("drug_class", ""))}">'
                          f'{_esc(m.get("drug_class", "") or "?")}</span></td>'
                          f'<td>{_esc(m.get("phenotype", "")) or "&ndash;"}</td>'
