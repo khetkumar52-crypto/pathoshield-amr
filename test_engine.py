@@ -4661,6 +4661,114 @@ def test_point_scan_plan_reads_falsy_non_strings_as_unrecognized():
     assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
 
 
+
+def test_pointfinder_aa_rows_normalize_case():
+    """flaw 571-B regression: the AA branch of the PointFinder row loop kept
+    the table cells' raw case while the scan compares UPPERCASE amino acids
+    (obs_aa comes from Seq.translate, which only yields uppercase). A table
+    retyped or edited in lowercase lost its reference rows outright (an 's'
+    ref failed the letter check and the real published row was skipped), and
+    a row with a clean ref but a lowercase replacement letter ('S 195 t')
+    LOADED with res_list ['t'] that can never match the scan's obs_aa - the
+    row looked live yet the resistance call could never fire. The NUC branch
+    one branch below already .upper()s ref_nuc and res_nucs; the AA path now
+    normalizes the same way ('*' keeps its shape, dirty cells still fail)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        rows = [
+            # clean control row
+            'AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t',
+            # lowercase REF letter: used to be skipped as dirty
+            'AA\ts\t88\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t',
+            # clean ref, lowercase RES letter: used to load and never fire
+            'AA\tS\t89\tgyrA_1_NC_000913\tf\tQuinolone\tres\t3\tx\t',
+            # mixed-case token list
+            'AA\tS\t90\tgyrA_1_NC_000913\tF,f\tQuinolone\tres\t4\tx\t',
+            # genuinely dirty ref (letter + digit) must STILL be skipped
+            'AA\tS1\t91\tgyrA_1_NC_000913\tF\tQuinolone\tres\t5\tx\t',
+        ]
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('\n'.join(rows) + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    by_codon = {m['codon']: m for m in muts}
+    assert sorted(by_codon) == [87, 88, 89, 90], sorted(by_codon)
+    for codon in (87, 88, 89):
+        m = by_codon[codon]
+        assert m['ref_aa'] == 'S', (codon, m['ref_aa'])
+        assert m['res_aa'] == 'F', (codon, m['res_aa'])
+        assert m['res_list'] == ['F'], (codon, m['res_list'])
+    # the multi-token row keeps its raw shape, normalized case only
+    assert by_codon[90]['res_aa'] == 'F,F', by_codon[90]['res_aa']
+    assert by_codon[90]['res_list'] == ['F', 'F'], by_codon[90]['res_list']
+    # only the genuinely dirty ref row is counted as skipped
+    assert r.pf_rows_skipped == 1, r.pf_rows_skipped
+
+
+def test_pointfinder_aa_stop_and_ins_shapes_still_load():
+    """flaw 571-B guard: the case normalization must not disturb the shapes
+    the earlier flaw lanes load on purpose - the '*' reference row (flaw 483)
+    and the protein insertion row (flaw 482, ref 'ins' with clean letters)
+    still load, and their cells read back unchanged in shape."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        rows = [
+            # '*' reference (flaw 483 published marker shape)
+            'AA\t*\t195\tramdD_1_NC_1\tK\tTigecycline\tres\t1\tx\t',
+            # protein insertion row (flaw 482 clean shape)
+            'AA\tins\t139\tporA_1_NC_2\tN,D\tCarbapenem\tres\t2\tx\t',
+        ]
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('\n'.join(rows) + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 2, muts
+    by_codon = {m['codon']: m for m in muts}
+    assert by_codon[195]['ref_aa'] == '*' and by_codon[195]['res_aa'] == 'K', by_codon[195]
+    assert by_codon[139]['ref_aa'] == 'ins' and by_codon[139]['ins_aas'] == ['N', 'D'], by_codon[139]
+    assert r.pf_rows_skipped == 0, r.pf_rows_skipped
+
+
+def test_fmt_loc_reads_a_bool_coordinate_as_no_locus():
+    """flaw 571: fmt_loc gated the span format on isinstance(x, int), and a
+    bool IS an int, so a report row carrying True/False in its coordinate
+    fields rendered as "contig:1-1" - a locus that does not exist - instead
+    of the honest "?" every other odd shape gets (flaw 551's law: bools are
+    not coordinates). Real int coordinates still format as before."""
+    import app as appmod
+    assert appmod.fmt_loc({"contig": "c1", "start": True, "end": True,
+                           "strand": "+"}) == "c1:? (+)", "bool coords must read as no locus"
+    assert appmod.fmt_loc({"contig": "c1", "start": True, "end": 250,
+                           "strand": "+"}) == "c1:? (+)", "one bool one int must read as no locus"
+    assert appmod.fmt_loc({"contig": "c1", "start": 1000, "end": 2500,
+                           "strand": "-"}) == "c1:1,000-2,500 (-)", "int coords keep their format"
+    assert appmod.fmt_loc({"contig": "c1", "start": 100.0, "end": 250.0}) == "c1:? (?)"
+    assert appmod.fmt_loc({"contig": "c1"}) == "c1:? (?)"
+    assert appmod.fmt_loc("junk") == "?"
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'

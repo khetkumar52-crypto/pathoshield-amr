@@ -734,3 +734,51 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   loads the same one file as the list form; "salmonella" -> requested []
   and NO bogus per-char missing tables); +2 loader tests; suite RAN 225
   (112+113 split halves under load) ALL PASS, pyflakes clean.
+
+## flaw 571 [lane A] - fmt_loc read a bool coordinate as a real locus (2026-12-25 ~1:25 PM PKT)
+
+- FLAW: fmt_loc gated the span format on `isinstance(start, int) and
+  isinstance(end, int)`, and a bool IS an int, so a report row carrying
+  True/False in its coordinate fields rendered as "contig:1-1" - a locus that
+  does not exist - instead of the honest "?" every other odd shape gets.
+  That violates the repo's own flaw 551 law (bools are not coordinates),
+  which lane B had just applied to _dedupe_loci; fmt_loc feeds every hit row
+  on the results page, so one poisoned field quietly mislabels a locus.
+- FIX: both fields must now be real ints (bool excluded on each side) before
+  the span formats; every other shape keeps the honest "?". Real int
+  coordinates still format exactly as before ("c1:1,000-2,500").
+- VERIFY: probe (True/True -> "c1:? (+)"; one bool one int -> "?"; 1000/2500
+  -> "c1:1,000-2,500 (-)" unchanged; 100.0/250.0 -> "?"; missing keys -> "?";
+  non-dict -> "?"); +1 regression test
+  test_fmt_loc_reads_a_bool_coordinate_as_no_locus; fmt_loc/locus/render/gene_rows
+  related tests 10/10 PASS. NOTE: the regression test sits in the working
+  tree of test_engine.py alongside the parallel lane's in-flight 571-B edits;
+  it lands in whichever commit stages the file first (lane B's or this lane's).
+## flaw 571-B [POINTFINDER-AA-CASE] _load_pointfinder AA rows kept raw table case
+### found (2026-12-25 ~1:45 PM PKT, lane B)
+The PointFinder row loop's amino-acid branch kept the table cells' raw case
+while every downstream comparison runs against UPPERCASE amino acids (the
+scan's obs_aa comes from Seq.translate, which only ever yields uppercase).
+Two shapes hurt:
+1. a table retyped or edited in lowercase lost its reference rows outright:
+   an "s" ref failed the `_ref_codon not in _AA_LETTERS` check (uppercase
+   set) and the real published row was skipped and counted;
+2. worse, a row with a clean ref but a lowercase replacement letter
+   ("S 195 t") LOADED with res_list ["t"] that can never match the scan's
+   uppercase obs_aa - the row looked live in the loaded table yet the
+   resistance call could never fire, and nothing counted it as skipped.
+The NUC branch one branch below already .upper()s ref_nuc and res_nucs; the
+AA path did not. Probed: row "s 88 F" skipped (1), row "S 89 f" loaded with
+res 'f' - silent miss shape confirmed.
+### fixed
+- the AA letter gate now normalizes case first ('s' loads like 'S'; '*'
+  keeps its flaw-483 shape; genuinely dirty cells like "S1" still fail and
+  are counted);
+- the main AA append stores ref_aa/res_aa/res_list uppercased, exactly the
+  way the NUC branch stores ref_nuc/res_nucs;
+- the ins branch's res_aa label is uppercased for consistency (its
+  ins_aas were already uppercased).
+Tests: test_pointfinder_aa_rows_normalize_case (lowercase ref loads,
+lowercase/mixed res normalizes, dirty ref still skipped),
+test_pointfinder_aa_stop_and_ins_shapes_still_load ('*' and 'ins' shapes
+unchanged). Suite 228 split-halves ALL PASS; pyflakes clean.

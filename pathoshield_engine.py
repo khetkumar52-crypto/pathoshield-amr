@@ -955,7 +955,7 @@ class ReferenceDB:
                                     "type": "AA",
                                     "codon": int(pos_text),
                                     "ref_aa": "ins",
-                                    "res_aa": str(row["Res_codon"]).strip(),
+                                    "res_aa": str(row["Res_codon"]).strip().upper(),
                                     "res_list": [],
                                     "ins_aas": ins_toks,
                                     "class": str(row.get("Class", "")).strip(),
@@ -968,7 +968,25 @@ class ReferenceDB:
                                 continue
                             self.pf_rows_skipped += 1
                             continue
-                        if _ref_codon != "*" and _ref_codon not in _AA_LETTERS:
+                        # flaw 571-B: the letter check and every comparison
+                        # downstream run against UPPERCASE amino acids (the
+                        # scan's obs_aa comes from Seq.translate, which only
+                        # ever yields uppercase), but the row's own cells kept
+                        # their raw case: a table edited in a spreadsheet or
+                        # retyped in lowercase lost the reference row
+                        # outright (an "s" ref failed the letter check and
+                        # the real published row was skipped), and a row
+                        # with a clean ref but a lowercase replacement
+                        # letter ("S 195 t") LOADED with res_list ["t"] that
+                        # can never match the scan's uppercase obs_aa - the
+                        # row looked live in the table yet the resistance
+                        # call could never fire. Normalize case on the AA
+                        # path exactly like the NUC path one branch below
+                        # (which already .upper()s ref_nuc and res_nucs):
+                        # '*' keeps its shape, and genuinely dirty cells
+                        # (letters plus digits, punctuation) still fail.
+                        ref_aa_u = _ref_codon.upper()
+                        if ref_aa_u != "*" and ref_aa_u not in _AA_LETTERS:
                             # flaw 483: a '*' reference is a real published
                             # marker shape (klebsiella ramR *195K, the stop
                             # codon lost to tigecycline resistance); it used
@@ -1157,9 +1175,9 @@ class ReferenceDB:
                         "acc": acc,
                         "type": "AA",
                         "codon": int(pos_text),
-                        "ref_aa": str(row["Ref_codon"]).strip(),
-                        "res_aa": str(row["Res_codon"]).strip(),
-                        "res_list": [a.strip() for a in row["Res_codon"].split(",") if a.strip()],
+                        "ref_aa": ref_aa_u,
+                        "res_aa": str(row["Res_codon"]).strip().upper(),
+                        "res_list": [a.strip().upper() for a in row["Res_codon"].split(",") if a.strip()],
                         "class": str(row.get("Class", "")).strip(),
                         "phenotype": str(row["Phenotype"]).strip(),
                         "pmids": str(row.get("PMID", "")).strip(),
