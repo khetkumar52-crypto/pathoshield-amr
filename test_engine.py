@@ -4074,7 +4074,9 @@ def test_app_helpers_read_odd_arguments_honestly():
         plain = os.path.join(d, 'plain.txt')
         with open(plain, 'w') as fh:
             fh.write('ACGT' * 10)
-        assert appmod._read_gzip_capped(plain, 1000) is None
+        # flaw 591: not-gzip content is corruption, not the bomb, so it
+        # reads as False while an over-cap read keeps the None answer
+        assert appmod._read_gzip_capped(plain, 1000) is False
         good = os.path.join(d, 'good.txt.gz')
         with gzmod.open(good, 'wt', encoding='utf-8') as fh:
             fh.write('ACGT' * 4)
@@ -4583,6 +4585,47 @@ def test_read_gzip_capped_reads_non_int_cap_as_default():
         assert app._read_gzip_capped(gp, cap) == base
     # a real small cap still refuses the file
     assert app._read_gzip_capped(gp, 10) is None
+
+def test_gzip_upload_names_corruption_not_the_bomb():
+    """flaw 591: _read_gzip_capped answered None for the decompression bomb
+    AND for a truncated archive, trailing garbage, a corrupted deflate stream
+    (zlib.error escaped the old except entirely) and not-gzip content, so
+    read_upload told a user whose download was cut off to "split the
+    assembly" instead of downloading the file again. Corruption now reads as
+    False, the bomb keeps None, and read_upload names the real cause."""
+    import app, gzip, os, tempfile
+    tmp = tempfile.mkdtemp()
+    full = gzip.compress(b'>c1\nACGTACGTACGT\n' * 20)
+    # multi-member: two gzip members concatenated read as one text
+    p = os.path.join(tmp, 'multi.fa.gz')
+    with open(p, 'wb') as f:
+        f.write(gzip.compress(b'>m1\nACGT\n')); f.write(gzip.compress(b'>m2\nTTTT\n'))
+    text, err = app.read_upload(p)
+    assert text is not None and '>m1' in text and '>m2' in text and err is None
+    # truncated mid-stream reads as corrupt, never as the bomb
+    p = os.path.join(tmp, 'trunc.fa.gz')
+    with open(p, 'wb') as f:
+        f.write(full[:len(full)//2])
+    assert app._read_gzip_capped(p, 10_000_000) is False
+    text, err = app.read_upload(p)
+    assert text is None and 'cut off or damaged' in err and 'more than' not in err
+    # trailing garbage after a valid member reads as corrupt too
+    p = os.path.join(tmp, 'garbage.fa.gz')
+    with open(p, 'wb') as f:
+        f.write(gzip.compress(b'>g\nACGT\n')); f.write(b'JUNK\x01\x02')
+    assert app._read_gzip_capped(p, 10_000_000) is False
+    # a bit-flip mid-stream raises zlib.error, now caught, reads as False
+    p = os.path.join(tmp, 'mid.fa.gz')
+    data = bytearray(full); data[len(full)//2] ^= 0xFF
+    with open(p, 'wb') as f:
+        f.write(bytes(data))
+    assert app._read_gzip_capped(p, 10_000_000) is False
+    # the bomb contract is untouched: a cap smaller than the file reads as None
+    p = os.path.join(tmp, 'good.fa.gz')
+    with open(p, 'wb') as f:
+        f.write(full)
+    assert app._read_gzip_capped(p, 4) is None
+
 
 def test_align_min_block_bp_reads_non_int_as_default():
     """flaw 557: a min_block_bp that is not a real positive int crashed the

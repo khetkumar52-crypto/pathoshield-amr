@@ -4,7 +4,7 @@ Research-use screening tool. Not a clinical diagnostic.
 Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 """
 import functools
-import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid
+import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid, zlib
 from datetime import datetime, timezone
 from html import escape as _escape
 import gradio as gr
@@ -402,8 +402,14 @@ def _read_gzip_capped(path, cap_bytes):
                 if total > cap_bytes:
                     return None
                 chunks.append(chunk)
-    except (gzip.BadGzipFile, EOFError):
-        return None
+    # flaw 591: truncation, trailing garbage, not-gzip content and a
+    # corrupted deflate stream (zlib.error escaped the old except) all read
+    # as False, cut off or damaged, while the decompression bomb keeps the
+    # None answer. The old single None answer made read_upload tell a user
+    # whose download was cut off to split the assembly instead of
+    # downloading the file again.
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        return False
     return "".join(chunks)
 
 def read_upload(path):
@@ -442,6 +448,15 @@ def read_upload(path):
                 return None, (f"That gzip file expands to more than {MAX_DECOMPRESSED_MB} MB of "
                               "sequence text. Uncompress it, split the assembly, and upload "
                               "one part at a time.")
+            # flaw 591: False means the archive itself is cut off or damaged
+            # (a download that did not finish, trailing garbage, not gzip at
+            # all). The old None answer read this as the bomb and told the
+            # user to split an assembly whose real fix is downloading the
+            # file again, so the message now names the real cause.
+            if text is False:
+                return None, ("That gzip file looks cut off or damaged (the download may "
+                              "not have finished). Download it again and upload the "
+                              "complete .fasta.gz.")
         else:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
