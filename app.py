@@ -1310,7 +1310,17 @@ def _drug_chips(phenotype):
     """Phenotype strings are comma-separated drug lists from the database.
     flaw 513: a non-string row field reads as its text, like every other
     field, instead of crashing the row render."""
-    if not isinstance(phenotype, str):
+    if isinstance(phenotype, (list, tuple)):
+        # flaw 576: a LIST phenotype must read as one chip per item, not as
+        # its str() text split on commas - str(["a", {"b": 1}]) is
+        # "['a', {'b': 1}]", and splitting THAT on "," produced two broken
+        # chips ("['a'" and "{'b': 1}]") with the bracket and quote fragments
+        # rendered as drug names. _pmid_links applies the same law: it joins
+        # list PMIDs with "; " before its own regex. Items read as their text
+        # (a falsy item drops out); a non-string non-list value keeps the
+        # flaw 513 read of one chip with its text.
+        phenotype = ", ".join(str(x) for x in phenotype if x)
+    elif not isinstance(phenotype, str):
         phenotype = str(phenotype) if phenotype else ""
     return "".join(f'<span class="ps-drug">{_esc(d.strip())}</span>'
                    for d in phenotype.split(",") if d.strip())

@@ -955,3 +955,16 @@ only strings; junk never leaks into pf_tables_missing either.
 Test: test_pointfinder_drops_non_string_species_items (junk items
 filtered, missing-but-string species still recorded, junk-only list
 reads as empty). Suite 231 ALL PASS; pyflakes clean.
+
+## flaw 576 [lane A] _drug_chips reads a list phenotype as its str() text and splits THAT on commas
+**Class:** readout corruption on a container shape (consumer-built row).
+**Probe:** `_drug_chips(["a", {"b": 1}])` - flaw 513 str()'d the list into
+`"['a', {'b': 1}]"`, then the comma split produced two broken chips, `['a'` and `{'b': 1}]`,
+with the bracket and quote fragments rendered as drug names. A clean list
+`["Ampicillin", "Ciprofloxacin"]` produced chips `['Ampicillin'` and ` 'Ciprofloxacin']`.
+**Fix:** a list/tuple phenotype joins its items (each read as its text, falsy items drop)
+with ", " BEFORE the split, so the chips are one per item - the same law _pmid_links
+applies when it joins list PMIDs with "; " before its regex. Strings, dicts (one chip of
+their text) and None are unchanged.
+**Test:** `test_drug_chips_reads_a_list_phenotype_one_chip_per_item` (all six shapes).
+**Status:** patched, 240/240 test_engine + 87/87 exports PASS.
