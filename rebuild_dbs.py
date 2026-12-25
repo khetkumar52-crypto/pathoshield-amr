@@ -52,7 +52,23 @@ def pack_dir(src, dest):
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for member in members:
             ti = tarfile.TarInfo(member.replace(os.sep, "/"))
-            data = open(os.path.join(src, os.path.relpath(member, prefix)), "rb").read()
+            real = os.path.join(src, os.path.relpath(member, prefix))
+            # flaw 567-B: only a regular file belongs in a database archive.
+            # A symlink was followed on read, packing its target's bytes (from
+            # anywhere on disk) under a member name that looks like database
+            # content; a dangling symlink crashed with a raw FileNotFoundError
+            # traceback; and a fifo/socket opened for reading BLOCKED the pack
+            # forever. Refuse all three with an honest message instead.
+            if os.path.islink(real):
+                raise SystemExit(
+                    f"{real} is a symlink; copy the real file into {src} "
+                    "instead of linking it (packing would follow the link and "
+                    "ship its target's bytes as database content)")
+            if not os.path.isfile(real):
+                raise SystemExit(
+                    f"{real} is not a regular file (a dangling symlink, a fifo "
+                    f"or a device node); remove it from {src} and repack")
+            data = open(real, "rb").read()
             ti.size = len(data)
             ti.mode = 0o644
             ti.mtime = 0

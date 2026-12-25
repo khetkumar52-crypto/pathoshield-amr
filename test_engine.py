@@ -3284,6 +3284,51 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     assert 'blaOXA-51' not in crit, crit
     assert 'blaSME-1' in crit, crit
 
+def test_rebuild_pack_rejects_symlinks_and_special_files():
+    """flaw 567-B: pack_dir opened every walked member raw. A file symlink was
+    followed on read, packing its target's bytes (from anywhere on disk) under
+    a member name that looks like database content; a dangling symlink crashed
+    with a raw FileNotFoundError traceback; and opening a fifo or socket for
+    reading blocked the pack forever. Only regular files are packed now, and
+    each odd shape is refused with an honest SystemExit message."""
+    import os as _os
+    import tempfile as _tempfile
+    import tarfile as _tarfile
+    import rebuild_dbs as rb
+    with _tempfile.TemporaryDirectory() as td:
+        src = _os.path.join(td, "refdb")
+        _os.makedirs(src)
+        with open(_os.path.join(src, "a.fsa"), "w", encoding="utf-8") as fh:
+            fh.write(">x\nATCG")
+        out = _os.path.join(td, "assets", "refdb.tar.gz")
+        rb.pack_dir(src, out)   # happy path still packs
+        with _tarfile.open(out, "r:gz") as tar:
+            assert tar.getnames() == ["refdb/a.fsa"], tar.getnames()
+        # a symlink is refused, not followed (target bytes never ship)
+        _os.symlink("/etc/hostname", _os.path.join(src, "evil_link"))
+        try:
+            rb.pack_dir(src, out)
+            raise AssertionError("symlink member was packed")
+        except SystemExit as e:
+            assert "is a symlink" in str(e), e
+        _os.remove(_os.path.join(src, "evil_link"))
+        # a dangling symlink is refused with the honest message, not a raw traceback
+        _os.symlink(_os.path.join(td, "nope_missing"), _os.path.join(src, "dead_link"))
+        try:
+            rb.pack_dir(src, out)
+            raise AssertionError("dangling symlink member was packed")
+        except SystemExit as e:
+            assert "is a symlink" in str(e), e
+        _os.remove(_os.path.join(src, "dead_link"))
+        # a fifo would block open() forever: refused as not a regular file
+        _os.mkfifo(_os.path.join(src, "pipe"))
+        try:
+            rb.pack_dir(src, out)
+            raise AssertionError("fifo member was packed")
+        except SystemExit as e:
+            assert "not a regular file" in str(e), e
+
+
 def test_benchmark_regression_reads_odd_previous_rows_honestly():
     """flaw 566-B: the regression harness crashed on odd previous-results
     rows instead of reading them honestly: load_previous raised

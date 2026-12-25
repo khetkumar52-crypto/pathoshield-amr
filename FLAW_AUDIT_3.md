@@ -627,3 +627,22 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   regression still fires); +1 regression test
   test_benchmark_regression_reads_odd_previous_rows_honestly (first benchmark.py coverage);
   suite RAN 217 ALL PASS.
+
+## flaw 567-B [lane B] - rebuild_dbs' pack_dir opened every walked member raw: a symlink shipped its target's bytes as database content, a dangling link crashed with a raw traceback, a fifo blocked forever (2026-12-25 ~5:35 PM PKT)
+- FOUND: pack_dir's tar loop read every member with a bare open().read() on the walked
+  path. A file SYMLINK inside the source tree was followed on read, so its target's bytes
+  (from anywhere on disk) shipped under a member name that looks like database content;
+  a DANGLING symlink crashed the pack with a raw FileNotFoundError traceback instead of a
+  message; and opening a FIFO or socket for reading BLOCKED the pack forever (open() on a
+  fifo waits for a writer, so the rebuild hung with no output). A contributor packing on a
+  machine with stray links or pipes in the tree would ship a silently wrong or hanging
+  rebuild, and the packed archive is what every install unpacks as reference data.
+- FIX: each member is validated before it is read: an islink member is refused with a
+  SystemExit telling the contributor to copy the real file in (packing a link would ship
+  its target's bytes as database content), and a member that is not a regular file (dangling
+  symlink, fifo, device node) is refused with a SystemExit naming it. Regular files pack
+  byte-identically as before (the archive is deterministic: sorted members, mtime 0).
+- VERIFY: probe (happy path still packs refdb/a.fsa; symlink -> honest SystemExit; dangling
+  symlink -> honest SystemExit; fifo -> honest SystemExit instead of blocking); +1 regression
+  test test_rebuild_pack_rejects_symlinks_and_special_files (first rebuild_dbs.py coverage);
+  suite RAN 218 (109+109 split halves under load) ALL PASS, exports RAN 87 PASS.
