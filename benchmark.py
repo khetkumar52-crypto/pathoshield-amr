@@ -54,6 +54,12 @@ def name_set_changed(old, entry, field):
     # flaw 566-B: a side whose field is not a list (None, a string, a number
     # a hand-edited previous file carries) crashed norm() with a TypeError
     # instead of reading as no usable set for that field
+    # flaw 575-B: a side that is not a dict at all (None, a list, a string an
+    # older-schema previous file carried) crashed right here with
+    # "'NoneType' object has no attribute 'get'" instead of reading as no
+    # honest record to compare
+    if not isinstance(old, dict) or not isinstance(entry, dict):
+        return False   # no honest record on one side: nothing to compare
     ov, ev = old.get(field), entry.get(field)
     if not isinstance(ov, list) or not isinstance(ev, list):
         return False   # no honest set on one side: nothing to compare
@@ -171,6 +177,12 @@ def regression_worse(old, entry):
     matched/missed lines.
     """
     worse = []
+    # flaw 575-B: a side that is not a dict (None, a list, a string from a
+    # hand-edited or older-schema previous file) crashed the first .get with
+    # "'NoneType' object has no attribute 'get'"; no honest record on a side
+    # is no comparison, not a crash
+    if not isinstance(old, dict) or not isinstance(entry, dict):
+        return worse
     if isinstance(old.get("mutations"), list) and mutation_set_changed(
             old["mutations"], entry.get("mutations", [])):
         worse.append("point mutations changed %s -> %s"

@@ -877,3 +877,23 @@ Test: test_load_refdb_drops_non_string_species_items (junk items inside
 the list all build the db, None species still reads as empty; the caller's
 cache is saved and restored so the shared suite stays deterministic).
 Suite 230 split-runs ALL PASS; pyflakes clean.
+## flaw 575-B [BENCHMARK-COMPARE] name_set_changed and regression_worse trusted both sides to be dicts
+### found (2026-12-25 ~2:40 PM PKT, lane B)
+Probed the two cross-run comparators that main guards with only
+`if old and "matched" in old:`. A side that is not a dict at all (None,
+a list, a string, a number - a hand-edited or older-schema
+benchmark_results.json, or a caller that passes a missing previous row
+straight through) crashed the first .get with "'NoneType' object has no
+attribute 'get'": name_set_changed(None, ...) and
+regression_worse(None, ...) both die, so one junk previous record kills
+the whole benchmark run instead of reading as no honest comparison.
+Probed every junk side shape; all crash identically.
+### fixed
+Both comparators now read a non-dict side as "no honest record on this
+side: nothing to compare" - name_set_changed returns False,
+regression_worse returns an empty worse list. Real dict pairs compare
+exactly as before (verified: the swapped-membership case still flags).
+Test: test_benchmark_comparisons_tolerate_non_dict_sides (both sides
+junked in turn for both functions; the honest pair still flags a
+matched-set change and a partials count change). Suite 230 ALL PASS;
+pyflakes clean.

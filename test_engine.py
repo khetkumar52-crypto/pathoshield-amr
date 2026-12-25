@@ -4823,6 +4823,23 @@ def test_run_screen_reads_a_nonstring_source_as_text():
     assert seen[5:] == ["pasted sequence"] * 4, seen[5:]
 
 
+def test_interpret_critical_display_reads_a_missing_gene_key():
+    """flaw 575: a mutation row with NO gene key but a carbapenem phenotype
+    still earns its critical badge (is_critical and phenotype_names_carbapenem
+    both read via .get), and then the display line indexed m["gene"] directly
+    - a KeyError that killed the whole bucketing step on one hand-built row.
+    Every other gene access in interpret reads via .get with a fallback; the
+    display reads the same way: no gene reads as "?", a non-string gene
+    reads as its text form, a real gene is untouched."""
+    import pathoshield_engine as pe
+    r = pe.interpret([], [{"phenotype": "Meropenem", "notes": ""}])
+    assert r["critical"] and r["critical"][0].get("display") == "? "
+    r2 = pe.interpret([], [{"gene": "blaKPC", "change": "G56D", "phenotype": ""}])
+    assert r2["critical"][0].get("display") == "blaKPC G56D"
+    r3 = pe.interpret([], [{"gene": {"junk": 1}, "phenotype": "Meropenem"}])
+    assert r3["critical"][0].get("display") == "{'junk': 1} "
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
@@ -4924,3 +4941,23 @@ def test_load_refdb_drops_non_string_species_items():
         with app._refdb_lock:
             app._refdb_cache.clear()
             app._refdb_cache.update(saved)
+
+def test_benchmark_comparisons_tolerate_non_dict_sides():
+    """flaw 575-B: name_set_changed and regression_worse called old.get /
+        entry.get on their two sides raw, so one side that is not a dict
+        (None from a missing previous key, a list, a string an
+        older-schema previous file carried) crashed the whole benchmark
+        with "'NoneType' object has no attribute 'get'" instead of reading
+        as no honest record to compare. A non-dict side is no comparison."""
+    import benchmark as bm
+    good = {"matched": ["sul"], "missed": [], "extra": [], "mutations": [],
+            "partials": 0, "point_tables_missing": 0}
+    for junk_side in (None, [], "matched", 7, ["matched"]):
+        assert bm.name_set_changed(junk_side, good, "matched") is False, junk_side
+        assert bm.name_set_changed(good, junk_side, "matched") is False, junk_side
+        assert bm.regression_worse(junk_side, good) == [], junk_side
+        assert bm.regression_worse(good, junk_side) == [], junk_side
+    # a real dict pair still compares honestly
+    other = dict(good, matched=["tet"], partials=1)
+    assert bm.name_set_changed(good, other, "matched") is True
+    assert "matched set changed" in " ".join(bm.regression_worse(good, other))
