@@ -3285,7 +3285,7 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     assert 'blaSME-1' in crit, crit
 
 def test_required_gate_folds_casing_and_tolerates_bad_fired_rows():
-    """flaw 565: the companion gate reads a fired entry that is not a
+    """flaw 565-B: the companion gate reads a fired entry that is not a
         (gene, change) pair as no companion instead of an unpack ValueError
         ending the gate, and compares the pair CASE-INSENSITIVELY (flaw
         519's law): the fired set spans the whole species scan, two tables

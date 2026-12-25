@@ -586,3 +586,22 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
 563 | **app** `render_results` group rows | the HTML report's own group reads skipped the flaw 516 law the TXT export applies: a `detected` row that is not a dict (an int -> AttributeError on `.get` in the class-count comprehension), a `mutations` row that is a str (AttributeError on the verdict line's `.get`), same for `partial`/`low_confidence`/`critical` rows, and a whole group that is not a list (an int, a str whose characters would be iterated) could end the results page after the exports already landed; groups in non-list shapes read as empty and non-dict rows are dropped, never crash | probe: 7 odd shapes (5 bad row groups + non-list groups) render a valid page, one real detected row still names its gene | test_render_results_drops_non_dict_rows_instead_of_crashing
 564 | **app** `_num_or(v, default)` | A bool report value entered the try-`int()` branch: `int(True)` turned a True threshold into `1` (rendered as 100% identity/coverage) and a True count into "1 mapped", inventing a number the caller never reported. The flaw 545 law says non-numbers read as the caller's default, and a bool is not a number. | Bools now short-circuit to `default` before the try-int branch (thresholds render 0.90 -> "90%", counts render the caller's default, real numbers and the string/collection rules unchanged); probe + regression `test_num_or_reads_bool_as_default`. | app.py:26 test_engine.py |
 565 | **engine** `read_fasta(path_or_text, is_path=True, notes=None)` | With `is_path=True` (the default, used by every reference-database loader and the benchmark) a path slot holding None/number/container crashed on `open()` with a raw `TypeError` instead of the honest missing-input error the FASTQ guard already uses; and a `notes` argument that was neither None nor a dict (a list, a string) crashed with `TypeError` when the cleanup counters were written into it (`notes["gap_chars_removed"] = ...` on a list). | A non-string path raises the honest `ValueError` naming what arrived instead of a path (caught by `run_screen`'s existing error-card path, real callers always pass a `str` from `os.path.join`); a non-None non-dict `notes` reads as no notes so counting goes nowhere instead of crashing the read; dict notes still record exactly as before. Probe + regression `test_read_fasta_rejects_non_path_and_non_dict_notes`. | pathoshield_engine.py:309 test_engine.py |
+
+## flaw 565-B [lane B] - the companion gate (_required_satisfied) was case-sensitive and crashed on junk fired entries (2026-12-25 ~4:35 PM PKT)
+- FOUND: the required-mutation companion gate compared gene roots and change tokens EXACTLY
+  against the fired set while every merged surface folds casing (flaw 519's law: casing is not
+  biology). The fired set spans the whole species scan ("whatever copy carried the call"), so two
+  tables spelling the same gene two ways ("gyrA" vs "GYRA") or the same change two ways
+  ("S83L" vs "s83l") dropped a real companion claim. Probe: _required_satisfied("gyrA_1_S83L",
+  {("gyra","s83l")}) -> False while the case-matched pair -> True. AND flaw 520 guarded only the
+  fired set's container TYPE, not its entries: a fired entry that is not a (gene, change) pair
+  (a bare name, a 3-tuple, a scalar a consumer wrote) crashed the ins branch with
+  ValueError('too many values to unpack').
+- FIX: the gate normalizes the fired set once per call - an entry that is not a 2-tuple reads as
+  no companion, an unhashable pair is skipped, and every kept pair is lowercased; the ins branch
+  and the dot-alternative lookup compare against the folded set (gene_root.lower(), change
+  tokens lowercased).
+- VERIFY: 8-shape probe (case-mismatch pair now True, ins case-mismatch True, 6 bad fired shapes
+  all read False instead of crashing, case-match unchanged); +1 regression test
+  test_required_gate_folds_casing_and_tolerates_bad_fired_rows; suite RAN 216 ALL PASS, exports
+  RAN 87 PASS, benchmark 18/18 matched 0 missed 0 extra wall 142s (no result shift).

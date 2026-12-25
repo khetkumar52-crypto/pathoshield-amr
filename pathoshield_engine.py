@@ -3629,7 +3629,7 @@ def _required_satisfied(required, fired):
     # claim degrades to unsatisfied instead of crashing the fixpoint
     if not isinstance(fired, (set, frozenset, list, tuple)):
         fired = set()
-    # flaw 565: the fired entries this gate can use are (gene, change) pairs;
+    # flaw 565-B: the fired entries this gate can use are (gene, change) pairs;
     # an entry in any other shape (a bare name a consumer wrote, a 3-tuple, a
     # scalar) reads as no companion instead of an unpack ValueError ending the
     # gate. The pairs it keeps are read CASE-INSENSITIVELY: the fired set
