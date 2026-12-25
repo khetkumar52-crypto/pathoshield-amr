@@ -1116,3 +1116,43 @@ ValueError naming the class.
 **shapes probed (SimpleNamespace refdb, real 297bp gyrA wt mapped):** codon 9999999999999999999999 -> counted in codons_outside_alignment=1, res=[], no crash; codon -5 and codon 0 on a regular AA gene -> caught by the belt-and-suspenders zero/neg guard, counted in genes_no_codon_rows=1, no call, no crash, nothing silent. pf_codon_out_of_range stays the LOADER's trace (hand-built refdb bypasses it by design).
 **verdict:** clean, no flaw 590 here. Next targets: engine insert-sweep flows (ins_aas gap sweep around lines 3399-3507), NUC Res_codon dirty token "A7".
 **NUC Res_codon dirty token "A7" (same fire, verified):** already caught by the loader's clean-single-base check - the NUC path only loads res tokens whose every base is in _NUC_BASES (flaw 482's law: "anything dirtier stays skipped and counted"), so "A7" rows are skipped with pf_rows_skipped counting them. Clean by design, no flaw.
+## flaw 590 [RESULTS-PAGE] Fri Dec 25 10:50 PM PKT
+
+**claim:** `_drug_chips` still renders a DICT, SET or FROZENSET phenotype as its
+`str()` text split on commas - the exact bracket-fragment defect flaw 576 fixed
+for lists, still open for every other collection. A multi-item dict
+`{"Aminoglycosides": 1, "Astromicin": 2}` renders two broken chips
+(`{'Aminoglycosides': 1` and `'Astromicin': 2}`), a set renders
+(`{'Aminoglycosides'` and `'Astromicin'}`), a frozenset even carries its
+`frozenset({...})` wrapper into the chips. `_pmid_links` has the same root: a
+dict PMIDs value is parsed as `str(dict)` text instead of the same "; " join law
+the 576 note says applies to list PMIDs, so brace/quote text rides along in the
+raw provenance.
+
+**probe (segment 23, this fire):** `app._drug_chips({"Aminoglycosides": 1, "Astromicin": 2})`
+-> `<span class="ps-drug">{'Aminoglycosides': 1</span><span class="ps-drug">'Astromicin': 2}</span>`;
+`_drug_chips({"Aminoglycosides", "Astromicin"})` -> same fragment shape;
+`_drug_chips(frozenset(["A","B"]))` -> `frozenset({'A'` + `'B'})`. Lists (the
+576 case) read clean. `_pmid_links({"19209951": "x", "other": 2})` -> renders
+the PMID link from str(dict) text.
+
+**the 576-pin nuance:** the 576 regression test pins `{"x": "y"}` as unchanged
+("Strings, dicts and None are unchanged") - but that pin only covers a
+SINGLE-item dict whose str() carries no comma, so the fragment defect the 576
+law exists to kill was never actually pinned for dicts; multi-item dicts and
+sets still produce it. The 590 fix updates that one assertion (the same way 576
+itself updated the old list expectation).
+
+**fix (QUEUED - app.py + test_engine.py are lane-B-locked with uncommitted
+flaw 591-B edits this fire; patch lands the moment the lock frees, then
+commit):** extend 576's collection read in `_drug_chips` to
+`(list, tuple, dict, set, frozenset)` - the same join expression works for all
+five (iterating a dict yields its keys, a set its elements; each item reads as
+its text, falsy items drop). Extend `_pmid_links`'s list branch to the same
+five collections. Update the 576 test's dict assertion
+(`{"x": "y"}` -> one chip `x`) and add multi-item dict/set/frozenset
+regression asserts + a `_pmid_links` dict case. Verify with the focused
+drug-chips battery + exports suite, then commit ONLY app.py + test_engine.py +
+this audit file (lane-B's tree edits respected, never git add -A).
+
+**status:** QUEUED, patch not yet applied (shared-file lock).
