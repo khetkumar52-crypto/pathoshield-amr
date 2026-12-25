@@ -1017,3 +1017,9 @@ read. Real numbers (3.5, 0) and int-parsable strings keep their reads.
 - found: flaw 562 already guarded the CONTAINER shape (an int, a string) but the join read the entries raw: ", ".join(_tables) with a list carrying a number (or a mixed list) crashed with TypeError "sequence item N: expected str instance, int found" (probes: [1,2] CRASH at item 0, ["Klebsiella", 2] CRASH at item 1; dict keys joined fine because Python joins keys as strings). The HTML species pill already renders each entry through _text; the TXT side didn't.
 - fix: the one-table scan description joins each entry through _text, exactly like the HTML side, so any entry shape renders as text and the real string list renders identically.
 - proof: patched _write_txt ran clean on [1,2] (renders "1, 2"), the mixed list, and the real string list unchanged.
+
+## flaw 586 [landed] render_results thresholds non-dict verdict crash
+**Where:** app.py `render_results`, both partial-hit and clean-screen verdict branches (`th = r.get("thresholds", {}) or {}`), ×2.
+**Shape:** A report whose `thresholds` value is truthy but not a dict (a string "90", the int 90, a list ["90"], True) passed the `or {}` truthiness guard and crashed the whole results page with `AttributeError: 'str' object has no attribute 'get'` on `th.get("min_identity")`. A JSON hand-edit or a serialized field that lost its shape took down the one page the user is looking at.
+**Fix:** Both sites now read `th = r.get("thresholds", {})` then the flaw-586 isinstance law: a non-dict value reads as no thresholds (engine defaults applied), matching the guard _write_txt already carried at its own footer (flaw 546's law). A real dict keeps its numbers (0.95 renders as 95%).
+**Probe:** html "90"/90/["90"]/None/{"a":1}/True all clean; real dict still renders 95% identity. txt side was already clean (guard at _write_txt:781).
