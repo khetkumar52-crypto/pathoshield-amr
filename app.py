@@ -139,6 +139,12 @@ def _db_complete_at(root, target):
     # counts as a complete database, instead of a TypeError from os.path
     if not isinstance(root, str) or not os.path.isdir(root):
         return False
+    # flaw 588: a target that is neither of the two real database names (a
+    # consumer-supplied string or a non-string) must fail closed, not fall
+    # through to the species-table check and certify a directory that holds
+    # neither database's shape as "complete"
+    if not (isinstance(target, str) and (target == REFDB or target == PFDB)):
+        return False
     if target == REFDB:
         if not os.path.isfile(os.path.join(root, "phenotypes.txt")):
             return False
