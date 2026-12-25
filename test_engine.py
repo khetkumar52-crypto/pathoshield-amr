@@ -3378,6 +3378,30 @@ def test_benchmark_regression_reads_odd_previous_rows_honestly():
                                {"matched": [], "mutations": [], "partials": 1})
 
 
+def test_parse_allele_name_reads_non_string_header_as_no_name():
+    """flaw 568-B: a header that is not a string (None from a consumer that
+    read an empty row, a number) crashed with a raw AttributeError on .split;
+    it reads as no allele name instead."""
+    assert ReferenceDB.parse_allele_name(None) == ("", "", "")
+    assert ReferenceDB.parse_allele_name(123) == ("", "", "")
+    assert ReferenceDB.parse_allele_name([]) == ("", "", "")
+
+
+def test_parse_allele_name_strips_stray_whitespace():
+    """flaw 568-B: a header carrying stray whitespace ('  gyrA _ 1 _ S83L  ')
+    filed a padded family ('  gyrA ') that never joined the clean family
+    'gyrA': the seed-density ranking splits, the same-family locus merge
+    splits, and the phenotype lookup (which strips) never matches, so the
+    allele reads as phenotype-less. The parse strips the header and each
+    part, so the padded name parses exactly like the clean one, and an
+    all-whitespace header names no allele."""
+    assert ReferenceDB.parse_allele_name("  gyrA _ 1 _ S83L  ") \
+        == ReferenceDB.parse_allele_name("gyrA_1_S83L")
+    assert ReferenceDB.parse_allele_name(" mcr-1.1_1_KP347127 ") \
+        == ReferenceDB.parse_allele_name("mcr-1.1_1_KP347127")
+    assert ReferenceDB.parse_allele_name("   ") == ("", "", "")
+
+
 def test_required_gate_folds_casing_and_tolerates_bad_fired_rows():
     """flaw 565-B: the companion gate reads a fired entry that is not a
         (gene, change) pair as no companion instead of an unpack ValueError

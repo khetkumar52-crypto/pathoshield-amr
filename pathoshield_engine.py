@@ -549,7 +549,23 @@ class ReferenceDB:
         "050608", which shredded 68 shipped records into bogus one-allele
         families (breaking the family's seed-density ranking and the same-family
         locus merge) and printed a wrong gene name in every report."""
-        parts = header.split("_")
+        # flaw 568-B: a header that is not a string (None or a number from a
+        # consumer that read an empty row) crashed with a raw AttributeError
+        # on .split; it reads as no allele name instead. And stray whitespace
+        # around the header or its parts ('  gyrA _ 1 _ S83L  ') used to file
+        # a padded family ('  gyrA ') that never joined the clean family
+        # 'gyrA': the seed-density ranking splits, the same-family locus merge
+        # splits, and the phenotype lookup (which strips, flaw 677-side) never
+        # matches the padded name, so the allele reads as phenotype-less and a
+        # full load can falsely raise the flaw-445 stranded-families error.
+        # Strip the header and each part once here, so the padded name parses
+        # exactly like the clean one.
+        if not isinstance(header, str):
+            return "", "", ""
+        header = header.strip()
+        if not header:               # an all-whitespace header names no allele
+            return "", "", ""
+        parts = [p.strip() for p in header.split("_")]
         # flaw 466: the underscored-accession rule demanded an ALL-DIGIT body,
         # so it caught the legacy NG_050608 style but missed every RefSeq WGS
         # accession whose body is letters-then-digits (NZ_LWGP01000001): those

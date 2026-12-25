@@ -646,3 +646,23 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   symlink -> honest SystemExit; fifo -> honest SystemExit instead of blocking); +1 regression
   test test_rebuild_pack_rejects_symlinks_and_special_files (first rebuild_dbs.py coverage);
   suite RAN 218 (109+109 split halves under load) ALL PASS, exports RAN 87 PASS.
+
+## flaw 568-B [lane B] - parse_allele_name crashed on a non-string header and kept stray whitespace, filing a padded family that never joined its clean family (2026-12-25 ~5:45 PM PKT)
+- FOUND: two shapes, same helper. (1) A header that is not a string (None from a
+  consumer that read an empty row, a number) crashed with a raw AttributeError on
+  .split. (2) A header carrying stray whitespace ('  gyrA _ 1 _ S83L  ') filed a
+  PADDED family ('  gyrA ') that never joined the clean family 'gyrA': the
+  seed-density ranking splits, the same-family locus merge splits, and the
+  phenotype lookup (which strips, per its own strip) never matches the padded
+  name, so every allele of that family reads as phenotype-less and a full load
+  can falsely raise the flaw-445 stranded-families error. The other name paths
+  already strip (read_fasta's id extraction, the phenotype table's key strip);
+  only this parser did not.
+- FIX: a non-string header reads as no allele name (('','','')) and an
+  all-whitespace header the same; a real header is stripped once and every split
+  part is stripped, so a padded name parses byte-identically to the clean one.
+- VERIFY: before/after diff over all 3212 shipped allele names: ZERO behavior
+  change on the clean database; padded '  gyrA _ 1 _ S83L  ' now == clean
+  'gyrA_1_S83L' (('gyrA','gyrA','S83L')); None/123/'   ' -> ('','',''), no crash;
+  +2 regression tests (first parse_allele_name non-string/whitespace coverage);
+  suite RAN 220 (110+110 split halves under load) ALL PASS, pyflakes clean.
