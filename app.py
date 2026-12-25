@@ -1480,14 +1480,28 @@ def render_results(r):
                    'in house genes (no acquired gene reached the threshold). Mutations are '
                    'organism-specific: check the species table used.</p></div>')
     elif part:
-        th = r.get("thresholds", {}) or {}
+        th = r.get("thresholds", {})
+        # flaw 586: a thresholds value that is not a dict read through .get()
+        # with a bare truthiness guard - the `or {}` only catches None and "",
+        # so a string, number or list the JSON layer or a hand-edited file
+        # carried crashed the whole page with "'str' object has no attribute
+        # 'get'" instead of reading as no thresholds (defaults applied)
+        if not isinstance(th, dict):
+            th = {}
         verdict = (f'<div class="ps-card ps-verdict-clean"><h2>&#10003; No resistance call</h2>'
                    f'<p>Nothing reached the call threshold (&ge;{100*_num_or(th.get("min_identity"), 0.90):.0f}% identity, '
                    f'&ge;{100*_num_or(th.get("min_coverage"), 0.90):.0f}% coverage), but '
                    f'{len(part)} partial similarit{"ies are" if len(part) > 1 else "y is"} listed below. '
                    'A partial hit often means a relative or homolog, not a resistance gene.</p></div>')
     else:
-        th = r.get("thresholds", {}) or {}
+        th = r.get("thresholds", {})
+        # flaw 586: a thresholds value that is not a dict read through .get()
+        # with a bare truthiness guard - the `or {}` only catches None and "",
+        # so a string, number or list the JSON layer or a hand-edited file
+        # carried crashed the whole page with "'str' object has no attribute
+        # 'get'" instead of reading as no thresholds (defaults applied)
+        if not isinstance(th, dict):
+            th = {}
         verdict = ('<div class="ps-card ps-verdict-clean"><h2>&#10003; Clean screen</h2>'
                    f'<p>No resistance allele reached the reporting threshold '
                    f'(&ge;{100*_num_or(th.get("min_identity"), 0.90):.0f}% identity, '
