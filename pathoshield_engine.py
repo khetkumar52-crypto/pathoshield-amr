@@ -4094,7 +4094,14 @@ def interpret(hits, mutations):
                  if is_critical(m.get("gene", ""))
                  or phenotype_names_carbapenem(m.get("phenotype"), m.get("notes"))]
     for m in crit_muts:
-        m["display"] = f'{m["gene"]} {m.get("change", "")}'
+        # flaw 575: a mutation row with NO gene key but a carbapenem
+        # phenotype still earns its critical badge (is_critical and
+        # phenotype_names_carbapenem both read via .get), and then the
+        # display line indexed m["gene"] directly - a KeyError that killed
+        # the whole bucketing step on one hand-built row. Every other gene
+        # access here reads via .get with a fallback (the genes sort reads
+        # "?", flaw 510); the display reads the same way.
+        m["display"] = f'{m.get("gene", "?")} {m.get("change", "")}'
     crit = crit + crit_muts
     return {"detected": detected, "partial": partial, "critical": crit,
             "low_confidence": low, "by_class": lines, "mutations": mutations}

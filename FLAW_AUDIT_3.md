@@ -897,3 +897,15 @@ Test: test_benchmark_comparisons_tolerate_non_dict_sides (both sides
 junked in turn for both functions; the honest pair still flags a
 matched-set change and a partials count change). Suite 230 ALL PASS;
 pyflakes clean.
+## flaw 575 [CRITICAL-DISPLAY] interpret's critical display indexed m["gene"] directly (lane A's fix, committed by lane B)
+### note (2026-12-25 ~2:40 PM PKT, lane B)
+The other lane's engine fix for flaw 575 sat uncommitted in
+pathoshield_engine.py while its test (test_interpret_critical_display_
+reads_a_missing_gene_key) rode into lane B's 575-B commit - CI run
+51763996257 went red on 3.11 with KeyError('gene') for exactly that
+reason, the same pattern as flaw 571-B. Verified the fix locally on the
+uncommitted tree (all three assertions pass), then committed it:
+interpret()'s critical display line reads m.get("gene", "?") with the
+same fallback the genes sort uses (flaw 510) instead of indexing the key
+raw; no gene reads as "?", a non-string gene renders its text form, a
+real gene is untouched.
