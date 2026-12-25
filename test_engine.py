@@ -4860,3 +4860,20 @@ def test_prune_negative_keep_never_targets_the_newest_file():
     # it reads as 0, which deletes exactly what a keep=0 would
     assert app._prune_report_files(d, 'zz', keep=-1, min_age_seconds=0) == 1
     assert os.listdir(d) == []
+
+def test_usable_mut_rows_container_shapes():
+    """flaw 573: _usable_mut_rows iterated raw_rows with no container guard,
+        so a mutation table that arrived as None, a number or a bool crashed
+        the point scan with "'NoneType' object is not iterable" - the flaw
+        550 law guarded the ROW shapes but left the container open. A
+        non-list/tuple container (None, 7, True, a set, a generator's None
+        sibling) reads as no rows; a string, which is iterable but names no
+        row, reads as no rows too."""
+    import pathoshield_engine as pe
+    for bad in (None, 7, True, {}, 2.5):
+        assert pe._usable_mut_rows(bad) == [], bad
+    assert pe._usable_mut_rows("xx") == []
+    good = [{"codon": 5, "gene": "g"}, {"codon": "5", "gene": "g"},
+            {"codon": 6}, "junk", None]
+    assert pe._usable_mut_rows(good) == [{"codon": 5, "gene": "g"}]
+    assert pe._usable_mut_rows([]) == []

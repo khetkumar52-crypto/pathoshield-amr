@@ -2615,6 +2615,16 @@ def _usable_mut_rows(raw_rows):
     # flaw 550: a mutation-table entry that is not a dict, or a row without a
     # usable integer codon and gene key, cannot vote on a resistance call; read
     # it as no row instead of a TypeError/KeyError ending the point scan
+    # flaw 573: the container itself gets the same law. raw_rows came from
+    # mutation_tables, which a damaged or hand-rebuilt species table could
+    # carry as None, a number or a bool (the loader's own shape is a list,
+    # but the caller's .get(sp, []) already proves the table can be absent):
+    # iterating None crashed the point scan with "'NoneType' object is not
+    # iterable" instead of reading as no rows. A non-list/tuple container
+    # reads as no rows; a string is iterable but names no row, so it reads
+    # as no rows too (the old code happened to survive it by accident).
+    if not isinstance(raw_rows, (list, tuple)):
+        return []
     rows = []
     for m in raw_rows:
         if not isinstance(m, dict):

@@ -804,3 +804,18 @@ download - as over-cap and deletable.
 Tests: test_prune_junk_keep_and_age_read_as_defaults, 
 test_prune_negative_keep_never_targets_the_newest_file (negative keep
 spares a fresh file and prunes old ones like keep=0). Pyflakes clean.
+## flaw 573-B [MUTROWS-CONTAINER] _usable_mut_rows iterated a raw container
+### found (2026-12-25 ~1:58 PM PKT, lane B)
+Flaw 550 guarded the mutation-ROW shapes (non-dict rows, non-int codons,
+empty gene keys) but left the CONTAINER open: `_usable_mut_rows(None)`,
+`(7)` and `(True)` crashed with "'NoneType' object is not iterable". The
+callers pass `mutation_tables.get(sp, [])`, which already proves a table
+can be absent - a damaged or hand-rebuilt species table carrying a None
+or junk value ended the whole point scan instead of reading as no rows.
+A string slipped through the old code only by accident (each character
+fails the dict check), so it now reads as no rows by law, not by luck.
+### fixed
+A non-list/tuple container reads as no rows, one isinstance guard at the
+top (the flaw 542/551 container law). Row shape handling untouched.
+Test: test_usable_mut_rows_container_shapes (None/7/True/{}/2.5/"xx" all
+read as [], good rows still load, bad rows still drop). Pyflakes clean.
