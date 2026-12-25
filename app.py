@@ -738,7 +738,12 @@ def _write_txt(report, meta, path):
         if not isinstance(_pst, dict):
             _pst = {}
         if psm == "one":
-            _scan_desc = ", ".join(_tables) or "one species table"
+            # flaw 585: the join read the entries RAW, so a list carrying a
+            # non-string (a number or a mixed list a consumer-supplied meta
+            # brought in) crashed the whole TXT export with TypeError
+            # "expected str instance" - the HTML species pill already renders
+            # each entry through _text, the TXT side does the same now
+            _scan_desc = ", ".join(_text(t) for t in _tables) or "one species table"
         elif psm == "all":
             _scan_desc = ("all %d species tables" % len(_tables)) if _tables else "all species tables"
         else:
