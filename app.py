@@ -823,6 +823,16 @@ def _write_txt(report, meta, path):
         if not isinstance(_missing_tables, (list, tuple, set)):
             _missing_tables = []
         if _missing_tables:
+            # flaw 594: the flaw 546 guard checked the CONTAINER shape but not
+            # the ITEMS, so a consumer-supplied meta carrying a non-string in
+            # tables_missing (a number, None, a nested list) crashed the whole
+            # TXT export with TypeError "'<' not supported between instances of
+            # 'int' and 'str'" from sorted() - after the JSON and CSV files had
+            # already landed. A non-string names no table (the flaw 574 law,
+            # the species list's own fix): it drops out, the sort runs over
+            # names only.
+            _missing_tables = [t for t in _missing_tables if isinstance(t, str)]
+        if _missing_tables:
             L.append("Point-mutation tables MISSING from the bundled database (scan skipped "
                      "for them): %s" % ", ".join(sorted(_missing_tables)))
     if part:

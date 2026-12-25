@@ -647,6 +647,27 @@ def test_render_and_txt_surface_missing_pointfinder_tables():
     html2 = app.render_results(dict(rep, point_stats={"wildtype_genes_loaded": 3}))
     assert "missing from the bundled" not in html2
 
+def test_txt_missing_tables_drops_nonstring_items():
+    """flaw 594 regression: the flaw 546 guard checked the CONTAINER shape of
+    point_stats.tables_missing but not the ITEMS, so a consumer-supplied meta
+    carrying a non-string (a number, None, a nested list) crashed the whole
+    TXT export with TypeError "'<' not supported between instances of 'int'
+    and 'str'" from sorted() - after the JSON and CSV files had already
+    landed. A non-string names no table (the flaw 574 law): it drops out and
+    the sort runs over names only."""
+    import tempfile as tf
+    rep = dict(SAMPLE, detected=[], partial=[], low_confidence=[], mutations=[])
+    meta = dict(SAMPLE, point_scan_mode="one",
+                point_stats={"genes_mapped": 1, "genes_distinct": 1,
+                             "tables_missing": ["klebsiella_pneumoniae", 7, None, ["nested"]]})
+    p = os.path.join(tf.mkdtemp(), "r.txt")
+    app._write_txt(rep, meta, p)
+    body = open(p, encoding="utf-8").read()
+    assert "klebsiella_pneumoniae" in body, body
+    line = [l for l in body.splitlines() if "MISSING" in l][0]
+    # the non-strings dropped out: the line names ONLY the real table
+    assert line == "Point-mutation tables MISSING from the bundled database (scan skipped for them): klebsiella_pneumoniae", line
+
 def test_verdict_headline_escapes_mutations():
     """The mutation-verdict headline interpolates gene/change pairs; they must
     be HTML-escaped like every other database string."""

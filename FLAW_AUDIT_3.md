@@ -1189,3 +1189,15 @@ Tests: test_write_txt_reads_a_non_list_critical_as_no_markers (reads the file ba
 
 ## benchmark seg26 [record]
 Generated 2026-12-25T19:55:22+00:00: TOTAL matched 18, missed 0, extra 0 (pNDM-JN02_ndm1 2, pEK499_esbl 10, pOXA48_oxa48 1, SCCmec_T2_mecA 3, pVANA_vanA 2, k12_control 0). No regression; /tmp log wiped by the sandbox, the JSON is the record.
+
+## flaw 594 [REPORT LAYER]
+**Surface:** `app.py` `_write_txt` point-mutation tail, the tables-missing line.
+**Probe:** a consumer-supplied meta with `point_stats.tables_missing` carrying a non-string
+(`["klebsiella", 7, None, ["nested"]]`) plus `point_scan_mode: "one"`: the flaw 546 guard
+checked the CONTAINER shape (list/tuple/set) but not the ITEMS, so `sorted(_missing_tables)`
+raised `TypeError: '<' not supported between instances of 'int' and 'str'` and the whole TXT
+export died, after the JSON and CSV files had already landed.
+**Fix:** non-strings are dropped before the sort (a non-string names no table, the flaw 574
+law the species list already runs by); the sort runs over names only.
+**Verify:** focused battery PASS (line names only the real table); regression test
+`test_txt_missing_tables_drops_nonstring_items`; engine suite 242/242 ALL PASS; exports 88/88.
