@@ -4586,6 +4586,66 @@ def test_read_gzip_capped_reads_non_int_cap_as_default():
     # a real small cap still refuses the file
     assert app._read_gzip_capped(gp, 10) is None
 
+def test_db_archive_extraction_refuses_escaping_members():
+    """flaw 592: ensure_dbs extracted the bundled archives with
+    shutil.unpack_archive, whose tarfile default is fully trusted on Python
+    3.11: a member named "../x" wrote OUTSIDE the staging directory (probed:
+    a crafted assets-style tar landed a file one level up), an absolute-path
+    member wrote at the filesystem root or crashed mid-extract, and a
+    symlink member could point staged database content at any file on disk.
+    The read side now refuses every member that is not a regular file or
+    directory and every path that leaves the staging directory, and still
+    unpacks a real pack (regular files under a wrapper directory)."""
+    import io, os, tarfile, tempfile, gzip
+    import app
+    base = tempfile.mkdtemp()
+    data = b"x" * 8
+
+    def make_tar(path, members):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            for name, kind, blob in members:
+                if kind == "reg":
+                    ti = tarfile.TarInfo(name); ti.size = len(blob)
+                    tar.addfile(ti, io.BytesIO(blob))
+                elif kind == "sym":
+                    ti = tarfile.TarInfo(name); ti.type = tarfile.SYMTYPE
+                    ti.linkname = blob; tar.addfile(ti)
+                else:
+                    ti = tarfile.TarInfo(name); ti.type = tarfile.DIRTYPE
+                    tar.addfile(ti)
+        with open(path, "wb") as f:
+            f.write(gzip.compress(buf.getvalue()))
+
+    def refuses(path):
+        try:
+            app._extract_db_archive(path, base)
+            return False
+        except ValueError:
+            return True
+
+    # traversal member: refused, and nothing lands outside the staging dir
+    p = os.path.join(base, "a.tar.gz")
+    make_tar(p, [("../escape.txt", "reg", data)])
+    assert refuses(p)
+    assert not os.path.exists(os.path.join(os.path.dirname(base), "escape.txt"))
+    # absolute-path member: refused
+    p = os.path.join(base, "b.tar.gz")
+    make_tar(p, [("/abs.txt", "reg", data)])
+    assert refuses(p)
+    # symlink member: refused
+    p = os.path.join(base, "c.tar.gz")
+    make_tar(p, [("link.txt", "sym", "../../../etc/passwd")])
+    assert refuses(p)
+    # a real pack still extracts: regular file under a wrapper directory
+    p = os.path.join(base, "d.tar.gz")
+    make_tar(p, [("wrapper/db.duckdb", "reg", data)])
+    stage = os.path.join(base, "stage"); os.makedirs(stage)
+    app._extract_db_archive(p, stage)
+    out = os.path.join(stage, "wrapper", "db.duckdb")
+    assert os.path.isfile(out) and open(out, "rb").read() == data
+
+
 def test_gzip_upload_names_corruption_not_the_bomb():
     """flaw 591: _read_gzip_capped answered None for the decompression bomb
     AND for a truncated archive, trailing garbage, a corrupted deflate stream

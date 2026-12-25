@@ -4,7 +4,7 @@ Research-use screening tool. Not a clinical diagnostic.
 Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 """
 import functools
-import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid, zlib
+import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid, zlib, tarfile
 from datetime import datetime, timezone
 from html import escape as _escape
 import gradio as gr
@@ -182,6 +182,39 @@ def _locate_payload(tmp, target):
                       "which one to use is ambiguous, so none was staged.")
     return None, ""
 
+def _extract_db_archive(archive, tmp):
+    """Extract a bundled database archive with member validation. flaw 592:
+    shutil.unpack_archive extracted tar members with tarfile's fully-trusted
+    default (Python 3.11 has no extraction filter): a member named "../x"
+    wrote OUTSIDE the staging directory (probed: a crafted assets-style tar
+    landed a file one level up), an absolute-path member wrote at the
+    filesystem root or crashed mid-extract, and a symlink member pointed
+    staged database content at any file on disk. The write side already
+    refuses symlinks and non-regular files (flaw 567-B, rebuild_dbs
+    pack_dir); the read side refuses them too: only regular files and
+    directories, and only member paths that stay inside the staging
+    directory. A real pack built by pack_dir carries regular files only, so
+    nothing legitimate changes."""
+    with tarfile.open(archive, "r:*") as tar:
+        members = tar.getmembers()
+        for m in members:
+            if not (m.isreg() or m.isdir()):
+                raise ValueError(
+                    f"{os.path.basename(archive)} member {m.name!r} is not a regular "
+                    "file or directory (a symlink, a hardlink or a device node); "
+                    "refusing to extract. Rebuild the archive from refdb/ or pfdb/ "
+                    "with rebuild_dbs.py and re-commit.")
+            name = m.name.replace("\\", "/")
+            if (os.path.isabs(name) or ".." in name.split("/")
+                    or (len(name) > 1 and name[1] == ":")):
+                raise ValueError(
+                    f"{os.path.basename(archive)} member {m.name!r} escapes the "
+                    "staging directory (a ../ or absolute path); refusing to "
+                    "extract. Rebuild the archive from refdb/ or pfdb/ with "
+                    "rebuild_dbs.py and re-commit.")
+        tar.extractall(tmp, members=members)
+
+
 class SwapError(Exception):
     """The fresh database extracted fine but could not be swapped into place."""
 
@@ -221,7 +254,7 @@ def ensure_dbs():
             else:
                 tmp = tempfile.mkdtemp(prefix="pathoshield-db-")
                 try:
-                    shutil.unpack_archive(archive, tmp)
+                    _extract_db_archive(archive, tmp)
                     root, locate_note = _locate_payload(tmp, target)
                     if root is None:
                         fail = locate_note or (f"{archive} did not contain a usable {target} "
