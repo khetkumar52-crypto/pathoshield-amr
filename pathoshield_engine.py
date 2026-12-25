@@ -330,7 +330,21 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     to the caller's original file, so the report must say so; without a dict the
     behaviour is byte-identical to before and nothing is counted.
     """
+    # flaw 565: a caller whose path slot holds something that is not a path
+    # (None, a number, a container) used to crash on open() with a raw
+    # TypeError instead of the honest missing-input error this reader already
+    # raises for FASTQ input; and a notes argument that is neither None nor a
+    # dict (a list, a string) crashed when the cleanup counters were written
+    # into it. A non-path reads as the honest error, a non-dict notes reads as
+    # no notes: counting goes nowhere instead of crashing the read.
+    if notes is not None and not isinstance(notes, dict):
+        notes = None
     if is_path:
+        if not isinstance(path_or_text, str):
+            raise ValueError(
+                "read_fasta was asked to read a FILE but received "
+                f"{type(path_or_text).__name__} instead of a file path."
+            )
         with open(path_or_text, "r", encoding="utf-8", errors="replace") as fh:
             raw = fh.read()
     else:
@@ -3615,6 +3629,25 @@ def _required_satisfied(required, fired):
     # claim degrades to unsatisfied instead of crashing the fixpoint
     if not isinstance(fired, (set, frozenset, list, tuple)):
         fired = set()
+    # flaw 565: the fired entries this gate can use are (gene, change) pairs;
+    # an entry in any other shape (a bare name a consumer wrote, a 3-tuple, a
+    # scalar) reads as no companion instead of an unpack ValueError ending the
+    # gate. The pairs it keeps are read CASE-INSENSITIVELY: the fired set
+    # spans the whole species scan (whatever copy carried the call), two
+    # tables can spell the same gene two ways ("gyrA" vs "GYRA") or the same
+    # change two ways ("S83L" vs "s83l"), and casing is not biology (the same
+    # law flaw 519 applied to the mutation merge), so a casing-only spelling
+    # difference between the row's required token and the companion's fired
+    # call must never drop a real companion claim.
+    _fired = set()
+    for _entry in fired:
+        if not isinstance(_entry, tuple) or len(_entry) != 2:
+            continue
+        try:
+            _fired.add((str(_entry[0]).lower(), str(_entry[1]).lower()))
+        except TypeError:
+            continue
+    fired = _fired
     for alt in required.split(";"):
         alt = alt.strip()
         if not alt:
@@ -3643,7 +3676,7 @@ def _required_satisfied(required, fired):
             # on the same gene root; equating codons would compare an AA
             # codon against a nucleotide position, which no table intends.
             if re.fullmatch(r"ins\d*", spec):
-                if any(gr == gene_root
+                if any(gr == gene_root.lower()
                        and re.fullmatch(r"\d+ins\w*", ch)
                        for gr, ch in fired):
                     continue
@@ -3667,7 +3700,7 @@ def _required_satisfied(required, fired):
                     _first = _p
                 elif not any(ch.isdigit() for ch in _p):
                     specs.add(_first[:-1] + _p)
-            if not any((gene_root, a) in fired for a in specs):
+            if not any((gene_root.lower(), a.lower()) in fired for a in specs):
                 ok = False
                 break
         if ok:

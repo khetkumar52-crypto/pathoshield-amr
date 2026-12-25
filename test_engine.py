@@ -3284,6 +3284,35 @@ def test_carbapenem_phenotype_conditional_on_unverified_companion_not_badged():
     assert 'blaOXA-51' not in crit, crit
     assert 'blaSME-1' in crit, crit
 
+def test_required_gate_folds_casing_and_tolerates_bad_fired_rows():
+    """flaw 565: the companion gate reads a fired entry that is not a
+        (gene, change) pair as no companion instead of an unpack ValueError
+        ending the gate, and compares the pair CASE-INSENSITIVELY (flaw
+        519's law): the fired set spans the whole species scan, two tables
+        can spell the same gene two ways ("gyrA" vs "GYRA") or the same
+        change two ways ("S83L" vs "s83l"), and casing is not biology, so a
+        casing-only spelling difference must never drop a real companion
+        claim."""
+    # casing-only spelling differences between the row's required token and
+    # the fired call satisfy the gate exactly like the case-matched pair
+    assert _required_satisfied("gyrA_1_S83L", {("gyra", "s83l")}) is True
+    assert _required_satisfied("GYRA_1_s83l", {("gyrA", "S83L")}) is True
+    assert _required_satisfied("rpoB_1_ins475", {("RPOB", "1419insGGG")}) is True
+    assert _required_satisfied("gyrA_1_S83L.W", {("gyrA", "s83w")}) is True
+    # case-matched behaviour is unchanged
+    assert _required_satisfied("gyrA_1_S83L", {("gyrA", "S83L")}) is True
+    # a real mismatch still fails: different change, different gene root
+    assert _required_satisfied("gyrA_1_S83L", {("parC", "s83l")}) is False
+    assert _required_satisfied("gyrA_1_S83L", {("gyrA", "d82g")}) is False
+    # a fired entry that is not a (gene, change) pair reads as no companion,
+    # never an unpack ValueError ending the gate (flaw 520 only guarded the
+    # container's type, not its entries)
+    for bad in ([], ["gyrA"], [(1, 2)], [(None, None)], [("gyrA",)],
+                [(["gyrA"], "S83L")]):
+        assert _required_satisfied("gyrA_1_S83L", bad) is False
+    # empty required still passes without touching the fired set at all
+    assert _required_satisfied("", ["garbage"]) is True
+
 def test_required_gate_accepts_non_string_required():
     """flaw 511: a consumer-supplied required row with a non-string value
     must read as text that names no companion, not crash the fixpoint."""
@@ -4382,6 +4411,26 @@ def test_num_or_reads_bool_as_default():
     assert app._num_or(0.85, 0.9) == 0.85
     assert app._num_or("x", 0.9) == 0.9
     assert app._num_or([1], 0.9) == 0.9
+
+
+
+def test_read_fasta_rejects_non_path_and_non_dict_notes():
+    """flaw 565: read_fasta with is_path=True crashed on open() with a raw
+    TypeError when the path slot held None/number/container, and crashed with
+    TypeError on the counters when notes was a non-None non-dict."""
+    import pathoshield_engine as pe
+    for bad in (None, 5, ["x"], {"a": 1}):
+        try:
+            pe.read_fasta(bad, is_path=True)
+            raised = False
+        except ValueError:
+            raised = True
+        assert raised, f"non-path {bad!r} did not raise the honest ValueError"
+    # notes: non-dict reads as no notes, dict still records
+    assert pe.read_fasta(">c\nACGT", False, [1]) == [("c", "ACGT")]
+    n = {}
+    pe.read_fasta(">c\nAC-GT", False, n)
+    assert n["gap_chars_removed"] == 1
 
 
 if __name__ == '__main__':
