@@ -1035,10 +1035,21 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
 
         report = interpret(hits, muts)
         # present rows in a stable, scannable order: drug class, then strongest evidence first
+        # flaw 581: the display sort read h["identity_pct"] DIRECTLY, so a report row
+        # missing that optional field (the flaw 504/515 law says a row like that must
+        # not take a whole step down) crashed the WHOLE screen with a KeyError right
+        # after the bucketing step had carefully kept it alive, and a row carrying a
+        # non-numeric identity (a string a consumer-supplied bucket brought in) died
+        # with TypeError on the unary minus. The same _num_pct law the TXT export
+        # uses reads the field: a finite number keeps its value, everything else
+        # sorts as 0 (last among its class), never a crash.
+        def _sort_id(v):
+            return (float(v) if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and math.isfinite(v) else 0.0)
         report["detected"] = sorted(report["detected"],
-                                    key=lambda h: (h.get("drug_class", ""), -h["identity_pct"]))
+                                    key=lambda h: (h.get("drug_class", ""), -_sort_id(h.get("identity_pct"))))
         report["partial"] = sorted(report["partial"],
-                                   key=lambda h: (h.get("drug_class", ""), -h["identity_pct"]))
+                                   key=lambda h: (h.get("drug_class", ""), -_sort_id(h.get("identity_pct"))))
     except MemoryError:
         return _error_card("The Space ran out of memory screening this input. "
                            "Try a smaller plasmid or contig subset first.")
