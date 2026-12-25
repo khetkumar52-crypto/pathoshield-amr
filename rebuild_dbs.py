@@ -18,6 +18,13 @@ import argparse, gzip, io, os, sys, tarfile
 
 def pack_dir(src, dest):
     """Pack the files under src deterministically into a gzipped tar at dest."""
+    # flaw 578: a src or dest that is not a path-like (None, a number from a
+    # scripted caller) crashed os.path.abspath with a raw TypeError instead of
+    # the honest SystemExit every other bad-input path in this tool gives
+    if not isinstance(src, (str, bytes, os.PathLike)):
+        raise SystemExit(f"source directory missing or empty: {src!r}")
+    if not isinstance(dest, (str, bytes, os.PathLike)):
+        raise SystemExit(f"destination is not a usable path: {dest!r}")
     src = os.path.abspath(src)
     if not os.path.isdir(src) or not os.listdir(src):
         raise SystemExit(f"source directory missing or empty: {src}")

@@ -1512,6 +1512,26 @@ def test_pack_dir_excludes_hidden_dirs_and_pycache():
     assert 'refdb/sub/nested.fsa' in members, members
     assert not any(('.git' in m or '__pycache__' in m or '.DS_Store' in m for m in members)), members
 
+def test_pack_dir_junk_paths_exit_honest_not_typeerror():
+    """flaw 578: rebuild_dbs.pack_dir sent a non-path-like src or dest (None,
+        a number from a scripted caller) straight into os.path.abspath, which
+        crashed with a raw TypeError instead of the honest SystemExit every
+        other bad-input path in the packing tool gives."""
+    import importlib
+    rd = importlib.import_module('rebuild_dbs')
+    for junk in (None, 7, {"a": 1}):
+        try:
+            rd.pack_dir(junk, "/tmp/out.tgz")
+            raise AssertionError(f"src {junk!r} must SystemExit, not return")
+        except SystemExit as e:
+            assert "source directory" in str(e), e
+        try:
+            rd.pack_dir("/tmp", junk)
+            raise AssertionError(f"dest {junk!r} must SystemExit, not return")
+        except SystemExit as e:
+            assert "destination" in str(e), e
+
+
 def test_pointfinder_rows_with_stray_whitespace_still_load():
     """A PointFinder phenotype table re-exported from Excel carries stray
     spaces ("AA ", " S"): comparing the raw cell silently dropped the whole
@@ -4838,6 +4858,48 @@ def test_interpret_critical_display_reads_a_missing_gene_key():
     assert r2["critical"][0].get("display") == "blaKPC G56D"
     r3 = pe.interpret([], [{"gene": {"junk": 1}, "phenotype": "Meropenem"}])
     assert r3["critical"][0].get("display") == "{'junk': 1} "
+
+
+def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
+    """flaw 576: a LIST phenotype read as its str() text and then split on
+    commas, so ["a", {"b": 1}] became two broken chips ("['a'" and
+    "{'b': 1}]") with bracket and quote fragments rendered as drug names. The
+    list now joins its items (each read as text, falsy items dropped) before
+    the split - one chip per item - the same law _pmid_links applies to list
+    PMIDs. Strings, dicts and None are unchanged."""
+    import app
+    assert app._drug_chips(["a", {"b": 1}]) == (
+        '<span class="ps-drug">a</span>'
+        '<span class="ps-drug">{&#x27;b&#x27;: 1}</span>')
+    assert app._drug_chips(["Ampicillin", "Ciprofloxacin"]) == (
+        '<span class="ps-drug">Ampicillin</span>'
+        '<span class="ps-drug">Ciprofloxacin</span>')
+    assert app._drug_chips("Ampicillin, Ciprofloxacin") == (
+        '<span class="ps-drug">Ampicillin</span>'
+        '<span class="ps-drug">Ciprofloxacin</span>')
+    assert app._drug_chips({"x": "y"}) == (
+        '<span class="ps-drug">{&#x27;x&#x27;: &#x27;y&#x27;}</span>')
+    assert app._drug_chips(None) == ""
+    assert app._drug_chips(["a", None, "c"]) == (
+        '<span class="ps-drug">a</span>'
+        '<span class="ps-drug">c</span>')
+
+
+def test_num_or_reads_a_nonfinite_float_as_the_default():
+    """flaw 577: a non-finite float (nan, inf) passed _num_or's isinstance
+    check and returned AS IS, so a nan threshold made every identity
+    comparison False (nothing ever gets called) and an inf genome size
+    rendered as "inf bp". The law _bar applies (nan must not dress itself up)
+    and flaw 447's JSON null apply here too: a non-finite float reads as the
+    caller's default, like any other non-number. Real numbers and strings
+    that parse keep their reads."""
+    import app
+    assert app._num_or(float("nan"), 0.90) == 0.90
+    assert app._num_or(float("inf"), 0.90) == 0.90
+    assert app._num_or(float("-inf"), 0.90) == 0.90
+    assert app._num_or(3.5, 0.90) == 3.5
+    assert app._num_or(True, 0.90) == 0.90
+    assert app._num_or("hi", 0.90) == 0.90
 
 
 if __name__ == '__main__':

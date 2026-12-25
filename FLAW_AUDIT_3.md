@@ -1035,3 +1035,17 @@ read. Real numbers (3.5, 0) and int-parsable strings keep their reads.
 **Shape:** A `target` that is neither of the two real database names (a junk string like "junk"/"REFDB", or a non-string like 5) fell past the `target == REFDB` check into the pfdb species-table check, so `_db_complete_at("/tmp", 5)` returned True: any directory with files certified as "a complete <junk> database". The fail-closed law every other consumer-supplied shape follows (flaw 511's "text that names no real companion drops the claim") was missing for the target axis. Real callers always pass the two literals (ensure_dbs 205/206/210, _locate_payload 167/170), so nothing on the boot path changed.
 **Fix:** After the root check, a target that is not the exact string REFDB or PFDB reads as not a complete database (fail closed), like the root's own flaw-527 guard.
 **Probe:** ("/tmp","junk"), ("/tmp",5), ("/tmp","REFDB") now False (was True); ("/nonexistent_x","refdb") still False; real ("refdb","refdb") and ("pfdb","pfdb") still True.
+## flaw 578-B [PACK-TOOL] rebuild_dbs.pack_dir crashed on a non-path-like src or dest instead of an honest SystemExit
+### found (2026-12-25 ~3:12 PM PKT, lane B)
+pack_dir(None/7/{} , ...) crashed os.path.abspath with a raw TypeError
+("expected str, bytes or os.PathLike object") instead of the honest
+SystemExit every other bad-input path in the packing tool gives.
+Reached only from a scripted caller (main passes argv strings), but the
+tool's own law is honest exits, not tracebacks.
+### fixed
+Non-path-like src and dest are refused up front with the tool's own
+SystemExit wording (source/destination lines), before abspath. Real
+paths behave exactly as before.
+Test: test_pack_dir_junk_paths_exit_honest_not_typeerror. Suite 234 ALL
+PASS (landed Fri 9:10 PM PKT after two stalled suite runs); pyflakes
+clean.
