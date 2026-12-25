@@ -819,3 +819,24 @@ A non-list/tuple container reads as no rows, one isinstance guard at the
 top (the flaw 542/551 container law). Row shape handling untouched.
 Test: test_usable_mut_rows_container_shapes (None/7/True/{}/2.5/"xx" all
 read as [], good rows still load, bad rows still drop). Pyflakes clean.
+
+## flaw 572 [lane A] - run_screen crashed on a non-callable progress (2026-12-25 ~2:00 PM PKT)
+
+- FLAW: run_screen pokes the UI's progress tracker five times (a fraction
+  plus a status line). A consumer-supplied progress in a non-callable shape
+  (a number, a string, a dict a consumer wrote in place of the tracker) is
+  not a tracker: the first poke at line 911 raised
+  "TypeError: 'int' object is not callable" and killed the whole screen
+  AFTER the databases were already loaded - the user's time spent indexing
+  and scanning was wasted on a crash the input guards upstream never saw.
+- FIX: a progress that is not a callable reads as NO progress reporting (a
+  no-op the five pokes land on). None keeps its meaning (the caller gave
+  none, so the UI's own gr.Progress is used); a real callable passes
+  through untouched, its own behaviour its own business. New helper
+  _as_progress, called once at the top of run_screen.
+- VERIFY: probe with a real 2400bp FASTA and progress=12345 crashed with
+  TypeError before the patch, completes normally after (returns the 3-tuple);
+  no-op reads pokes honestly (p(0.5, desc="x") is None); real callable and
+  None semantics unchanged. +1 regression test
+  test_as_progress_reads_a_noncallable_as_no_progress; suites: test_engine
+  231/231 PASS (two chunks, 115+116), test_exports 87/87 PASS.
