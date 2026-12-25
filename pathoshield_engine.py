@@ -1178,6 +1178,21 @@ class ReferenceDB:
                     if not pos_text.isdigit() or int(pos_text) == 0:
                         self.pf_rows_skipped += 1
                         continue
+                    # flaw 587: a Res_codon token that is not a clean amino
+                    # acid letter (a "T7" a spreadsheet auto-fill produced, a
+                    # "G!" typo, a digit list) loaded as a live substitution
+                    # row - the row looked live in the table yet could never
+                    # match any translated aa, the exact flaw 571-B shape the
+                    # lowercase fix warned about. Require every comma token to
+                    # be a clean aa letter ('*' keeps its nonsense-row shape,
+                    # flaw 483's sibling); anything dirtier is skipped and
+                    # counted like the other dirty shapes.
+                    _res_toks = [a.strip().upper() for a in row["Res_codon"].split(",") if a.strip()]
+                    if (not _res_toks
+                            or any(t != "*" and any(c not in _AA_LETTERS for c in t)
+                                   for t in _res_toks)):
+                        self.pf_rows_skipped += 1
+                        continue
                     muts.append({
                         "gene": gene,
                         "acc": acc,
@@ -1185,7 +1200,7 @@ class ReferenceDB:
                         "codon": int(pos_text),
                         "ref_aa": ref_aa_u,
                         "res_aa": str(row["Res_codon"]).strip().upper(),
-                        "res_list": [a.strip().upper() for a in row["Res_codon"].split(",") if a.strip()],
+                        "res_list": _res_toks,
                         "class": str(row.get("Class", "")).strip(),
                         "phenotype": str(row["Phenotype"]).strip(),
                         "pmids": str(row.get("PMID", "")).strip(),
