@@ -1049,3 +1049,28 @@ paths behave exactly as before.
 Test: test_pack_dir_junk_paths_exit_honest_not_typeerror. Suite 234 ALL
 PASS (landed Fri 9:10 PM PKT after two stalled suite runs); pyflakes
 clean.
+## flaw 589 [load_resfinder include_classes junk items crash the honest rejection]
+
+**Surface:** `ReferenceDB._load_resfinder` — the `include_classes` unknown-class
+guard (engine line ~662).
+
+**Probe:** `ReferenceDB("refdb", include_classes=[None])` ->
+`TypeError: sequence item 0: expected str instance, NoneType found` (the honest
+ValueError path itself crashed: `', '.join(unknown)` on a non-string item).
+`include_classes=[5, "beta-lactam"]` -> `TypeError: '<' not supported between
+instances of 'str' and 'int'` (mixed-type `sorted(set(include_classes))`).
+A junk item inside the class list killed the whole database build with a raw
+TypeError instead of the honest unknown-class ValueError. Same law as flaw
+577 (junk species inside the pointfinder species list): a non-string names no
+class, so it drops out; strings are stripped first, so an Excel-re-exported
+padded name (" beta-lactam ") still matches the real class file.
+
+**Fix:** the include_classes guard now filters non-string items and strips
+strings before the unknown check. Junk-only lists reduce to the empty
+restriction (0 alleles, the by-design `include_classes=[]` shape); genuinely
+unknown class names still raise the honest ValueError.
+
+**Verify:** [None] -> clean 0 alleles; [5] -> clean 0 alleles;
+["beta-lactam", 5] -> clean 2031 alleles (junk dropped, class loaded);
+[" beta-lactam "] -> clean 2031 alleles; ["unknown_class"] -> honest
+ValueError naming the class.

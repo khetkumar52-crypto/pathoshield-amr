@@ -660,6 +660,17 @@ class ReferenceDB:
                 f"not {include_classes!r}: the screen loads only the classes "
                 "you name, or every class when the list is omitted")
         if include_classes is not None:
+            # flaw 589: a junk item inside the list (None, a number a caller
+            # passed) crashed the honest rejection itself - sorted() blew up
+            # on mixed types and ', '.join() on a non-string - so one junk
+            # item killed the whole database build with a raw TypeError
+            # instead of the honest unknown-class ValueError. A non-string
+            # names no class, so it drops out here the same way the flaw 577
+            # species-list law drops junk species, and a string is stripped
+            # first so an Excel-re-exported padded name (" beta-lactam ")
+            # still matches the real class file.
+            include_classes = [c.strip() for c in include_classes
+                               if isinstance(c, str)]
             known = {f[:-4] for f in os.listdir(refdb_dir)
                      if f.endswith(".fsa") and f != "all.fsa"}
             unknown = sorted(set(include_classes) - known)
