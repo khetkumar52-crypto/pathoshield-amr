@@ -1096,3 +1096,17 @@ ValueError naming the class.
   flaw 573 test's exact-equality expectation; the test was updated to assert
   the new normalized shape (codon+gene substance unchanged, junk rows still
   dropped) rather than weakening it.
+## flaw 590-B [RESULTS-PAGE] Fri Dec 25 ~10:30 PM PKT
+- flaw: _bar() called float(pct) directly on the identity_pct it renders, and
+  float(True) is 1.0, so a report row carrying a bool where a number should
+  be rendered as a confident 1.0% bar instead of reading as no number at all.
+  Every other number reader applies the flaw 564 law (a bool is not a
+  number); fmt_loc's own coordinate check and _num_or's default read both
+  already do. The bar helper was the one renderer left trusting a bool.
+- fix: a bool pct reads as 0.0 before the float conversion; real numbers
+  (int/float/numeric strings) keep their reads, and the NaN/inf/clamp laws
+  are untouched.
+- test: test_bar_reads_a_bool_pct_as_no_number (True/False read as 0.0%;
+  99/55.5/nan-string/None keep their reads).
+- suite: full run completed inside the sandbox for once: RAN 237 tests,
+  ALL PASS, exit 0.

@@ -1311,6 +1311,12 @@ def _bar(pct, color):
     # be) must not take the results page down or dress itself up as a full
     # bar: float("nan") passes both clamps (nan < 100.0 is False) and used to
     # render as 100.0%, the most confident bar in the report
+    # flaw 590-B: a bool where a number should be is not a number (the flaw
+    # 564 law, already applied by fmt_loc's own check): float(True) is 1.0,
+    # so an identity_pct of True used to render as a confident 1.0% bar
+    # instead of reading as no number at all
+    if isinstance(pct, bool):
+        pct = 0.0
     try:
         pct = float(pct)
     except (TypeError, ValueError):
