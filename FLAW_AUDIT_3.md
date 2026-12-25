@@ -1201,3 +1201,15 @@ export died, after the JSON and CSV files had already landed.
 law the species list already runs by); the sort runs over names only.
 **Verify:** focused battery PASS (line names only the real table); regression test
 `test_txt_missing_tables_drops_nonstring_items`; engine suite 242/242 ALL PASS; exports 88/88.
+
+## flaw 595 [REPORT LAYER]
+**Surface:** `pathoshield_engine.py` `split_drug_classes`, the scalar read.
+**Probe:** `split_drug_classes(b"Carbapenem")` returned `["b'Carbapenem'"]` - a BYTES Class
+value fell through the flaw 593 container guard to `str()`, which renders the repr, not the
+content, so a consumer-supplied bytes row invented the fake class name `"b'Carbapenem'"`
+flowing into the by-class summary, the HTML chips, the CSV/TXT and the class count (the flaw
+593 shape, one step earlier: a readable scalar mangled by str()).
+**Fix:** bytes/bytearray decode as text (utf-8, replace on failure) before the split; an
+undecodable value reads its lossy text form, never the repr.
+**Verify:** focused battery PASS; regression test `test_split_drug_classes_bytes_reads_as_text`;
+engine suite 243/243 ALL PASS; exports 88/88.

@@ -2118,6 +2118,22 @@ def test_split_drug_classes_container_reads_as_no_class():
     names = [c["drug_class"] for c in rep["by_class"]]
     assert names == ["unknown"], names
 
+def test_split_drug_classes_bytes_reads_as_text():
+    """flaw 595 regression: a BYTES Class value fell through the flaw 593
+    container guard to str(), which renders the repr, not the content:
+    b"Carbapenem" became the INVENTED class name "b'Carbapenem'" flowing into
+    the by-class summary, the HTML chips, the CSV/TXT and the class count as
+    if it were a real class (the flaw 593 shape, one step earlier). A bytes
+    value carrying text is a readable Class value: it decodes as text (utf-8,
+    replace on failure), never the repr."""
+    assert split_drug_classes(b"Carbapenem") == ["Carbapenem"]
+    assert split_drug_classes(bytearray(b"Aminoglycoside")) == ["Aminoglycoside"]
+    assert split_drug_classes(b"Carbapenems, Aminoglycosides") == ["Carbapenems", "Aminoglycosides"]
+    assert split_drug_classes(b"\xff\xfe") == ["\ufffd\ufffd"]  # undecodable reads lossy, not repr
+    rep = interpret([{"call": "detected", "gene": "blaKPC-2", "drug_class": b"Carbapenem"}], [])
+    names = [c["drug_class"] for c in rep["by_class"]]
+    assert names == ["Carbapenem"], names
+
 def test_report_layer_reads_consumer_fields_as_text():
     """flaw 510 regression: the report layer (interpret, dedupe, the class
     splitter, the carbapenem badge check) hard-assumed every field was a

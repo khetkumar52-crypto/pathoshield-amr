@@ -4064,6 +4064,15 @@ def split_drug_classes(cls):
     # to split on and mangle.
     if isinstance(cls, (list, tuple, dict, set, frozenset)):
         return []
+    # flaw 595: a BYTES Class value fell through to str(), which renders the
+    # repr, not the content: b"Carbapenem" became the INVENTED class name
+    # "b'Carbapenem'" flowing into the by-class summary, the HTML chips, the
+    # CSV/TXT and the class count as if it were a real class (the flaw 593
+    # shape, one step earlier - a readable scalar mangled by str()). A bytes
+    # value carrying text is a readable Class value: it decodes as text, and
+    # a decode failure reads its lossy text form, never the repr.
+    if isinstance(cls, (bytes, bytearray)):
+        cls = cls.decode("utf-8", "replace")
     return [c.strip() for c in re.split(r",\s*", str(cls or "")) if c.strip()]
 
 def _report_coords(row):
