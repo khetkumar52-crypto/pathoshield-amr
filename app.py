@@ -1432,6 +1432,15 @@ def render_results(r):
     part = _html_rows(r.get("partial", []))
     low = _html_rows(r.get("low_confidence", []))
     muts = _html_rows(r.get("mutations", []))
+    # flaw 584: a truthy point_stats that is not a dict (a string a
+    # consumer-supplied report carried, the same shape flaw 547 fixed for
+    # the scan field) read as a dict at a dozen sites below and died with
+    # "'str' object has no attribute 'get'" at its first stat read, killing
+    # the whole results page after the exports had already landed. It reads
+    # as no point scan, once, here.
+    _pstat = r.get("point_stats", {})
+    if not isinstance(_pstat, dict):
+        _pstat = {}
     crit_genes = {_text(h.get("gene", "")) for h in crit}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
@@ -1549,7 +1558,7 @@ def render_results(r):
         # support a susceptibility claim, so the verdict must say that instead.
         # Small inputs keep the old wording: for a plasmid-sized sample few
         # core genes are expected to map, and the size is already on the pills.
-        _ps = r.get("point_stats") or {}
+        _ps = _pstat
         # flaw 546: a stat that is not a number reads as 0 instead of an
         # int() ValueError on a list or dict
         _attempted = _num_or(_ps.get("genes_attempted"), 0)
@@ -1670,25 +1679,25 @@ def render_results(r):
         # when the database, not the selection, is the problem; the honest
         # cause then only lived in the collapsed machinery note
         mut_tbl = f'<p class="ps-note">{_esc(r.get("point_mode_note", ""))}</p>'
-    elif r.get("point_stats") and (_num_or((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded"), 0) > 0
+    elif _pstat and (_num_or(_pstat.get("wildtype_genes_loaded"), 0) > 0
                                    or _num_or(r.get("mapped_genes"), 0) > 0
-                                   or ((r.get("point_stats", {}) or {}).get("tables_missing") or [])):
-        if (((r.get("point_stats", {}) or {}).get("tables_missing") or [])
-                and _num_or((r.get("point_stats", {}) or {}).get("wildtype_genes_loaded"), 0) == 0
-                and _num_or((r.get("point_stats", {}) or {}).get("genes_mapped"), 0) == 0):
+                                   or (_pstat.get("tables_missing") or [])):
+        if ((_pstat.get("tables_missing") or [])
+                and _num_or(_pstat.get("wildtype_genes_loaded"), 0) == 0
+                and _num_or(_pstat.get("genes_mapped"), 0) == 0):
             # the scan ran but its species tables are missing from the bundle:
             # lead with that, not with "no species table applies", which the
             # appended missing-tables note below would then contradict
             mut_tbl = ('<p class="ps-note">The point-mutation scan ran, but its species table(s) '
                        'are missing from the bundled PointFinder database (named below), so no '
                        'wild-type gene loaded and no point mutation could be read.</p>')
-        elif _num_or((r.get("point_stats", {}) or {}).get("genes_mapped"), 0) == 0:
+        elif _num_or(_pstat.get("genes_mapped"), 0) == 0:
             mut_tbl = ('<p class="ps-note">No PointFinder wild-type gene mapped to this genome, '
                        'so no resistance point mutation could be read. If your isolate is not one '
                        'of the bundled PointFinder species, that is expected: the acquired-gene '
                        'scan above still covers it.</p>')
         else:
-            _pstats = (r.get("point_stats") or {})
+            _pstats = _pstat
             _stops = (_pstats.get("codons_read_stop", 0) or 0)
             mut_tbl = ('<p class="ps-note">No resistance point mutation detected in the mapped '
                        'wild-type genes.'
@@ -1707,7 +1716,7 @@ def render_results(r):
                    'run: either no species table applies to this selection, or the bundled '
                    'tables loaded nothing. The run details below name what was requested and '
                    'loaded.</p>')
-    pst_missing = ((r.get("point_stats", {}) or {}).get("tables_missing") or [])
+    pst_missing = (_pstat.get("tables_missing") or [])
     if pst_missing:
         mut_tbl += ('<p class="ps-note">Point-mutation tables were missing from the bundled '
                     'database for: <b>' + _esc(", ".join(sorted(pst_missing))) + '</b>. '
@@ -1773,10 +1782,10 @@ def render_results(r):
                  + (f"; {scan.get('families_alleles_capped', 0)} gene family allele list(s) "
                     "capped at the 60-allele shortlist cap"
                     if scan.get("families_alleles_capped") else "")
-                 + (f"; {(r.get('point_stats') or {}).get('mutation_calls_fired', 0)} point-mutation call(s) across copies"
-                    f" merged into {(r.get('point_stats') or {}).get('mutation_calls_distinct', 0)} unique (gene, change) row(s)"
-                    if (r.get("point_stats") or {}).get("mutation_calls_fired", 0)
-                       > (r.get("point_stats") or {}).get("mutation_calls_distinct", 0)
+                 + (f"; {_pstat.get('mutation_calls_fired', 0)} point-mutation call(s) across copies"
+                    f" merged into {_pstat.get('mutation_calls_distinct', 0)} unique (gene, change) row(s)"
+                    if _pstat.get("mutation_calls_fired", 0)
+                       > _pstat.get("mutation_calls_distinct", 0)
                     else "")
                  + (f"; {scan.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters"
                     if scan.get("wide_clusters_split") else "")
@@ -1819,7 +1828,7 @@ def render_results(r):
                     if (indexed := (r.get("scan") if isinstance(r.get("scan"), dict) else {}).get("genome_bp_indexed"))
                     not in (None, r.get("genome_bp"))
                     else ""))
-    pst = r.get("point_stats", {}) or {}
+    pst = _pstat
     if pst:
         _gd2 = pst.get('genes_distinct', pst.get('genes_mapped', 0))
         # copies are not genes: say both numbers when they differ
