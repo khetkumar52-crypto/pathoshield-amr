@@ -968,3 +968,16 @@ applies when it joins list PMIDs with "; " before its regex. Strings, dicts (one
 their text) and None are unchanged.
 **Test:** `test_drug_chips_reads_a_list_phenotype_one_chip_per_item` (all six shapes).
 **Status:** patched, 240/240 test_engine + 87/87 exports PASS.
+
+## flaw 577 [lane A] _num_or returns a non-finite float as-is (nan threshold makes every call comparison False)
+**Class:** silent corruption on a non-finite numeric shape.
+**Probe:** `_num_or(float("nan"), 0.90)` returned nan. The flaw 545/564 law reads a
+string, a collection and a bool as the caller's default, but a non-finite float passed the
+isinstance check and returned AS IS: a nan `min_identity`/`min_coverage` threshold makes
+every identity comparison False (nothing ever gets called, silently), a nan count renders
+as "nan" in a stat pill, and an inf genome size renders as "inf bp".
+**Fix:** a float that is not `math.isfinite` reads as the caller's default - the same law
+_bar applies (nan must not dress itself up as a confident bar) and the flaw 447 JSON-null
+read. Real numbers (3.5, 0) and int-parsable strings keep their reads.
+**Test:** `test_num_or_reads_a_nonfinite_float_as_the_default` (six shapes).
+**Status:** patched, 241/241 test_engine + 87/87 exports PASS.

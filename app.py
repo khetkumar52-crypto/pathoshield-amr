@@ -38,6 +38,14 @@ def _num_or(v, default):
             return int(v)
         except (TypeError, ValueError):
             return default
+    # flaw 577: a non-finite float (nan, inf) is not a number a report can
+    # show either - it passed the isinstance check and returned AS IS, so a
+    # nan threshold made every identity comparison False (nothing ever gets
+    # called) and an inf genome size rendered as "inf bp". The same law _bar
+    # applies (nan must not dress itself up as a confident bar, flaw 447's
+    # JSON null): a non-finite value reads as the caller's default.
+    if isinstance(v, float) and not math.isfinite(v):
+        return default
     return v
 
 
