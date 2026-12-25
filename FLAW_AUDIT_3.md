@@ -782,3 +782,25 @@ Tests: test_pointfinder_aa_rows_normalize_case (lowercase ref loads,
 lowercase/mixed res normalizes, dirty ref still skipped),
 test_pointfinder_aa_stop_and_ins_shapes_still_load ('*' and 'ins' shapes
 unchanged). Suite 228 split-halves ALL PASS; pyflakes clean.
+## flaw 572-B [PRUNE-JUNK-ARGS] _prune_report_files trusted keep and min_age_seconds
+### found (2026-12-25 ~1:53 PM PKT, lane B)
+The prune helper guarded directory/prefix as strings but sliced the file
+list with the raw `keep`: `files[keep:]` with a string, float or None keep
+crashed with "slice indices must be integers", and a non-numeric
+`min_age_seconds` crashed the freshness comparison the same way. The
+crash path was reachable from the run-screen cleanup call (its call site
+passes literals, but the helper is a public helper the tests reach, and
+one junk argument killed the whole prune pass). Worse than the crash: a
+NEGATIVE keep is a valid int, so the slice re-counted from the end and
+`keep=-1` marked the NEWEST report file - the one a user may be about to
+download - as over-cap and deletable.
+### fixed
+- a non-int keep reads as the default 30 (the flaw 558 cap law), a bool
+  is not a number either (the flaw 564 law), and a negative keep reads
+  as 0 (delete exactly what a keep=0 would, age guard unchanged);
+- a non-numeric, bool or non-finite min_age_seconds reads as the default
+  3600, so garbage can never disable the age guard that protects a
+  report someone is about to download.
+Tests: test_prune_junk_keep_and_age_read_as_defaults, 
+test_prune_negative_keep_never_targets_the_newest_file (negative keep
+spares a fresh file and prunes old ones like keep=0). Pyflakes clean.

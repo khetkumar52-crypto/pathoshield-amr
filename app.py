@@ -289,6 +289,26 @@ def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     # report dir: pruning does nothing there, instead of a TypeError
     if not isinstance(directory, str) or not isinstance(prefix, str):
         return
+    # flaw 572: a keep that is not a whole number (a string, a float, a
+    # None, a bool) crashed the slice with "slice indices must be
+    # integers", and a NEGATIVE keep is worse than a crash: files[keep:]
+    # re-counts from the end, so keep=-1 marked the newest file - the one
+    # a user is about to download - for deletion. A non-int reads as the
+    # default 30 (the flaw 558 cap law, flaw 538 before it), a bool is
+    # not a number either (the flaw 564 law), and a negative reads as 0
+    # (delete every file the age guard releases).
+    if isinstance(keep, bool) or not isinstance(keep, int):
+        keep = 30
+    elif keep < 0:
+        keep = 0
+    # and a min_age_seconds that is not a real number crashed the
+    # freshness comparison (now - mtime < 'nan' is a TypeError): it reads
+    # as the default 3600, so a caller passing garbage can never disable
+    # the age guard that protects a report someone is about to download
+    if (isinstance(min_age_seconds, bool)
+            or not isinstance(min_age_seconds, (int, float))
+            or not math.isfinite(min_age_seconds)):
+        min_age_seconds = 3600
 
     try:
         import time as _time
@@ -830,10 +850,28 @@ def _point_scan_plan(species_choice):
                            "PointFinder species, so the point-mutation scan was skipped")
 
 
+def _as_progress(progress):
+    """flaw 572: the UI's progress tracker arrives as a callable the screen
+    pokes five times (a fraction plus a status line). A consumer-supplied
+    progress in a non-callable shape (a number, a string, a dict a consumer
+    wrote in place of the tracker) is not a tracker: it reads as NO progress
+    reporting, a no-op that swallows the five pokes, instead of a TypeError
+    that killed the whole screen after the databases were already loaded.
+    None keeps its meaning (the caller gave none, so the UI's own tracker is
+    used); a real callable is passed through untouched, its own behaviour
+    its own business."""
+    if progress is None:              # a fresh Progress per call, never a module-level shared one
+        return gr.Progress()
+    if not callable(progress):
+        def _noop(*_a, **_k):
+            return None
+        return _noop
+    return progress
+
+
 def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     """Screen FASTA text; returns (results_html, report_files, runtime_text)."""
-    if progress is None:              # a fresh Progress per call, never a module-level shared one
-        progress = gr.Progress()
+    progress = _as_progress(progress)
     dbs_ok, dbs_problem, pfdb_ok, pfdb_problem = ensure_dbs()
     if not dbs_ok:
         return _error_card(

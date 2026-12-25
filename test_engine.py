@@ -4769,6 +4769,35 @@ def test_fmt_loc_reads_a_bool_coordinate_as_no_locus():
     assert appmod.fmt_loc("junk") == "?"
 
 
+def test_as_progress_reads_a_noncallable_as_no_progress():
+    """flaw 572: run_screen pokes the UI's progress tracker five times, and a
+    consumer-supplied progress in a non-callable shape (a number, a string,
+    a dict) is not a tracker: it reads as NO progress reporting (a no-op the
+    five pokes land on) instead of a TypeError that killed the screen after
+    the databases were already loaded. None keeps its meaning (the caller
+    gave none, so the UI's own tracker is used) and a real callable passes
+    through untouched."""
+    import app as appmod
+    noop = appmod._as_progress(12345)
+    assert callable(noop) and noop(0.5, desc="x") is None
+    assert callable(appmod._as_progress("junk"))
+    calls = []
+    def fake(frac, desc=None):
+        calls.append(frac)
+    assert appmod._as_progress(fake) is fake
+    assert appmod._as_progress(None) is not None
+    assert callable(appmod._as_progress(None))
+    fake(0.1)
+    assert calls == [0.1]
+    # the screen itself no longer crashes on a non-callable progress
+    import random as _random
+    _random.seed(572)
+    seq = "".join(_random.choice("ACGT") for _ in range(2400))
+    fasta = ">probe\n" + "\n".join(seq[i:i+70] for i in range(0, len(seq), 70)) + "\n"
+    res = appmod.run_screen(fasta, "escherichia_coli", progress=12345)
+    assert isinstance(res, tuple) and len(res) == 3
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
@@ -4788,3 +4817,46 @@ if __name__ == '__main__':
         print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
         raise SystemExit(1)
     print('ALL PASS')
+def test_prune_junk_keep_and_age_read_as_defaults():
+    """flaw 572: _prune_report_files sliced the keep list with the raw keep
+        argument, so a string/float/None keep crashed with 'slice indices
+        must be integers' and the age comparison crashed the same way on a
+        non-numeric min_age_seconds. Junk keep reads as the default 30 (the
+        flaw 558 cap law), a bool is not a number either (the flaw 564 law),
+        and junk age reads as the default 3600, so a garbage argument can
+        never disable the age guard. A real call still prunes old files."""
+    import app, os, tempfile, time
+    d = tempfile.mkdtemp()
+    for keep in ('2', None, 2.5, True):
+        assert app._prune_report_files(d, 'zz', keep=keep) == 0
+    for age in ('nan', None, True, float('nan')):
+        assert app._prune_report_files(d, 'zz', min_age_seconds=age) == 0
+    d2 = tempfile.mkdtemp()
+    p_old = os.path.join(d2, 'zz_old.csv')
+    p_new = os.path.join(d2, 'zz_new.csv')
+    open(p_old, 'w').write('v')
+    open(p_new, 'w').write('v')
+    os.utime(p_old, (time.time() - 7200,) * 2)
+    assert app._prune_report_files(d2, 'zz', keep=0) == 1
+    assert os.listdir(d2) == ['zz_new.csv'], os.listdir(d2)
+
+def test_prune_negative_keep_never_targets_the_newest_file():
+    """flaw 572: files[keep:] with a NEGATIVE keep re-counted from the end,
+        so keep=-1 marked the NEWEST report file for deletion - the one a
+        user may be about to download. A negative keep now reads as 0:
+        delete every file the age guard releases, newest included only
+        when it is old, and the age guard still protects fresh reports."""
+    import app, os, tempfile, time
+    d = tempfile.mkdtemp()
+    for nm in ('zz_a.csv', 'zz_b.csv', 'zz_c.csv'):
+        p = os.path.join(d, nm)
+        open(p, 'w').write('v')
+        os.utime(p, (time.time() - 7200,) * 2)
+    p_fresh = os.path.join(d, 'zz_fresh.csv')
+    open(p_fresh, 'w').write('v')
+    assert app._prune_report_files(d, 'zz', keep=-1, min_age_seconds=3600) == 3
+    assert os.listdir(d) == ['zz_fresh.csv'], os.listdir(d)
+    # and with no age guard, a negative keep still deletes nothing new:
+    # it reads as 0, which deletes exactly what a keep=0 would
+    assert app._prune_report_files(d, 'zz', keep=-1, min_age_seconds=0) == 1
+    assert os.listdir(d) == []
