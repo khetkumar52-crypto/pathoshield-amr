@@ -1213,3 +1213,30 @@ flowing into the by-class summary, the HTML chips, the CSV/TXT and the class cou
 undecodable value reads its lossy text form, never the repr.
 **Verify:** focused battery PASS; regression test `test_split_drug_classes_bytes_reads_as_text`;
 engine suite 243/243 ALL PASS; exports 88/88.
+## flaw 596 [EXPORT LAYER]
+_csv_pmids (app.py) joined list/tuple pmids but str()'d every other container,
+so the CSV Evidence column carried the Python repr of a set or dict pmids
+field - "{87654321, 12345678}" braces included, or "{'p1': '12345678'}" - on a
+row whose HTML Evidence column read the SAME shapes as text (flaw 590's law:
+a dict yields its keys). Two exports of one row disagreed, and the CSV's
+proved the CSV writer never got the flaw 590 memo. Worse: NEITHER exporter
+sorted the unordered containers, so a set pmids field exported in
+hash-seed-dependent order - five python runs of the same report produced five
+different PMID strings (PYTHONHASHSEED 0/1/2/3/5 each gave a different order),
+breaking the deterministic-ordering promise every export shares.
+
+probe: _csv_pmids({"12345678","87654321"}) -> "{87654321, 12345678}";
+_csv_pmids({"p1": "12345678"}) -> "{'p1': '12345678'}"; across hash seeds the
+same set rendered five different strings. _pmid_links on the same shapes
+joined them cleanly - the law split.
+
+fix: _csv_pmids joins dict/set/frozenset the way the HTML law does (a dict
+yields its keys), and sorts the UNORDERED containers by text first so one
+report exports identically on every run; list/tuple keep their (meaningful)
+input order; scalars read as their text (flaw 513). _pmid_links gets the same
+sort on dict/set/frozenset so HTML and CSV agree AND both are run-independent.
+
+verify: regression test test_csv_pmids_set_and_dict_read_as_text_not_repr
+(set/dict/frozenset/tuple/list shapes, no brace or quote text in the cell,
+HTML==CSV on the same set, order-independent). test_exports 89/89 (88+1),
+test_engine 243/243 ALL PASS.

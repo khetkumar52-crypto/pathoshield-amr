@@ -1573,6 +1573,30 @@ def test_csv_critical_flag():
     assert flag["point_mutation"] == "Yes", flag
     assert flag["low-confidence"] == "", flag
 
+def test_csv_pmids_set_and_dict_read_as_text_not_repr():
+    """flaw 596: the CSV Evidence column joined list/tuple pmids but str()'d a
+    set or dict, so the cell carried the Python repr ("{87654321, 12345678}",
+    "{'p1': '12345678'}") while the HTML column read the same shapes as text
+    (flaw 590's law) - two exports of one row disagreed. And neither side
+    sorted the unordered containers, so a set exported in hash-seed-dependent
+    order: five runs, five different PMID strings. The CSV now joins the same
+    shapes the HTML law joins (a dict yields its keys) and sorts the
+    unordered ones by text first, so one report exports the same everywhere."""
+    assert app._csv_pmids({"12345678", "87654321"}) == "12345678; 87654321"
+    assert app._csv_pmids({87654321, 12345678}) == "12345678; 87654321"
+    assert app._csv_pmids({"p1": "12345678"}) == "p1"   # a dict yields its keys, like the HTML law
+    assert app._csv_pmids(("12345678", 87654321)) == "12345678; 87654321"
+    assert app._csv_pmids(["87654321", "12345678"]) == "87654321; 12345678"  # list order is meaningful
+    assert "{" not in app._csv_pmids({"12345678"})
+    assert "'" not in app._csv_pmids({"p1": "12345678"})
+    # the HTML column now sorts the unordered containers the same way
+    assert app._pmid_links({"87654321", "12345678"}) == app._pmid_links({"12345678", "87654321"})
+    # a set renders the same no matter the order it was built in
+    a = app._csv_pmids(set("abc"))
+    b = app._csv_pmids({"c", "b", "a"})
+    assert a == b == "a; b; c"
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

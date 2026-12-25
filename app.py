@@ -540,8 +540,22 @@ def _csv_safe(value):
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else s
 
 def _csv_pmids(pmids):
+    # flaw 596: the HTML side read a dict/set/frozenset pmids field as text
+    # (flaw 590: a dict yields its keys, no str() brace text) but the CSV
+    # writer still str()'d the whole container, so the same row exported BOTH
+    # ways disagreed: the CSV Evidence cell carried the Python repr
+    # "{87654321, 12345678}" or "{'p1': '12345678'}", braces and quotes
+    # included. And NEITHER side sorted the unordered containers, so a set
+    # exported in hash-seed-dependent order - five python runs of the same
+    # report produced five different PMID strings, breaking the
+    # deterministic-ordering promise every export shares. Containers join
+    # like the HTML law joins them; the unordered ones sort by text first,
+    # lists/tuples keep their (meaningful) input order. Scalars read as
+    # their text (flaw 513).
     if isinstance(pmids, (list, tuple)):
         return "; ".join(str(p_) for p_ in pmids)
+    if isinstance(pmids, (dict, set, frozenset)):
+        return "; ".join(str(x) for x in sorted(pmids, key=str))
     return str(pmids or "")
 
 def _finite_report(obj):
@@ -1450,8 +1464,13 @@ def _pmid_links(pmids, cap=4):
     if isinstance(pmids, (list, tuple, dict, set, frozenset)):
         # same input shapes the CSV writer accepts; flaw 590 extends the join
         # to dicts/sets/frozensets (a dict yields its keys) so no str() brace
-        # text rides into the provenance parse
-        pmids = "; ".join(str(x) for x in pmids)
+        # text rides into the provenance parse; flaw 596 sorts the unordered
+        # ones by text first so a set renders the same on every run, the way
+        # the CSV writer now exports it
+        if isinstance(pmids, (dict, set, frozenset)):
+            pmids = "; ".join(str(x) for x in sorted(pmids, key=str))
+        else:
+            pmids = "; ".join(str(x) for x in pmids)
     elif not isinstance(pmids, str):          # flaw 513: a non-string row field reads as its text
         pmids = str(pmids) if pmids else ""
     raw = re.findall(r"(?<!\d)\d{6,9}(?!\d)", pmids)   # boundaries: never a fake PMID from a longer digit run
