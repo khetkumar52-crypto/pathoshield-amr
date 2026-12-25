@@ -212,6 +212,21 @@ def final_exit(regressed, errored):
 def main():
     check_truth_shape()
     truth_records = load_truth_records()
+    # flaw 580: a truth.json that parsed as valid JSON but is not a JSON
+    # object (null, a list, a string) crashed main() with AttributeError at
+    # the loop's rec = truth_records.get(...) instead of failing loud and
+    # clear the way the corrupt-JSON path does; and a truth.json whose record
+    # VALUE is not an object (a bare string a hand-edit carried) crashed the
+    # same line at rec.get("record"), killing the whole harness before the
+    # run loop - exactly what the per-record try/except exists to prevent.
+    # A non-object file fails loud and clear; a non-object record value reads
+    # as no record for that one sample (the identity cross-check is cosmetic,
+    # the screen itself is unaffected) with a warning naming the record.
+    if not isinstance(truth_records, dict):
+        raise SystemExit("examples/truth.json is not a JSON object (expected a "
+                         "dict of {sample_key: {record: NCBI accession}}). Fix or "
+                         "delete the file (it is re-fetched with the example FASTAs) "
+                         "and rerun the benchmark.")
     if truth_records:
         missing_rec = [k for k in TRUTH if k not in truth_records]
         assert not missing_rec, (f"examples/truth.json is missing records for: "
@@ -225,7 +240,11 @@ def main():
     for key, meta in TRUTH.items():
         meta = dict(meta, key=key)
         rec = truth_records.get(key, {})
-        if rec and rec.get("record"):
+        if not isinstance(rec, dict):
+            print(f"WARNING: truth record for {key} is not a JSON object; "
+                  f"record identity not cross-checked for this sample")
+            rec = {}
+        if rec.get("record"):
             meta["record"] = rec["record"]
         path = os.path.join("examples", key + ".fasta")
         if not os.path.exists(path):
