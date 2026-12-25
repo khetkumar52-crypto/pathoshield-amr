@@ -4930,6 +4930,71 @@ def test_num_or_reads_a_nonfinite_float_as_the_default():
     assert app._num_or("hi", 0.90) == 0.90
 
 
+def test_bar_reads_a_bool_pct_as_no_number():
+    """flaw 590-B: _bar called float(pct) on the identity_pct it renders, and
+    float(True) is 1.0, so a report row carrying a bool where a number should
+    be rendered as a confident 1.0% bar - the flaw 564 law says a bool is not
+    a number (fmt_loc's own check already applies it, and _num_or reads one
+    as its default): a bool pct reads as 0.0% instead."""
+    import app
+    assert "0.0% bar" in app._bar(True, "#f00")
+    assert "0.0% bar" in app._bar(False, "#f00")
+    assert "99.0% bar" in app._bar(99, "#f00")
+    assert "55.5% bar" in app._bar(55.5, "#f00")
+    assert "0.0% bar" in app._bar("nan", "#f00")
+    assert "0.0% bar" in app._bar(None, "#f00")
+
+
+def test_usable_mut_rows_fills_damaged_metadata_shapes():
+    """flaw 578 + 579: _usable_mut_rows read each surviving row's metadata
+        fields directly (m["acc"], m["class"], m["phenotype"], ..., m["res_nucs"],
+        m["del_alts"], and the AA readout's m["res_list"], m["ref_aa"],
+        m["ins_aas"]), so a damaged or hand-rebuilt species table whose row kept
+        a valid codon and gene crashed the WHOLE point scan with a raw KeyError
+        at its first read - exactly the input flaw 550's docstring says must
+        degrade, not kill. The metadata now reads as its empty shape on a
+        normalized copy: scalars as "", list-shaped fields as the list of their
+        string items (so no call can fire and the codon reads wild-type),
+        del_alts as the loader's None, ins_aas as None. The caller's table stays
+        byte-identical."""
+    import pathoshield_engine as pe
+    intact = {"codon": 83, "gene": "gyrA", "acc": "gyrA_1_CP1", "class": "quinolone",
+              "phenotype": "ciprofloxacin", "mechanism": "Target modification",
+              "pmids": "123", "notes": "n", "ref_nuc": "TCG", "ref_aa": "S",
+              "res_nucs": ["TTG"], "res_list": ["L", "I"],
+              "del_alts": None, "ins_aas": None}
+    rows = pe._usable_mut_rows([intact])
+    assert len(rows) == 1, rows
+    assert rows[0]["acc"] == "gyrA_1_CP1" and rows[0]["phenotype"] == "ciprofloxacin"
+    assert rows[0]["res_nucs"] == ["TTG"] and rows[0]["res_list"] == ["L", "I"]
+    damaged = {"codon": 201, "gene": "gN", "acc": 123, "class": None,
+               "phenotype": [], "mechanism": 5, "pmids": {}, "notes": False,
+               "ref_nuc": None, "res_nucs": "", "res_list": "ATG",
+               "del_alts": "AT", "ref_aa": 7, "ins_aas": 5}
+    rows = pe._usable_mut_rows([damaged])
+    assert len(rows) == 1, rows
+    r = rows[0]
+    assert r["codon"] == 201 and r["gene"] == "gN"
+    for key in ("acc", "class", "phenotype", "mechanism", "pmids", "notes",
+                "ref_nuc", "ref_aa"):
+        assert r[key] == "", (key, r[key])
+    assert r["res_nucs"] == [] and r["res_list"] == []
+    assert r["del_alts"] is None and r["ins_aas"] is None
+    mixed = {"codon": 27, "gene": "rpsE", "res_nucs": ["ATG", 5],
+             "res_list": ("F", None), "del_alts": ("AT", 1), "ins_aas": ["SG", 9]}
+    r = pe._usable_mut_rows([mixed])[0]
+    assert r["res_nucs"] == ["ATG"] and r["res_list"] == ["F"], (r["res_nucs"], r["res_list"])
+    assert r["del_alts"] == ["AT"] and r["ins_aas"] == ["SG"]
+    r = pe._usable_mut_rows([{"codon": 1, "gene": "g"}])[0]
+    for key in ("acc", "class", "phenotype", "mechanism", "pmids", "notes",
+                "ref_nuc", "ref_aa"):
+        assert r[key] == "", key
+    assert r["res_nucs"] == [] and r["res_list"] == []
+    assert r["del_alts"] is None and r["ins_aas"] is None
+    assert damaged["acc"] == 123 and damaged["res_nucs"] == "" and damaged["ins_aas"] == 5
+    assert intact["res_nucs"] == ["TTG"]
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
