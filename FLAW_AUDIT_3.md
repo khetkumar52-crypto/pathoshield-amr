@@ -1110,3 +1110,8 @@ ValueError naming the class.
   99/55.5/nan-string/None keep their reads).
 - suite: full run completed inside the sandbox for once: RAN 237 tests,
   ALL PASS, exit 0.
+
+## probe round, Fri Dec 25 10:35 PM PKT (late 8:50 PM-slot fire): point-scan codon bounds read SAFE, no flaw
+**surface:** detect_point_mutations scan path with loader-bypassed (hand-built) mutation rows whose codon is out of range while the gene HAS a wt record
+**shapes probed (SimpleNamespace refdb, real 297bp gyrA wt mapped):** codon 9999999999999999999999 -> counted in codons_outside_alignment=1, res=[], no crash; codon -5 and codon 0 on a regular AA gene -> caught by the belt-and-suspenders zero/neg guard, counted in genes_no_codon_rows=1, no call, no crash, nothing silent. pf_codon_out_of_range stays the LOADER's trace (hand-built refdb bypasses it by design).
+**verdict:** clean, no flaw 590 here. Next targets: engine insert-sweep flows (ins_aas gap sweep around lines 3399-3507), NUC Res_codon dirty token "A7".
