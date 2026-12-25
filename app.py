@@ -434,7 +434,14 @@ def fmt_loc(hit):
         return "?"
     contig = hit.get("contig", "?")
     start, end = hit.get("start"), hit.get("end")
-    span = f"{int(start):,}-{int(end):,}" if isinstance(start, int) and isinstance(end, int) else "?"
+    # flaw 571: a bool is an int to isinstance, so a report row carrying
+    # True/False in its coordinate fields rendered as "contig:1-1" - a locus
+    # that does not exist - instead of the honest "?" every other odd shape
+    # gets (flaw 551's law: bools are not coordinates). Real coordinates,
+    # ints included, still format as before.
+    span = (f"{int(start):,}-{int(end):,}"
+            if isinstance(start, int) and not isinstance(start, bool)
+            and isinstance(end, int) and not isinstance(end, bool) else "?")
     return f'{contig}:{span} ({hit.get("strand", "?")})'
 
 def _csv_safe(value):
