@@ -688,7 +688,14 @@ def _write_txt(report, meta, path):
         return [h for h in (group if isinstance(group, (list, tuple)) else [])
                 if isinstance(h, dict)]
     det = _rows(report.get("detected", []))
+    # flaw 591-B: the critical bucket read straight from the report, so a
+    # truthy NON-list (an int or bool a hand-edited report carried) passed
+    # `if crit:` and the comprehension below crashed the whole TXT export
+    # with "'int' object is not iterable", even though every row is still
+    # filtered - the container itself must apply the flaw 516 law
     crit = report.get("critical", [])
+    if not isinstance(crit, (list, tuple)):
+        crit = []
     muts = _rows(report.get("mutations", []))
     part = _rows(report.get("partial", []))
     if crit:
@@ -1860,8 +1867,8 @@ def render_results(r):
                     "duplicate phenotype row(s)."
                     if (r.get("db_pheno_gaps") or r.get("db_pheno_blank_keys")
                         or r.get("db_pheno_dup_keys")) else "")
-                 + (f" Note: the index counted {indexed:,} bp but the input "
-                    f"carries {r.get('genome_bp', 0):,} bp."
+                 + (f" Note: the index counted {_num_or(indexed, 0):,} bp but the input "
+                    f"carries {_num_or(r.get('genome_bp'), 0):,} bp."
                     # r['scan'] and r['genome_bp'] direct indexing crashed the
                     # whole render when a hand-built report lacked either key
                     # flaw 547: a truthy scan that is not a dict reads as

@@ -1156,3 +1156,8 @@ drug-chips battery + exports suite, then commit ONLY app.py + test_engine.py +
 this audit file (lane-B's tree edits respected, never git add -A).
 
 **status:** QUEUED, patch not yet applied (shared-file lock).
+## flaw 591-B [render+writer] crash on two report-leaf shapes (fixed Fri Dec 25 ~11:00 PM PKT)
+Flaw: the fuzz pass that mutated 222 top-level report keys with JUNK=(7,None,{"a":1},[7],"x",True) through render_results+_write_csv+_write_txt found TWO crash sites outside render's own row guard (flaw 584).
+Site 1: `_write_txt` iterated the report's "critical" list directly; a critical that is an int/bool (7/True) raised TypeError: 'int'/'bool' object is not iterable -> 500 on the report view. Patched: _write_txt reads the critical bucket through the same safe row normalization the other buckets use; a non-list critical renders as no markers.
+Site 2: `render_results`' scan-note formatted genome_bp with an f-string/number path; genome_bp=None/{"a":1}/[7]/"x" raised TypeError/ValueError (format). Patched: only a real number reaches the format; anything else reads as "no genome bp count" and the note simply omits the figure (honest, no fabricated 0 bp).
+Tests: test_write_txt_reads_a_non_list_critical_as_no_markers (reads the file back), test_render_scan_note_reads_junk_genome_bp_as_no_number. Suite: full run timed out on the shared box (exit 124, 160 PASS before the cut), so the remaining 86 tests were re-run in 3 direct chunks: 36 + 21 + 29, zero failures, 246/246 PASS.

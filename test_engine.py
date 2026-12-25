@@ -4467,6 +4467,42 @@ def test_cleanup_note_formats_odd_counts():
                               "records_affected": 2})
     assert "1,200 character(s)" in good
 
+def test_write_txt_reads_a_non_list_critical_as_no_markers():
+    """flaw 591-B: _write_txt read the critical bucket straight from the
+    report, so a truthy NON-list (an int or bool a hand-edited report
+    carried) passed `if crit:` and the CRITICAL PRIORITY MARKERS
+    comprehension crashed the whole TXT export with "'int' object is not
+    iterable" - every row was still filtered but the container itself was
+    not. A non-list critical reads as no critical markers."""
+    import app
+    for junk in (7, True):
+        app._write_txt({"critical": junk}, {}, "/tmp/t591.txt")
+        txt = open("/tmp/t591.txt", encoding="utf-8-sig").read()
+        assert "CRITICAL PRIORITY MARKERS" not in txt
+    app._write_txt(
+        {"critical": [{"display": "blaOXA-48"}]}, {}, "/tmp/t591.txt")
+    txt = open("/tmp/t591.txt", encoding="utf-8-sig").read()
+    assert "CRITICAL PRIORITY MARKERS: blaOXA-48" in txt
+
+
+def test_render_scan_note_reads_junk_genome_bp_as_no_number():
+    """flaw 591-B: the scan-drift note in render_results formatted
+    r['genome_bp'] directly ("carries {r.get('genome_bp', 0):,} bp"), so a
+    hand-edited report carrying None, a dict, a list or a string there
+    crashed the whole results page with a format TypeError/ValueError,
+    while the summary pill at the top already read the same field through
+    _num_or. The note reads both numbers through _num_or too."""
+    import app
+    base = {"genome_bp_indexed": 1500, "scan": {"genome_bp_indexed": 1600}}
+    for junk in (None, {"a": 1}, [7], "x", True):
+        r = dict(base); r["genome_bp"] = junk
+        app.render_results(r)   # must render, not crash
+    # a real mismatch still names both numbers
+    r = dict(base); r["genome_bp"] = 1500
+    html = app.render_results(r)
+    assert "1,600" in html and "1,500" in html
+
+
 def test_write_txt_tolerates_odd_hit_groups():
     """flaw 560: the TXT summary has the same group-shape law the CSV got in
     flaw 559: a group that is not a list of dicts (a string, None), a row
