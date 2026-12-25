@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -2093,6 +2093,30 @@ def test_pointfinder_required_dotted_alternatives():
     c84 = [m for m in muts if m['gene'] == 'gyrA' and m['codon'] == 84]
     assert c84 and 'Ciprofloxacin' in c84[0]['phenotype'], muts
     assert stats['required_companion_missing_skipped'] == 0
+
+def test_split_drug_classes_container_reads_as_no_class():
+    """flaw 593 regression: the flaw 510 fix read a non-string Class value as
+    text and comma-split the STRINGIFIED value, so a container Class invented
+    mangled class names. A list drug_class ["carbapenem", "aminoglycoside"]
+    became str() -> "['carbapenem', 'aminoglycoside']" -> re.split on ", " ->
+    the two fake classes "['carbapenem'" and "'aminoglycoside']", which the
+    by-class summary, HTML chips, CSV/TXT and the class count all rendered as
+    if they were real classes. A container is not a readable Class value: it
+    yields no class (the flaw 516 law, never invented data), which interpret
+    turns into the honest "unknown" bucket. Scalars keep the flaw 510 text
+    read (str(5) is class "5"), since a number has no comma to mangle."""
+    assert split_drug_classes(["carbapenem", "aminoglycoside"]) == []
+    assert split_drug_classes({"carbapenems": 1}) == []
+    assert split_drug_classes((("a", "b"),)) == []
+    assert split_drug_classes({1, 2}) == []
+    assert split_drug_classes(None) == []
+    assert split_drug_classes("") == []
+    assert split_drug_classes("Carbapenems, Aminoglycosides") == ["Carbapenems", "Aminoglycosides"]
+    assert split_drug_classes(5) == ["5"]
+    assert split_drug_classes(1.5) == ["1.5"]
+    rep = interpret([{"call": "detected", "gene": "ndm", "drug_class": ["carbapenem", "aminoglycoside"]}], [])
+    names = [c["drug_class"] for c in rep["by_class"]]
+    assert names == ["unknown"], names
 
 def test_report_layer_reads_consumer_fields_as_text():
     """flaw 510 regression: the report layer (interpret, dedupe, the class

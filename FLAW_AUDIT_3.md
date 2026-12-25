@@ -1179,3 +1179,13 @@ Tests: test_write_txt_reads_a_non_list_critical_as_no_markers (reads the file ba
 **fix** | new `_extract_db_archive(archive, tmp)`: getmembers() first, refuse every member that is not a regular file or a directory (symlink/hardlink/device), refuse absolute paths, `..` components and drive-letter paths; only then extractall with exactly those validated members. ensure_dbs's existing `except Exception` turns the ValueError into the honest "could not be extracted" card. A real pack_dir output (regular files only) is unchanged.
 **tests** | new `test_db_archive_extraction_refuses_escaping_members`: traversal member refused + nothing outside staging; absolute member refused; symlink member refused; real pack (regular file under wrapper dir) still extracts byte-exact.
 **verify** | focused battery 4/4 PASS; engine suite ALL PASS (0 FAIL); exports 87/87 PASS
+
+## flaw 593 [Report layer] split_drug_classes comma-split a container Class value's stringified form, inventing mangled class names
+**Probe:** split_drug_classes(["carbapenem", "aminoglycoside"]) returned ["['carbapenem'", "'aminoglycoside']"] - two class names that do not exist. {"carbapenems": 1} returned ["{'carbapenems': 1}"].
+**Why real:** the flaw 510 fix read a non-string Class value as text and comma-split the STRINGIFIED value: str(["carbapenem", "aminoglycoside"]) is "['carbapenem', 'aminoglycoside']", and re.split on ", " cut it into two invented class names, brackets and quotes included. Those flowed into interpret's by-class summary, the HTML class chips, the CSV/TXT drug_class column and the n_classes count (app.py:1538) as if they were real classes, and class_display keyed them separately. The flaw 516 law says an unreadable shape reads as empty, never invented data.
+**Fix:** split_drug_classes refuses containers (list/tuple/dict/set/frozenset) and yields no class; interpret's existing fallback then reads the row as the honest "unknown" bucket. Scalars keep the flaw 510 text read (str(5) is class "5" - a number has no comma to split on and mangle).
+**Verify:** new battery asserts [] for every container shape and the kept scalar reads; end-to-end, a row with a list drug_class lands only in the "unknown" class. New regression test test_split_drug_classes_container_reads_as_no_class. Engine suite 242 tests ALL PASS (after adding split_drug_classes to the test import), exports 87/87 PASS.
+**Score:** 592 plain flaws + lane-B 589-B/590-B/591-B = 596 total.
+
+## benchmark seg26 [record]
+Generated 2026-12-25T19:55:22+00:00: TOTAL matched 18, missed 0, extra 0 (pNDM-JN02_ndm1 2, pEK499_esbl 10, pOXA48_oxa48 1, SCCmec_T2_mecA 3, pVANA_vanA 2, k12_control 0). No regression; /tmp log wiped by the sandbox, the JSON is the record.

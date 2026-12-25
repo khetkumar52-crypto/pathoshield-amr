@@ -4052,6 +4052,18 @@ def split_drug_classes(cls):
     callers turn into the "unknown" bucket."""
     # flaw 510: a non-string Class value (a consumer-supplied row) must not
     # crash the split - it reads as text, like every other field
+    # flaw 593: a CONTAINER Class value stringified and then comma-split into
+    # mangled fragments: a list ["carbapenem", "aminoglycoside"] turned into
+    # the two INVENTED class names "['carbapenem'" and "'aminoglycoside']"
+    # (str() then re.split on ", "), which flowed into the by-class summary,
+    # the HTML chips, the CSV/TXT and the class count as if they were real
+    # classes. A container is not a readable Class value: it yields no class
+    # (the flaw 516 law - an unreadable shape reads as empty, never invented
+    # data), which interpret turns into the honest "unknown" bucket. Scalars
+    # keep the flaw 510 text read: str(5) is class "5", a number has no comma
+    # to split on and mangle.
+    if isinstance(cls, (list, tuple, dict, set, frozenset)):
+        return []
     return [c.strip() for c in re.split(r",\s*", str(cls or "")) if c.strip()]
 
 def _report_coords(row):
