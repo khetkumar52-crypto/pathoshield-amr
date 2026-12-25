@@ -2673,6 +2673,29 @@ def _usable_mut_rows(raw_rows):
         del_alts = m.get("del_alts")
         m["del_alts"] = ([t for t in del_alts if isinstance(t, str)]
                          if isinstance(del_alts, (list, tuple)) else None)
+        # flaw 579: the AA readout reads three more fields directly
+        # (m["res_list"] in the deleted-codon branch and the swap branches,
+        # m["ref_aa"] in every change label and the wild-type check,
+        # m["ins_aas"] in the insertion gap sweep), so a damaged or
+        # hand-rebuilt species table whose row carries its codon and gene but
+        # misses (or carries a wrong-shape) one of them crashed the WHOLE
+        # point scan: a missing res_list or ref_aa raised KeyError at the
+        # first aligned codon, a string res_list iterated as characters so a
+        # del row's own claim could never match, and a truthy non-iterable
+        # ins_aas raised TypeError in the gap sweep. Same law as 578: the
+        # codon and gene are the call's substance and stay; the metadata
+        # reads as its empty shape instead (res_list [] so no swap or del can
+        # fire and the codon reads wild-type, ref_aa "", ins_aas None so the
+        # falsy get-guard skips the insertion sweep). A copy keeps the
+        # caller's table untouched.
+        res_list = m.get("res_list")
+        m["res_list"] = [t for t in res_list if isinstance(t, str)] \
+            if isinstance(res_list, (list, tuple)) else []
+        if not isinstance(m.get("ref_aa"), str):
+            m["ref_aa"] = ""
+        ins_aas = m.get("ins_aas")
+        m["ins_aas"] = [t for t in ins_aas if isinstance(t, str)] \
+            if isinstance(ins_aas, (list, tuple)) else None
         rows.append(m)
     return rows
 
