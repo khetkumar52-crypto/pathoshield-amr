@@ -789,7 +789,15 @@ def _write_txt(report, meta, path):
                 100 * _th_id,
                 100 * _th_cov, 100 * _th_rep,
                 100 * _th_id))
-    L.append("Ambiguous bases (N and IUPAC codes): %s%%" % meta.get("ambiguous_bases_pct", 0))
+    # flaw 582: the % operator reads a tuple value as its ARGUMENT tuple, so a
+    # meta carrying a tuple in ambiguous_bases_pct ("(1, 2)" was meant as the
+    # value, Python heard two format args) crashed the whole TXT export with
+    # "not all arguments converted during string formatting" after the JSON
+    # and CSV files had already landed. The stat pills read every report
+    # number under the _num_or law (flaw 545/564); the footer line does too:
+    # a finite number keeps its value, everything else reads as 0, never a
+    # formatting crash.
+    L.append("Ambiguous bases (N and IUPAC codes): %s%%" % _num_or(meta.get("ambiguous_bases_pct", 0), 0))
     L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
     L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
     with open(path, "w", encoding="utf-8") as fh:
