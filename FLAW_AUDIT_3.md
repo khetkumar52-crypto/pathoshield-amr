@@ -981,3 +981,11 @@ _bar applies (nan must not dress itself up as a confident bar) and the flaw 447 
 read. Real numbers (3.5, 0) and int-parsable strings keep their reads.
 **Test:** `test_num_or_reads_a_nonfinite_float_as_the_default` (six shapes).
 **Status:** patched, 241/241 test_engine + 87/87 exports PASS.
+
+## flaw 578 [lane A] [live-state commit law]
+**surface:** `_usable_mut_rows` (pathoshield_engine.py) feeding the detect_point_mutations NUC/AA readout
+**shape:** a damaged or hand-rebuilt PointFinder species table whose row carries its codon (int) and gene/wt_key (str) - the only two fields flaw 550 validates - but is missing or carries a wrong-shape `acc`, `class`, `phenotype`, `mechanism`, `pmids`, `notes`, `ref_nuc`, `res_nucs` or `del_alts`. The readout builds each result dict by reading those fields DIRECTLY (`m["acc"]`, `m["class"]`, `m["phenotype"]`, ...), so the first qualifying call crashes the WHOLE point scan with a raw KeyError after the databases loaded - exactly the input class flaw 550's docstring says must degrade, not kill.
+**observed:** probed with the synthetic NUC fixture: row missing `acc` -> KeyError: 'acc'; missing `class` -> KeyError: 'class'; missing `phenotype` -> KeyError: 'phenotype'; `acc` 123 / `res_nucs` '' or {'a':1} / `del_alts` 'AT' also crashed or leaked non-string metadata straight into the report's gene_ref/drug_class fields.
+**fix:** `_usable_mut_rows` hands the readout a normalized COPY (caller's table untouched): scalar metadata reads "" when absent or non-string; `res_nucs` reads as the list of its string items ([] when not a list, so a damaged row cannot fire a call and reads wild-type); `del_alts` reads as the loader's None shape unless it is a list of strings.
+**probe:** re-ran the same shapes: all now return honest rows (no-acc row still fires its T201A call with gene_ref 'gN_wt' fallback and '' drug_class; res_nucs ''/dict reads wild-type; caller row byte-identical after the scan).
+**test:** test_usable_mut_rows_fills_damaged_metadata_shapes - QUEUED: the shared test_engine.py is locked by lane-B in-flight edits, so the test lands in the next commit together with both suites; this row commits with the fix so the numbered flaw is on the record now.

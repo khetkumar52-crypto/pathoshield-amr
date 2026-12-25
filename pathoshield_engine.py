@@ -2650,6 +2650,29 @@ def _usable_mut_rows(raw_rows):
         gene_key = m.get("wt_key", m.get("gene"))
         if not isinstance(gene_key, str) or not gene_key:
             continue
+        # flaw 578: the readout below reads each row's metadata fields
+        # directly (m["acc"], m["class"], m["phenotype"], m["mechanism"],
+        # m["pmids"], m["notes"], m["ref_nuc"], m["res_nucs"],
+        # m["del_alts"]), so a damaged or hand-rebuilt species table whose
+        # row carries its codon and gene but misses (or carries a
+        # wrong-shape) metadata field crashed the WHOLE point scan with a
+        # KeyError after the databases loaded - exactly the input flaw 550
+        # tolerates everywhere else. The codon and gene are the call's
+        # substance and stay; the metadata reads as its empty shape instead:
+        # scalars as "", res_nucs as [] (no listed alternative, so the row
+        # cannot fire a call and reads wild-type), del_alts as the loader's
+        # None. A copy keeps the caller's table untouched.
+        m = dict(m)
+        for key in ("acc", "class", "phenotype", "mechanism", "pmids", "notes", "ref_nuc"):
+            if not isinstance(m.get(key), str):
+                m[key] = ""
+        res_nucs = m.get("res_nucs")
+        m["res_nucs"] = [t for t in res_nucs
+                         if isinstance(t, str)] \
+            if isinstance(res_nucs, (list, tuple)) else []
+        del_alts = m.get("del_alts")
+        m["del_alts"] = ([t for t in del_alts if isinstance(t, str)]
+                         if isinstance(del_alts, (list, tuple)) else None)
         rows.append(m)
     return rows
 
