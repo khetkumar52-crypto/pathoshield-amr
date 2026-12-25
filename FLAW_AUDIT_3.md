@@ -711,3 +711,26 @@ the round-3 fix ledger every time the round continues, so it always mirrors what
   lane's flaw 569 push via the shared workspace - noted, no rework) pass
   alongside the pre-existing dedupe tests; suite RAN 223 (111+112 split
   halves under load) ALL PASS, pyflakes clean on engine, app and tests.
+
+## flaw 570-B [lane B] - the database loaders read the raw argument their own normalization was written to tame (2026-12-25 ~6:00 PM PKT)
+- FOUND: (1) _load_pointfinder stored pf_species_requested = the flaw-535
+  normalized list (a non-collection reads as none requested) and then walked
+  the RAW species_list anyway: a species passed as a bare string iterated its
+  CHARACTERS and pf_tables_missing filled with ten bogus one-letter "tables"
+  ("salmonella" -> s,a,l,m,o,n,e,l,l,a), and a non-iterable value (7) crashed
+  with the raw TypeError the normalization was written to prevent. Probed
+  both. (2) _load_resfinder read include_classes raw in the known-check
+  (set(include_classes)): a non-iterable (7) crashed with a bare TypeError,
+  and a single class passed the natural way, as a string ("aminoglycoside"),
+  exploded into a baffling per-character unknown-class error ("Unknown
+  ResFinder class(es): a, c, d, e, g, i, l, m, n, o, s, y").
+- FIX: _load_pointfinder's walk now iterates self.pf_species_requested, the
+  same list the stored field holds, so a string reads as no species
+  requested and junk cannot crash the walk. _load_resfinder normalizes
+  include_classes once at the top: a lone string becomes a one-class list,
+  other non-collection junk fails with a clear ValueError naming the value,
+  and a real list of classes behaves exactly as before.
+- VERIFY: probes above (7 -> clear ValueError, not TypeError; string class ->
+  loads the same one file as the list form; "salmonella" -> requested []
+  and NO bogus per-char missing tables); +2 loader tests; suite RAN 225
+  (112+113 split halves under load) ALL PASS, pyflakes clean.

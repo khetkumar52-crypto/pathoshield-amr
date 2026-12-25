@@ -645,6 +645,20 @@ class ReferenceDB:
         if not isinstance(refdb_dir, (str, bytes, os.PathLike)) or not os.path.isdir(refdb_dir):
             raise ValueError(f"ResFinder directory {refdb_dir} does not exist; the reference "
                              "database looks missing or unpacked to the wrong place")
+        # flaw 570-B: include_classes that is not a list read raw - a
+        # non-iterable crashed with a bare TypeError on set(), and a single
+        # class passed as a string ("aminoglycoside", the natural way to name
+        # one) exploded into a per-character unknown-class error. A lone
+        # string reads as one class; other junk fails with a clear
+        # ValueError naming the value, never a raw TypeError.
+        if isinstance(include_classes, str):
+            include_classes = [include_classes]
+        elif include_classes is not None and not isinstance(
+                include_classes, (list, tuple, set, frozenset)):
+            raise ValueError(
+                f"include_classes must be a list of ResFinder class names, "
+                f"not {include_classes!r}: the screen loads only the classes "
+                "you name, or every class when the list is omitted")
         if include_classes is not None:
             known = {f[:-4] for f in os.listdir(refdb_dir)
                      if f.endswith(".fsa") and f != "all.fsa"}
@@ -795,7 +809,13 @@ class ReferenceDB:
         if not isinstance(pfdb_dir, (str, bytes, os.PathLike)) or not os.path.isdir(pfdb_dir):
             raise ValueError(f"PointFinder directory {pfdb_dir} does not exist; the point "
                              "database looks missing or unpacked to the wrong place")
-        for sp in species_list:
+        # flaw 570-B: the walk below read the RAW argument, not the
+        # flaw-535-normalized list it just stored - so a species name passed
+        # as a bare string iterated its CHARACTERS and pf_tables_missing
+        # filled with ten bogus one-letter "tables", and a non-iterable
+        # value (7) crashed with a raw TypeError the normalization was
+        # written to prevent. Walk the same list the field holds.
+        for sp in self.pf_species_requested:
             sp_dir = os.path.join(pfdb_dir, sp)
             if not os.path.isdir(sp_dir):
                 self.pf_tables_missing.append(sp)

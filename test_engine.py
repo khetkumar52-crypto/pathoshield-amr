@@ -1,6 +1,7 @@
 """Minimal regression tests for the PathoShield engine (run: python3 test_engine.py).
 Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
+import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
 
@@ -3376,6 +3377,61 @@ def test_benchmark_regression_reads_odd_previous_rows_honestly():
     # and the real regression still fires
     assert bm.regression_worse({"matched": ["vanA"], "mutations": [], "partials": 0},
                                {"matched": [], "mutations": [], "partials": 1})
+
+
+def test_load_pointfinder_non_collection_species_reads_none():
+    """flaw 570-B: the species walk read the RAW argument, not the
+    flaw-535-normalized list it just stored, so a species name passed as a
+    bare string iterated its CHARACTERS and pf_tables_missing filled with
+    ten bogus one-letter "tables", and a non-iterable value (7) crashed with
+    a raw TypeError the normalization was written to prevent. The walk now
+    reads the same list the field holds."""
+    db = ReferenceDB.__new__(ReferenceDB)
+    with tempfile.TemporaryDirectory() as d:
+        db._load_pointfinder(d, "salmonella")
+    assert db.pf_species_requested == []
+    assert db.pf_tables_missing == []
+    db2 = ReferenceDB.__new__(ReferenceDB)
+    with tempfile.TemporaryDirectory() as d:
+        db2._load_pointfinder(d, 7)
+    assert db2.pf_species_requested == []
+    assert db2.pf_tables_missing == []
+
+
+def _mk_tiny_refdb(d):
+    """A two-file ResFinder directory: one phenotype row, one allele."""
+    with open(os.path.join(d, "phenotypes.txt"), "w") as f:
+        f.write("Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n")
+        f.write("tetA_1_X1\ttetracycline\tresistant\tefflux\t1\n")
+    with open(os.path.join(d, "tetracycline.fsa"), "w") as f:
+        f.write(">tetA_1_X1\n" + "ACGT" * 60 + "\n")
+
+
+def test_load_resfinder_include_classes_shapes():
+    """flaw 570-B: include_classes that is not a list read raw: a
+    non-iterable crashed with a bare TypeError on set(), and a single class
+    passed as a string exploded into a per-character unknown-class error. A
+    lone string now reads as one class (same result as the list form) and
+    other junk fails with a clear ValueError naming the value, never a raw
+    TypeError."""
+    with tempfile.TemporaryDirectory() as d:
+        _mk_tiny_refdb(d)
+        db = ReferenceDB.__new__(ReferenceDB)
+        db.alleles, db.phenotypes = [], {}
+        db._load_resfinder(d, "tetracycline")
+        assert len(db.alleles) == 1 and db.classes == ["tetracycline"]
+        db2 = ReferenceDB.__new__(ReferenceDB)
+        db2.alleles, db2.phenotypes = [], {}
+        db2._load_resfinder(d, ["tetracycline"])
+        assert len(db2.alleles) == 1 and db2.classes == ["tetracycline"]
+        db3 = ReferenceDB.__new__(ReferenceDB)
+        db3.alleles, db3.phenotypes = [], {}
+        try:
+            db3._load_resfinder(d, 7)
+        except ValueError as e:
+            assert "include_classes must be a list" in str(e)
+        else:
+            assert False, "non-iterable include_classes must fail clearly"
 
 
 def test_dedupe_loci_missing_family_does_not_merge_distinct_genes():
