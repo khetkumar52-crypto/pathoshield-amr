@@ -1837,6 +1837,39 @@ def test_nonfinite_floats_read_missing_never_nan_text():
     assert "mapped ?% id, ?% cov" in html
 
 
+def test_bar_and_num_or_read_a_number_beyond_float_range_as_none():
+    """flaw 636: _bar called float(pct) and a huge int raised OverflowError
+    straight through the (TypeError, ValueError) catch, taking the results
+    page down; an inf passed the NaN check and clamped to a confident 100%
+    bar. Both read as 0.0% - a number no report can show reads as none."""
+    import app
+    for bad in (10**400, float("inf"), float("-inf")):
+        assert "0.0% bar" in app._bar(bad, "#f00")
+    assert "99.0% bar" in app._bar(99, "#f00")   # real numbers unchanged
+    assert app._num_or(10**400, 0.90) == 0.90
+    assert app._num_or("9" * 400, 0.90) == 0.90
+
+
+def test_txt_export_survives_a_number_beyond_float_range():
+    """flaw 636: the TXT summary's _num_pct called math.isfinite on a huge
+    int and raised OverflowError, crashing the whole export after the report
+    was already accepted. The export renders, the huge cell reads like a
+    missing number, and no 'inf'/'nan' text lands anywhere."""
+    import tempfile, os
+    big = 10**400
+    rep = {"detected": [{"call": "detected", "gene": "blaKPC", "allele": "KPC-3",
+                         "identity_pct": big, "coverage_pct": 100.0,
+                         "contig": "chr1", "start": 100, "end": 250,
+                         "phenotype": "Carbapenem"}],
+           "partial": [], "low_confidence": [], "mutations": [],
+           "stats": {"genome_size_bp": big}}
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "out.txt")
+    app._write_txt(rep, {"source": "t", "generated_human": "now"}, p)
+    text = open(p, encoding="utf-8").read()
+    assert "inf" not in text and "nan" not in text, text
+
+
 def test_plain_language_phenotype_reads_value_not_shape():
     """flaw 614: the plain-language point-mutation bullet reads its phenotype
     as a VALUE not a shape (badge law): a bytes phenotype decodes, a

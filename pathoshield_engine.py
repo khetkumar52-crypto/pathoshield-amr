@@ -93,13 +93,17 @@ def _hit_rank(h):
     of an AttributeError on .get."""
     if not isinstance(h, dict):
         return (0, 0.0, 0.0)
+    # flaw 636: an int beyond float range raised OverflowError past the
+    # (TypeError, ValueError) catch - the exact crash flaw 517's "one odd
+    # row cannot crash the sort" promise rules out; a number too big to be
+    # a float reads as the 0.0 lowest tier like any other non-number
     try:
         ident = float(h.get("identity_pct") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         ident = 0.0
     try:
         cov = float(h.get("coverage_pct") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cov = 0.0
     return (_CALL_TIER.get(h.get("call"), 0), ident, cov)
 def _required_gene_satisfied(required, fired_names, known_fams, refdb):
@@ -4259,9 +4263,11 @@ def dedupe_mutations(muts, preserve_singletons=False):
             # same codon change at several loci; the copy with the higher
             # identity (coverage tie-break) is the one a reader should see.
             def _num_pct2(v):
+                # flaw 636: an int beyond float range raised OverflowError
+                # past the (TypeError, ValueError) catch and crashed the dedupe
                 try:
                     return float(v or 0.0)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     return 0.0
             _ID = _num_pct2(mu.get("identity_pct"))
             _ID_have = _num_pct2(out[key].get("identity_pct"))

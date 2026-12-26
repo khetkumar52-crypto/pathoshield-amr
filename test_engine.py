@@ -5161,6 +5161,51 @@ def test_num_or_reads_a_nonfinite_float_as_the_default():
     assert app._num_or("hi", 0.90) == 0.90
 
 
+def test_num_or_reads_a_number_beyond_float_range_as_the_default():
+    """flaw 636: an int beyond float range (10**400, an int parse of a junk
+    numeric string) is too big to BE a float: math.isfinite raised
+    OverflowError on it and float() conversion sites too, so one huge number
+    took the render down. flaw 577's law, one step wider: a number a report
+    cannot show reads as the caller's default."""
+    import app
+    assert app._num_or(10**400, 0.90) == 0.90
+    assert app._num_or(int("9" * 400), 0.90) == 0.90
+    assert app._num_or("9" * 400, 0.90) == 0.90
+    assert app._num_or(12, 0.90) == 12          # real numbers keep their reads
+    assert app._num_or("12", 0.90) == 12
+    assert app._num_or(12.5, 0.90) == 12.5
+
+
+def test_hit_rank_reads_a_number_beyond_float_range_as_the_lowest_tier():
+    """flaw 636: _hit_rank called float(h.get(...)) and an int beyond float
+    range raised OverflowError straight past the (TypeError, ValueError)
+    catch - the exact crash flaw 517's "one odd row cannot crash the sort"
+    promise rules out. A number too big to be a float reads as the 0.0
+    lowest tier like any other non-number."""
+    from pathoshield_engine import _hit_rank
+    assert _hit_rank({"call": "detected", "identity_pct": 10**400,
+                      "coverage_pct": 99.0}) == (2, 0.0, 99.0)
+    assert _hit_rank({"call": "detected", "identity_pct": 99.5,
+                      "coverage_pct": 100.0}) == (2, 99.5, 100.0)
+
+
+def test_dedupe_survives_a_number_beyond_float_range():
+    """flaw 636: the dedupe copy-keeper's _num_pct2 called float(v or 0.0)
+    and an int beyond float range raised OverflowError past the
+    (TypeError, ValueError) catch, crashing the dedupe on one huge row. The
+    huge row reads as 0.0, so the real-evidence row wins the keep, honestly."""
+    from pathoshield_engine import dedupe_mutations
+    big = 10**400
+    out = dedupe_mutations([
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": big,
+         "coverage_pct": 100.0},
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": 99.0,
+         "coverage_pct": 100.0},
+    ])
+    assert len(out) == 1
+    assert out[0].get("identity_pct") == 99.0
+
+
 def test_bar_reads_a_bool_pct_as_no_number():
     """flaw 590-B: _bar called float(pct) on the identity_pct it renders, and
     float(True) is 1.0, so a report row carrying a bool where a number should

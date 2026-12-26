@@ -68,7 +68,7 @@ def _num_or(v, default):
         return default
     if not isinstance(v, (int, float)):
         try:
-            return int(v)
+            v = int(v)
         except (TypeError, ValueError):
             return default
     # flaw 577: a non-finite float (nan, inf) is not a number a report can
@@ -77,7 +77,16 @@ def _num_or(v, default):
     # called) and an inf genome size rendered as "inf bp". The same law _bar
     # applies (nan must not dress itself up as a confident bar, flaw 447's
     # JSON null): a non-finite value reads as the caller's default.
-    if isinstance(v, float) and not math.isfinite(v):
+    # flaw 636: an int beyond float range (10**400, an int parse of a junk
+    # numeric string) is too big to BE a float: math.isfinite crashed with
+    # OverflowError on it and float() conversion sites too, so one huge
+    # number took the render/export down. flaw 577's law, one step wider: a
+    # number a report cannot show reads as the caller's default.
+    try:
+        f = float(v)
+    except OverflowError:
+        return default
+    if not math.isfinite(f):
         return default
     return v
 
@@ -930,8 +939,13 @@ def _write_txt(report, meta, path):
     # line and the partial and low-confidence tails all share them even when
     # no call was detected
     def _num_pct(v):
-        return (isinstance(v, (int, float)) and not isinstance(v, bool)
-                and math.isfinite(v))
+        # flaw 636: a huge int crashed math.isfinite with OverflowError
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return False
+        try:
+            return math.isfinite(float(v))
+        except OverflowError:
+            return False
     def _fmt_pct(v):
         return ("%.2f" % float(v)) if _num_pct(v) else _badge_text(v)
     if det:
@@ -1586,10 +1600,10 @@ def _bar(pct, color):
         pct = 0.0
     try:
         pct = float(pct)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pct = 0.0
-    if pct != pct:                        # NaN
-        pct = 0.0
+    if not math.isfinite(pct):            # flaw 636: NaN and inf alike - a
+        pct = 0.0                         # number no report can show reads as none
     pct = max(0.0, min(100.0, pct))
     shown = round(pct, 1)
     return (f'<div class="ps-bar" role="img" aria-label="{shown:.1f}% bar">'
