@@ -10,6 +10,39 @@ from html import escape as _escape
 import gradio as gr
 
 
+def _field_names(value):
+    """flaw 633: a by-class row's gene or drug list (the interpret builder
+    writes lists, but a consumer-supplied report can carry any shape) must
+    read as NAMES, never as its Python shape. The by-class lanes iterated
+    the raw field: a STRING "blaKPC" is iterable in Python, so the HTML
+    plain-language summary, the TXT export and the copyable summary joined
+    its CHARACTERS into "b, l, a, K, P, C" - every real gene name mangled
+    into single letters on the page - and a non-iterable scalar (a number)
+    raised TypeError and killed the whole page render and the TXT export
+    with it. The laws that already govern every other field apply here too
+    (flaw 516/593/510): a readable scalar reads as ONE name (its own
+    content, never re-split or stringified into fragments), a list/tuple
+    reads item by item through the badge law, a container whose iteration
+    is shape noise (dict, set) reads as empty, and nothing crashes.
+    Duplicates collapse; order keeps the reader's."""
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", "replace")
+    if isinstance(value, str):
+        s = value.strip()
+        return [s] if s else []
+    if isinstance(value, (list, tuple)):
+        out = []
+        for v in value:
+            t = _badge_text(v)
+            if t and t not in out:
+                out.append(t)
+        return out
+    if isinstance(value, (dict, set, frozenset)):
+        return []
+    t = _badge_text(value)
+    return [t] if t else []
+
+
 def _text(v):
     """flaw 545: a report leaf that is not a string (a number a caller wrote,
     a None for an optional field, a collection that should have been a name)
@@ -894,7 +927,7 @@ def _write_txt(report, meta, path):
             # flaw 616: the by-class line reads the badge law like every other
             # text it prints - a bytes class/genes name decodes, never b'x'
             L.append("  %s: %s" % (_badge_text(c.get("drug_class", "")) or "unknown class",
-                                    ", ".join(_badge_text(g) for g in c.get("genes", []) or [])))
+                                    ", ".join(_field_names(c.get("genes", [])))))
         else:
             L.append("  %s" % _badge_text(c))
     if muts:
@@ -1799,8 +1832,8 @@ def render_results(r):
         by_class = [c for c in (_bc_raw if isinstance(_bc_raw, (list, tuple)) else [])
                     if isinstance(c, dict)]
         for c in by_class:
-            plain.append(f'- Looks resistant to <b>{_esc(", ".join(_badge_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
-                         f'because of <b>{_esc(", ".join(_badge_text(g) for g in (c.get("genes", []) or [])))}</b> '
+            plain.append(f'- Looks resistant to <b>{_esc(", ".join(_field_names(c.get("drugs", []))) or "(see alleles)")}</b> '
+                         f'because of <b>{_esc(", ".join(_field_names(c.get("genes", []))))}</b> '
                          f'({_esc(_badge_text(c.get("drug_class", "")) or "unknown class")}).')
     for m in muts[:6]:
         # flaw 614: the plain-language phenotype reads as a VALUE not a shape
@@ -2203,7 +2236,7 @@ def render_results(r):
     for c in (_bc2 if isinstance(_bc2, (list, tuple)) else []):
         if isinstance(c, dict):
             txt_lines.append("  %s: %s" % (_badge_text(c.get("drug_class", "")),
-                                            ", ".join(_text(g) for g in (c.get("genes", []) or []))))
+                                            ", ".join(_field_names(c.get("genes", [])))))
     if muts:
         txt_lines.append("  Point mutations: "
                          + "; ".join(f'{_badge_text(m.get("gene", ""))} {_badge_text(m.get("change", ""))}' for m in muts))

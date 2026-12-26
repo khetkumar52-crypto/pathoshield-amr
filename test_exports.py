@@ -2073,6 +2073,86 @@ def test_export_text_strips_nul_bytes():
     assert "blaKPC-2" in txt_text, [l for l in txt_text.splitlines() if "KP" in l]
 
 
+def test_by_class_string_genes_reads_one_name_not_characters():
+    """flaw 633: a by-class row whose genes/drugs field is a plain STRING
+    read as an iterable of CHARACTERS in three lanes - the HTML plain-
+    language summary, the TXT export and the copyable summary all printed
+    "b, l, a, K, P, C" for the gene blaKPC. A string scalar reads as ONE
+    name (its own content, never re-split), like every other readable
+    scalar in the report."""
+    import tempfile, os
+    row = {"gene": "blaKPC", "allele": "blaKPC-2", "identity_pct": 99.0,
+           "coverage_pct": 100.0, "drug_class": "carbapenem", "phenotype": "Meropenem"}
+    rep = {"by_class": [{"drug_class": "carbapenem", "drugs": "Meropenem",
+                         "genes": "blaKPC"}],
+           "detected": [row], "mutations": [], "partial": [],
+           "low_confidence": [], "critical": []}
+    html = app.render_results(rep)
+    idx = html.find("Looks resistant")
+    assert idx >= 0, html[:400]
+    line = html[idx:idx + 200]
+    assert "blaKPC" in line and "b, l" not in line, line
+    assert "Meropenem" in line, line
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "x.txt")
+    app._write_txt(rep, {"source": "t"}, p)
+    txt = open(p, encoding="utf-8").read()
+    assert "carbapenem: blaKPC\n" in txt, txt
+    i2 = html.find("carbapenem: ")
+    assert i2 < 0 or "blaKPC" in html[i2:i2 + 40], html[i2:i2 + 40]
+
+
+def test_by_class_noniterable_genes_never_crashes_the_page_or_export():
+    """flaw 633: a by-class row whose genes/drugs field is a non-iterable
+    scalar (a number, a bool, a nan) raised TypeError ('int' object is not
+    iterable) inside the TXT writer and inside the page renderer - one
+    hand-edited row killed both exports and the whole report page. An
+    unreadable container reads as no names (flaw 516 law), a scalar reads
+    as its text (flaw 510 law), and nothing crashes."""
+    import tempfile, os
+    row = {"gene": "blaKPC", "allele": "blaKPC-2", "identity_pct": 99.0,
+           "coverage_pct": 100.0, "drug_class": "carbapenem", "phenotype": "Meropenem"}
+    base = {"detected": [row], "mutations": [], "partial": [],
+            "low_confidence": [], "critical": []}
+    d = tempfile.mkdtemp()
+    for shape in [5, True, float("nan")]:
+        rep = dict(base, by_class=[{"drug_class": "carbapenem",
+                                    "genes": shape, "drugs": shape}])
+        p = os.path.join(d, "y.txt")
+        app._write_txt(rep, {"source": "t"}, p)  # must not raise
+        html = app.render_results(rep)           # must not raise
+        assert "Looks resistant" in html
+        txt = open(p, encoding="utf-8").read()
+        assert "b, l" not in txt and "l, a" not in txt, txt
+    rep = dict(base, by_class=[{"drug_class": "x", "genes": {"gene": "v"},
+                                "drugs": {"a": 1}}])
+    app._write_txt(rep, {"source": "t"}, os.path.join(d, "z.txt"))
+    html = app.render_results(rep)
+    assert "Looks resistant" in html
+
+
+def test_by_class_list_genes_still_read_item_by_item():
+    """flaw 633: the normal list shape (what interpret itself builds) keeps
+    its exact rendering - the patch may not change the happy path."""
+    import tempfile, os
+    row = {"gene": "g1", "allele": "a1", "identity_pct": 99.0,
+           "coverage_pct": 100.0, "drug_class": "aminoglycoside",
+           "phenotype": "Amikacin"}
+    rep = {"by_class": [{"drug_class": "aminoglycoside",
+                         "drugs": ["Amikacin", "Gentamicin"],
+                         "genes": ["aph(3''-Ib)", "aph(6)-Id"]}],
+           "detected": [row], "mutations": [], "partial": [],
+           "low_confidence": [], "critical": []}
+    html = app.render_results(rep)
+    idx = html.find("Looks resistant")
+    assert "Amikacin, Gentamicin" in html[idx:idx + 260], html[idx:idx + 260]
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "w.txt")
+    app._write_txt(rep, {"source": "t"}, p)
+    txt = open(p, encoding="utf-8").read()
+    assert "aminoglycoside: aph(3''-Ib), aph(6)-Id\n" in txt, txt
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

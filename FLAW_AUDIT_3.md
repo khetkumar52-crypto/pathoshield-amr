@@ -1653,3 +1653,47 @@ its single write point. The rest of the text survives (`blaKPC`,
 a NUL in gene/allele/contig, text survival asserted) added to
 test_exports.py. Exports 107/107 EXPORTS PASS; engine 270/270 ALL PASS.
 
+
+## flaw 633 - a by-class row's genes/drugs list read as its Python shape (Sat Dec 27 0:15 UTC / Sat Dec 26 9:45 PM PKT)
+
+**Where:** the three by-class lanes in `app.py`: the TXT export summary
+(`_write_txt` block), the HTML plain-language "Looks resistant" summary and
+the copyable plain-text summary block.
+
+**What broke:** a by-class row's `genes`/`drugs` field was iterated raw. The
+interpret builder always writes lists, but a consumer-supplied report (a
+hand-edited JSON, a third-party reader) can carry any shape, and a Python
+STRING is iterable: the gene name "blaKPC" joined its CHARACTERS into
+"b, l, a, K, P, C" on all three lanes - every real gene name mangled into
+single letters on the visible page, in the export, and in the text the user
+copies - while a non-iterable scalar (a number, a bool, a nan) raised
+TypeError inside the TXT writer and inside the page renderer: one malformed
+row killed the TXT export AND the whole report page with
+"'int' object is not iterable".
+
+**Why it matters:** the by-class summary is the trust surface of the report;
+a reader who sees "resistance because of b, l, a, K, P, C" has no idea what
+gene fired, and a page that refuses to render because one summary row held
+a number is a denial of service on the user's screen. The same shape-noise
+law the report already enforces everywhere else (flaw 516: an unreadable
+shape reads as empty; flaw 593: containers never get stringified into
+mangled fragments; flaw 510: scalars read as their text) had a hole at
+exactly these three lanes.
+
+**The fix:** one helper, `_field_names(value)`, applied at all three lanes
+(TXT, HTML plain-language, copyable): a readable scalar (string or bytes)
+reads as ONE name - its own content, never re-split or repr'd; a list/tuple
+reads item by item through the badge law (flaw 616's decode, flaw 601's
+value-read); a dict/set/frozenset reads as no names, never as mangled
+fragments; a number/bool reads as its text (flaw 510); nothing crashes.
+Duplicates collapse, order keeps the reader's. The happy path (the lists
+interpret itself builds) renders byte-identical - regression-tested.
+
+**Tests:** `test_by_class_string_genes_reads_one_name_not_characters`,
+`test_by_class_noniterable_genes_never_crashes_the_page_or_export`
+(numbers, bool, nan, dict shapes through the TXT writer and the page),
+`test_by_class_list_genes_still_read_item_by_item`. Engine suite 270/270
+ALL PASS (full rerun), exports 110/110 EXPORTS PASS (107 + 3).
+
+**Found on segment 50 of the flaw grind (Boss's Dec 22 order: nonstop, no
+permission asks, milestone-only).**
