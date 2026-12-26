@@ -2016,6 +2016,14 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     # instead of an AttributeError on their attributes
     if not hasattr(refdb, "family_index"):
         refdb = _empty_refdb()
+    # flaw 620: a family_index that exists but lost its dict shape (None, a
+    # string, a number a damaged cache or a hand-edited reference carries)
+    # crashed the screen twice: the family walk's .items() raised
+    # AttributeError, and the zeroed-stats branch's len() raised TypeError on
+    # a number. The flaw 536 law reads a shape the index no longer carries as
+    # NO families indexed: the same empty scan an allele-free database gets.
+    if not isinstance(refdb.family_index, dict):
+        refdb = _empty_refdb()
     if not (hasattr(genome_index, "lookup") and hasattr(genome_index, "contigs")):
         return [], {"families_total": len(refdb.family_index),
                     "families_with_seeds": 0, "families_rescued": 0,

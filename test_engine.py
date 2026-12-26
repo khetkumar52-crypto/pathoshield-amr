@@ -5554,27 +5554,6 @@ def test_usable_mut_rows_decodes_bytes_metadata_never_blanks():
     assert rows[2]["acc"] == "" and rows[2]["class"] == "", rows[2]
 
 
-if __name__ == '__main__':
-    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
-    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
-    import types
-    ran, failed = ([], [])
-    for name, obj in list(globals().items()):
-        if name.startswith('test_') and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f'  PASS {name}')
-            except Exception as e:
-                failed.append((name, repr(e)))
-                print(f'  FAIL {name}: {e!r}')
-    print(f'RAN {len(ran)} tests')
-    if failed:
-        print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
-        raise SystemExit(1)
-    print('ALL PASS')
-
-
 def test_benchmark_run_record_names_a_missing_example_loudly():
     """flaw 608 regression: a TRUTH row whose example FASTA is missing (deleted,
     renamed, or a fresh clone before the examples were fetched) crashed the
@@ -5686,3 +5665,41 @@ def test_refdb_real_length_allele_loads_fine():
             ">ndm_1\n" + "ACGT" * 52 + "A\n")
         db = pe.ReferenceDB(rf, os.path.join(d, "pfdb"), include_classes=None)
         assert len(db.alleles) == 1 and db.alleles[0]["name"] == "ndm_1"
+
+
+def test_detect_alleles_reads_the_family_index_shape_law():
+    """flaw 620: a family_index that exists but lost its dict shape (None, a
+    string, a number a damaged cache or hand-edited reference carries) crashed
+    the screen twice: the family walk's .items() raised AttributeError, and
+    the zeroed-stats branch's len() raised TypeError on a number. The flaw 536
+    law reads a shape the index no longer carries as no families indexed."""
+    import pathoshield_engine as pe
+    gi = pe.GenomeIndex([("c1", "ATGCGTACGTTGCAAGGCTTACCGATGACTAGGCATTGC" * 8)])
+    rdb = pe._empty_refdb()
+    for bad in (None, "x", 5, b"x", 0.5, []):
+        rdb.family_index = bad
+        hits, stats = pe.detect_alleles(gi, rdb)
+        assert hits == [], "non-dict family_index must screen nothing, got %r" % (hits,)
+        assert isinstance(stats, dict), "stats must survive a non-dict family_index"
+        assert stats["families_total"] == 0, "no families indexed must read 0, got %r" % (stats["families_total"],)
+
+
+if __name__ == '__main__':
+    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
+    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
+    import types
+    ran, failed = ([], [])
+    for name, obj in list(globals().items()):
+        if name.startswith('test_') and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f'  PASS {name}')
+            except Exception as e:
+                failed.append((name, repr(e)))
+                print(f'  FAIL {name}: {e!r}')
+    print(f'RAN {len(ran)} tests')
+    if failed:
+        print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
+        raise SystemExit(1)
+    print('ALL PASS')

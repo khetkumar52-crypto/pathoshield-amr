@@ -1441,3 +1441,23 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: the flaw 516/542 law - a non-list records value writes nothing (no file, matching the bad-path precedent), a non-2-pair record is skipped, a None/short/non-text name or sequence skips that record, a bytes name/sequence decodes; well-formed records still write wrapped exactly as before.
 - verified (post-fix probe): all 11 weird-record shapes handled, no file for the skip-all cases, bytes name+seq decode, mixed good/skip lists keep only the good records.
 - tests: test_write_fasta_reads_the_shape_law added. Engine 255/255 ALL PASS (was 254).
+
+## flaw 620 [W]
+detect_alleles crashed on a refdb whose family_index existed but lost its dict
+shape (None, a string, a number, a list: a damaged cache or hand-edited
+reference). Two crash sites: the family walk's `.items()` raised AttributeError,
+and the zeroed-stats branch's `len()` raised TypeError on a number. Flaw 536's
+guard only checked hasattr, never the shape. Patch: a non-dict family_index now
+swaps the database for the flaw 536 empty shell, so the screen walks zero
+families and returns zeroed stats, the same empty scan an allele-free database
+gets. Regression test `test_detect_alleles_reads_the_family_index_shape_law`
+covers None/"x"/5/bytes/float/list.
+
+## flaw 621 [T]
+The engine test runner's structural discovery sat mid-file (~line 5557), so
+every test defined after it was silently skipped: 262 test defs, only 255 ran.
+The skipped seven included the flaw-608 benchmark regression tests and the new
+flaw-620 test - exactly the "a test added later silently never ran" failure the
+runner's own docstring claims to have fixed. Patch: the runner block moved to
+the end of test_engine.py, after every test def; discovery now sees the whole
+module. Suite count 255 -> 262, all green.
