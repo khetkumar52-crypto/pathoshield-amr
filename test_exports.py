@@ -1769,6 +1769,24 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_nonfinite_floats_read_missing_never_nan_text():
+    """flaw 615: a non-finite float (nan, inf) reads as MISSING in every HTML
+    cell, never as the literal text 'nan'/'inf' in a gene, allele, chip,
+    note or numeric cell - the same law the engine's numbers (flaw 577) and
+    the JSON export (flaw 447) already follow."""
+    nan, inf = float("nan"), float("inf")
+    rep = {"detected": [{"allele": "a", "identity_pct": nan, "coverage_pct": inf,
+                         "drug_class": nan, "gene": nan, "notes": nan, "contig": inf}],
+           "mutations": [{"gene": "g", "change": "c", "identity_pct": nan,
+                          "coverage_pct": inf, "phenotype": nan}]}
+    html = app.render_results(rep)
+    for junk in (">nan<", ">inf<", ">None<", "b'", "['"):
+        assert junk not in html, junk
+    # a non-finite NUMBER reads exactly like None: the '?' + '%' suffix the
+    # mutations table already renders for a missing percentage
+    assert "mapped ?% id, ?% cov" in html
+
+
 def test_plain_language_phenotype_reads_value_not_shape():
     """flaw 614: the plain-language point-mutation bullet reads its phenotype
     as a VALUE not a shape (badge law): a bytes phenotype decodes, a

@@ -19,7 +19,7 @@ accession, %identity, %coverage and literature PMIDs behind it.
 Research-use screening. Not a clinical diagnostic; confirm with phenotypic AST.
 """
 
-import os, re, functools
+import os, re, functools, math
 from collections import defaultdict
 import numpy as np
 import pandas as pd
@@ -3734,6 +3734,14 @@ def _badge_text(value):
     badge fails open on formatting noise (the flaw 505 law) and no repr junk
     reaches a by_class line or display name."""
     if value is None:
+        return ""
+    # flaw 615: a non-finite float (nan, inf) is not text a page can show
+    # either - it passed every shape gate above and str()'d into 'nan', so
+    # the badge text, the CSV/TXT text columns and the interpret tails all
+    # printed 'nan' as if it were a gene or a drug name (flaw 577's law for
+    # numbers, flaw 447's law for JSON: a non-finite reads as MISSING, not
+    # as text).
+    if isinstance(value, float) and not math.isfinite(value):
         return ""
     if isinstance(value, (bytes, bytearray)):
         return value.decode("utf-8", "replace")

@@ -1595,6 +1595,9 @@ def render_results(r):
     def _mut_num(v):
         if v is None:
             return "?"
+        # flaw 615: a non-finite float is no number either - '?' like None
+        if isinstance(v, float) and not math.isfinite(v):
+            return "?"
         if isinstance(v, (bytes, bytearray)):
             v = v.decode("utf-8", "replace")
         if isinstance(v, (list, tuple, dict, set, frozenset)):

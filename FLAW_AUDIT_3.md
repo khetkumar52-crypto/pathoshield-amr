@@ -1411,3 +1411,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - verified (post-fix probe): three mutation rows (list, bytes, None) - junk list NONE; "is linked to carbapenem resistance", "is linked to bytes-pheno resistance", "is linked to drug resistance".
 - tests: test_plain_language_phenotype_reads_value_not_shape added. Exports 99/99 PASS (was 98), engine 254/254 ALL PASS.
 - checked-clean this block: the JSON report export path already carries the flaw 597 bytes law (json round-trip clean, no repr junk), so the JSON candidate was dead on arrival.
+
+## flaw 615 [NON-FINITE FLOATS PRINT 'nan' TEXT IN PAGE CELLS]
+- found (all-field fuzzer over render_results: bytes/None/list/dict/nan/-7/""/10^21 in every field): the only survivor was the literal text nan leaking into the HTML page - chips, gene/allele/notes cells printed 'nan' as if it were a gene or a drug name, because _badge_text's final `return str(value)` lets a float nan through as the string 'nan', and _mut_num str()'d a nan number cell the same way. The bar for a nan percentage read '?%' exactly like a None percentage (correct: a non-finite number IS a missing number, and the mutations table already renders '?%' for missing ones).
+- fix: _badge_text (engine) now reads a non-finite float as missing ('', the None read; flaw 577's law for numbers, flaw 447's law for JSON, one law everywhere), with `import math` added; _mut_num (app) reads a non-finite float as '?' like None. The CSV/TXT number cells keep flaw 447's documented 'nan' (a number that prints as nan is honest in a spreadsheet).
+- verified (post-fix probe): all-nan/inf report renders - >nan<, >inf<, >None<, junk all NONE; the mutations line reads 'mapped ?% id, ?% cov' exactly as a None percentage does.
+- tests: test_nonfinite_floats_read_missing_never_nan_text added. Exports 100/100 PASS (was 99), engine 254/254 ALL PASS.
