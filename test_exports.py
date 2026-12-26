@@ -1769,6 +1769,24 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_txt_meta_lines_read_value_not_shape():
+    """flaw 617: the TXT meta lines (Input/Generated/Point-mutation scan/
+    Screened against) read the badge law - a bytes meta value decodes in
+    the summary a human reads, never str()'s b'x' repr junk."""
+    rep = {"detected": [{"gene": "g", "allele": "a", "identity_pct": 97.0}]}
+    meta = {"source": b'ZZZ', "generated_human": b'GEN',
+            "point_scan_mode": b'one', "species_tables": [b'T1'],
+            "db_line": b'DB', "ambiguous_bases_pct": 1.5}
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.txt")
+        app._write_txt(rep, meta, p)
+        t = open(p).read()
+    for junk in ("b'ZZZ'", "b'GEN'", "b'one'", "b'T1'", "b'DB'"):
+        assert junk not in t, junk
+    assert "Input: ZZZ" in t and "Generated: GEN" in t
+    assert "Point-mutation scan: T1" in t and "Screened against DB" in t
+
+
 def test_txt_byclass_and_csv_pmids_read_value_not_shape():
     """flaw 616: the TXT by-class line and the CSV Evidence column read the
     badge law - a bytes drug_class/genes name decodes in the summary line

@@ -1423,3 +1423,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: the TXT by-class line reads _badge_text (bytes decode, containers join) for the class and every gene name; _csv_pmids decodes bytes first.
 - verified (post-fix probe): all-bytes rows across all five sections - CSV junk NONE, TXT junk NONE; the by-class line reads "ZZZ: GG", the Evidence cell reads 12345678.
 - tests: test_txt_byclass_and_csv_pmids_read_value_not_shape added. Exports 101/101 PASS (was 100), engine 254/254 ALL PASS.
+
+## flaw 617 [TXT META LINES READ THE BADGE LAW]
+- found (all-field fuzzer over the TXT export's meta dict, bytes/None/list/dict in every meta key): the four meta lines a human reads at the top and footer of the summary (Input:, Generated:, Point-mutation scan:, Screened against:) read their values through str() or raw meta.get(), so a bytes source printed "Input: b'ZZZ'" and a bytes database printed "Screened against b'DB'" - repr junk in the one part of the report a human reads, in the exact lines flaw 616's cousin fixed for the by-class list.
+- fix: every meta line reads the badge law (_badge_text, the flaw 601 law): bytes decode, containers join, None falls back to the line's default ("pasted sequence" / "CGE ResFinder + PointFinder").
+- verified (post-fix probe): all-bytes meta across the four lines - TXT junk NONE; the lines read "Input: ZZZ", "Generated: GEN", "Point-mutation scan: T1", "Screened against DB".
+- tests: test_txt_meta_lines_read_value_not_shape added. Exports 102/102 PASS (was 101).

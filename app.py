@@ -787,12 +787,15 @@ def _write_txt(report, meta, path):
         return
     L = []
     L.append("PathoShield %s - AMR screening summary" % PATHOSHIELD_VERSION)
-    src_name = str(meta.get("source", "pasted sequence")).replace("\n", " ").replace("\r", " ")
+    # flaw 617: every meta line a human reads reads the badge law - a bytes
+    # or container value decoded, never str()'s b'x' / ['x'] repr junk in
+    # the summary line (the flaw 601 law, flaw 616 for the by-class line)
+    src_name = (_badge_text(meta.get("source")) or "pasted sequence").replace("\n", " ").replace("\r", " ")
     L.append("Input: %s" % src_name)
     _cl_note = _cleanup_note(meta.get("sequence_cleanup"))
     if _cl_note:
         L.append("Note: " + _cl_note)
-    L.append("Generated: %s" % meta.get("generated_human", ""))
+    L.append("Generated: %s" % _badge_text(meta.get("generated_human", "")))
     L.append("")
     # flaw 560: the TXT has the same group-shape law the CSV got in flaw 559:
     # a group that is not a list of dicts, a row that is not a dict, a
@@ -854,7 +857,7 @@ def _write_txt(report, meta, path):
         L.append("Resistance point mutations: %d" % len(muts))
         for m in muts:
             L.append("  %s %s (%s)" % (_badge_text(m.get("gene", "")), _badge_text(m.get("change", "")), _badge_text(m.get("drug_class", ""))))
-    psm = meta.get("point_scan_mode", "none")
+    psm = _badge_text(meta.get("point_scan_mode", "none")) or "none"
     if psm and psm != "none":
         # the internal mode word ("one"/"all") meant nothing to a reader of the
         # TXT: name the species table(s) the scan actually used, like the HTML
@@ -875,7 +878,7 @@ def _write_txt(report, meta, path):
             # brought in) crashed the whole TXT export with TypeError
             # "expected str instance" - the HTML species pill already renders
             # each entry through _text, the TXT side does the same now
-            _scan_desc = ", ".join(_text(t) for t in _tables) or "one species table"
+            _scan_desc = ", ".join(_badge_text(t) for t in _tables) or "one species table"
         elif psm == "all":
             _scan_desc = ("all %d species tables" % len(_tables)) if _tables else "all species tables"
         else:
@@ -946,7 +949,8 @@ def _write_txt(report, meta, path):
     # formatting crash.
     L.append("Ambiguous bases (N and IUPAC codes): %s%%" % _num_or(meta.get("ambiguous_bases_pct", 0), 0))
     L.append("Research-use in silico screen. Not a clinical diagnostic; confirm with phenotypic AST.")
-    L.append("Screened against %s" % meta.get("db_line", "CGE ResFinder + PointFinder"))
+    L.append("Screened against %s"
+             % (_badge_text(meta.get("db_line")) or "CGE ResFinder + PointFinder"))
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
 
