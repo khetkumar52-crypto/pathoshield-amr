@@ -406,6 +406,29 @@ def _sort_id(v):
         return 0.0
 
 
+def _sort_display_rows(report):
+    """The flaw 581 display sort, hoisted so the law is directly testable:
+    detected and partial rows present in a stable, scannable order (drug
+    class, then strongest evidence first).
+    flaw 640: the sort's drug_class leg read the value RAW, so a row whose
+    drug_class is not a string (a number, a dict or list a bucket carried
+    in) made two rows' sort keys uncomparable and the sort raised TypeError
+    ("'<' not supported between instances of 'int' and 'str'") past
+    _sort_id's protection - one odd row killing the whole screen, the exact
+    shape flaws 517/581 rule out. The drug_class leg now reads the row's
+    VALUE through _badge_text (the flaw 601 law), so every row sorts as the
+    string the page will show; a row that is not even a dict sorts as the
+    empty class, and a missing or non-list arm reads as no rows."""
+    for key in ("detected", "partial"):
+        rows = report.get(key)
+        if isinstance(rows, list):
+            report[key] = sorted(
+                rows,
+                key=lambda h: (_badge_text(h.get("drug_class", "")) if isinstance(h, dict) else "",
+                               -_sort_id(h.get("identity_pct") if isinstance(h, dict) else None)))
+    return report
+
+
 def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     """Keep only the newest `keep` report files: a long-lived Space otherwise
     accumulates one JSON/CSV/TXT triple per run until its disk fills.
@@ -1384,10 +1407,8 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         # uses reads the field: a finite number keeps its value, everything else
         # sorts as 0 (last among its class), never a crash.
         # flaw 638: the sort's number reader is the module-level _sort_id below
-        report["detected"] = sorted(report["detected"],
-                                    key=lambda h: (h.get("drug_class", ""), -_sort_id(h.get("identity_pct"))))
-        report["partial"] = sorted(report["partial"],
-                                   key=lambda h: (h.get("drug_class", ""), -_sort_id(h.get("identity_pct"))))
+        # flaw 640: the whole display sort is the module-level _sort_display_rows
+        report = _sort_display_rows(report)
     except MemoryError:
         return _error_card("The Space ran out of memory screening this input. "
                            "Try a smaller plasmid or contig subset first.")

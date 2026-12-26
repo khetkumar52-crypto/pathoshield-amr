@@ -1807,3 +1807,31 @@ Real counts keep their read (4 -> "4", 2 records).
 (huge int shows the all-fallback note, mixed huge + real keeps the real
 count's read, inf reads as "0", real counts unchanged). 274 engine +
 121 export tests ALL PASS.
+
+## flaw 640 - the display sort's drug_class leg read the value raw
+
+**Found (Sun Dec 27, 4:27 AM PKT, segment 57):** the flaw 581 display sort
+keyed rows as `(h.get("drug_class", ""), -_sort_id(...))`: the identity leg
+was protected by flaw 638's `_sort_id`, but the drug_class leg read the
+value RAW. A row whose drug_class is not a string (a number, a dict, a
+list a bucket carried in) made two rows' sort keys uncomparable and the
+sort raised TypeError ("'<' not supported between instances of 'int' and
+'str'", or 'str' and 'dict') - one odd row killing the whole screen right
+after the bucketing step had kept it alive, the exact shape flaws 517/581
+rule out.
+
+**Fix:** the whole display sort is hoisted to the module-level
+`_sort_display_rows(report)` (testable, like flaw 638's `_sort_id`):
+- the drug_class leg reads the row's VALUE through `_badge_text` (the flaw
+  601 law), so every row sorts as the string the page will show;
+- a row that is not even a dict sorts as the empty class, instead of
+  crashing on `h.get` (AttributeError);
+- a missing or non-list arm reads as no rows, instead of KeyError or
+  "not iterable";
+- the flaw 581 ordering law holds: within one class, strongest identity
+  first.
+
+**Tests:** engine `test_display_sort_reads_drug_class_as_its_value_not_its_shape`
+(mixed str/int/dict drug_class rows all survive in badge-text order,
+non-dict row survives, within-class 99 before 97, non-list and missing
+arms read as no rows). 275 engine + 121 export tests ALL PASS.

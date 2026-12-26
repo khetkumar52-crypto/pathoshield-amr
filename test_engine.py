@@ -5178,6 +5178,36 @@ def test_num_or_reads_a_number_beyond_float_range_as_the_default():
     assert app._num_or("12", 0.90) == 12
     assert app._num_or(12.5, 0.90) == 12.5
 
+def test_display_sort_reads_drug_class_as_its_value_not_its_shape():
+    """flaw 640: the flaw 581 display sort's drug_class leg read the value
+    RAW, so a row whose drug_class is not a string (a number, a dict, a
+    list) made two rows' sort keys uncomparable and the sort raised
+    TypeError ("'<' not supported between instances of 'int' and 'str'")
+    past _sort_id's protection - one odd row killing the whole screen, the
+    exact shape flaws 517/581 rule out. The sort now reads the class VALUE
+    through _badge_text (the flaw 601 law): every row sorts as the string
+    the page will show, a non-dict row survives as the empty class, and a
+    missing arm reads as no rows."""
+    import app
+    r = {"detected": [{"drug_class": 5, "identity_pct": 97.0},
+                      {"drug_class": "ampicillin", "identity_pct": 99.0},
+                      {"drug_class": {"a": 1}, "identity_pct": 98.0},
+                      "not a dict"],
+         "partial": [{"identity_pct": 90.0}]}
+    out = app._sort_display_rows(r)
+    assert [h.get("drug_class") for h in out["detected"] if isinstance(h, dict)] == [
+        5, {"a": 1}, "ampicillin"]
+    assert "not a dict" in out["detected"]
+    assert out["partial"] == [{"identity_pct": 90.0}]
+    # within one class, strongest identity first (the flaw 581 order law)
+    r2 = {"detected": [{"drug_class": "b", "identity_pct": 97.0},
+                       {"drug_class": "b", "identity_pct": 99.0}]}
+    assert [h["identity_pct"] for h in app._sort_display_rows(r2)["detected"]] == [99.0, 97.0]
+    # a missing or non-list arm reads as no rows, never a KeyError/TypeError
+    assert app._sort_display_rows({"detected": "junk"}) == {"detected": "junk"}
+    assert app._sort_display_rows({}).get("partial") is None
+
+
 def test_display_sort_id_reads_a_number_beyond_float_range_as_zero():
     """flaw 638: flaw 636 fixed five sites of the beyond-float-range law but
     missed the flaw 581 display sort's own number reader, _sort_id: a huge INT
