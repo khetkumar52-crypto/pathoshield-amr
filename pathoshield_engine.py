@@ -3778,6 +3778,22 @@ CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 # OXA-58-like Acinetobacter families, ...) carry phenotype rows that name a
 # carbapenem drug, and every one of them screened without the CRITICAL badge
 CARBAPENEM_PHENO_DRUGS = ("imipenem", "meropenem", "ertapenem", "doripenem")
+# flaw 626: the Notes column's own carbapenemase-class assertion is the same
+# ground truth the Phenotype column's drug list is. The shipped blaKHM-1 row
+# asserts "metallo beta-lactamase" in Notes beside the hedge-less phenotype
+# "Unknown Beta-lactam"; imiS, the cfiA Bacteroides chromosomal MBLs,
+# blaNMC-A and the blaOXA-2/blaOXA-10 "Carbapenemase phenotype" rows assert
+# the class the same way, and none of their families sits in the curated
+# is_critical list - so those 16 shipped alleles screened badge-less. A hedge
+# in the window before the assertion is NOT an assertion: the shipped blaGES
+# rows say "perhaps some carbapenase activity", the database hedging itself,
+# so the badge must not over-claim from a hedge.
+_CARBAPENEM_CLASS_ASSERT = re.compile(
+    r"carbapenemase|carbapenem[\s-]*hydrolyz|metallo\s*beta\s*[-]?\s*lactamase",
+    re.I)
+_CARBAPENEM_ASSERT_HEDGE = re.compile(
+    r"perhaps|possib|maybe|may\s+have|weak|suspect|unlikely|reduced|\bnot\b|\bno\b",
+    re.I)
 
 
 def _badge_text(value):
@@ -3870,7 +3886,19 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     # flaw 510: a non-string phenotype (a consumer-supplied row) must not
     # crash the badge check - it reads as text, like every other field
     p = _badge_text(phenotype).lower()
-    return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
+    if any(d in p for d in CARBAPENEM_PHENO_DRUGS):
+        return True
+    # flaw 626: the row's own Notes carry a carbapenemase-class assertion the
+    # Phenotype column never made (see the constants above). Read it as the
+    # positive claim it is; a hedged mention stays no evidence.
+    if notes:
+        ntxt = _badge_text(notes).lower()
+        for m in _CARBAPENEM_CLASS_ASSERT.finditer(ntxt):
+            before = ntxt[max(0, m.start() - 40):m.start()]
+            if _CARBAPENEM_ASSERT_HEDGE.search(before):
+                continue
+            return True
+    return False
 
 def is_critical(gene):
     """True for WHO critical-priority markers: carbapenemases and colistin genes,

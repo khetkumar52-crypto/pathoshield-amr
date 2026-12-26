@@ -1514,3 +1514,25 @@ file (top level or nested) is a loud, clear SystemExit naming the key; a
 valid file parses exactly as before. Regression test
 `test_truth_json_duplicate_keys_fail_loud` covers both duplicates and the
 untouched-parse. Engine suite 265 ALL PASS; exports 103 PASS.
+
+## flaw 626 [T]
+phenotype_names_carbapenem read only the Phenotype column's drug list for
+the positive claim, and read the Notes column only to WITHDRAW or GATE that
+claim. But the bundled database asserts the carbapenemase class in its own
+Notes column for alleles whose Phenotype names no carbapenem drug: the
+shipped blaKHM-1 row says "metallo beta-lactamase" in Notes beside the
+phenotype "Unknown Beta-lactam", and the same assertion carries imiS, the
+cfiA Bacteroides chromosomal MBLs, blaNMC-A and the blaOXA-2/OXA-10
+"Carbapenemase phenotype" rows - 16 shipped alleles whose families sit
+outside the curated is_critical list, so a genome carrying one of them
+(say the Citrobacter freundii KHM-1 MBL) screened with NO CRITICAL badge in
+interpret() and a blank critical column in the CSV. Patch: after the
+withdrawal/gate checks and the phenotype drug list, the Notes assertion
+badges too (_CARBAPENEM_CLASS_ASSERT: carbapenemase, carbapenem-hydrolyzing,
+metallo beta-lactamase), with a 40-char hedge window before each match
+(perhaps/possible/maybe/weak/suspect/not/no) so the shipped blaGES rows'
+own "perhaps some carbapenase activity" wording stays no evidence. A
+withdrawal still wins. Regression test
+`test_carbapenem_notes_class_assertion_badges` covers KHM-1/imiS-style
+badging, the interpret critical bucket, the GES hedge, and the withdrawal
+and gate paths. Engine suite 266 ALL PASS; exports 103 PASS.

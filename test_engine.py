@@ -5834,5 +5834,34 @@ def test_truth_json_duplicate_keys_fail_loud():
     assert out == {"S1": {"record": "a"}, "S2": {"record": "b"}}, out
 
 
+def test_carbapenem_notes_class_assertion_badges():
+    """flaw 626: the CRITICAL badge's phenotype path read only the Phenotype
+    column's positive claim; the bundled database's Notes column carries the
+    same class assertions for alleles whose Phenotype names no carbapenem
+    drug (the shipped blaKHM-1 row: Notes "metallo beta-lactamase" beside the
+    phenotype "Unknown Beta-lactam", plus imiS, the cfiA chromosomal MBLs,
+    blaNMC-A and the blaOXA-2/OXA-10 "Carbapenemase phenotype" rows), and
+    none of those families sits in the curated is_critical list - so 16
+    shipped alleles screened badge-less. The Notes assertion now badges too;
+    a hedged mention (the blaGES rows' own "perhaps some carbapenase
+    activity") stays no evidence, and a withdrawal still wins."""
+    assert phenotype_names_carbapenem("Unknown Beta-lactam", "metallo beta-lactamase")
+    assert phenotype_names_carbapenem("", "Chromosomal metallo beta-lactamase")
+    assert phenotype_names_carbapenem("", "carbapenemase")
+    rep = interpret([{"call": "detected", "gene": "blaKHM-1", "phenotype": "Unknown Beta-lactam",
+                      "notes": "metallo beta-lactamase", "drug_class": "Beta-lactam"}], [])
+    assert any("blaKHM-1" in (h.get("gene") or h.get("display") or "") for h in rep["critical"]), rep["critical"]
+    # hedged wording is not an assertion
+    assert not phenotype_names_carbapenem("Amoxicillin, Ampicillin", "Class A; perhaps some carbapenase activity")
+    # a withdrawal still wins over an assertion in the same notes
+    assert not phenotype_names_carbapenem("Imipenem", "confers decreased susceptibility but not resistance")
+    # a gate still wins
+    assert not phenotype_names_carbapenem("Imipenem", "described in A. baumannii if simultaneous presence of ISAba1")
+    # plain rows and odd shapes unchanged
+    assert phenotype_names_carbapenem("Imipenem, Meropenem", None)
+    assert not phenotype_names_carbapenem("Amoxicillin", None)
+    assert not phenotype_names_carbapenem(None, None)
+
+
 if __name__ == '__main__':
     _run_engine_tests()
