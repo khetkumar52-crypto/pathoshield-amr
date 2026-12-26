@@ -759,6 +759,22 @@ class ReferenceDB:
                                      "cls": cls, "pheno": pheno,
                                      "notes": pheno.get("notes", "")})
         if not self.alleles and include_classes is None:
+            # flaw 610: when .fsa files ARE present but every allele record in
+            # them was skipped (too short, N-heavy, a duplicate name), the old
+            # message claimed the directory contains no .fsa files at all -
+            # it blamed a missing-file cause while the real cause was that
+            # every record in the files was junk. A user staring at a real
+            # beta-lactam.fsa would trust the message and hunt for a file
+            # that exists. Name the truth: how many files, how many records
+            # skipped and why, so the fix-it advice points at the right thing.
+            if fsa_files:
+                raise ValueError(
+                    f"{refdb_dir} has {len(fsa_files)} allele .fsa file(s) but every "
+                    f"allele record in them was skipped: {n_skipped_short} too short "
+                    f"(under 200 bp), {n_skipped_nheavy} N-heavy, {n_skipped_dupe} "
+                    "duplicate names. That leaves nothing to screen. The bundled "
+                    "refdb looks wrong or replaced; re-extract the bundled refdb "
+                    "archive.")
             raise ValueError(
                 f"{refdb_dir} contains no allele .fsa files: the ResFinder database "
                 "looks hollow (a phenotype manifest without the allele sequences), "

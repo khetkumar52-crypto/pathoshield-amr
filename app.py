@@ -799,6 +799,14 @@ def _write_txt(report, meta, path):
         L.append("CRITICAL PRIORITY MARKERS: "
                  + ", ".join(sorted({_badge_text(h.get("display") or h.get("gene", ""))
                                      for h in crit if isinstance(h, dict)})))
+    # flaw 610: the number laws live at function level, so the highest-call
+    # line and the partial and low-confidence tails all share them even when
+    # no call was detected
+    def _num_pct(v):
+        return (isinstance(v, (int, float)) and not isinstance(v, bool)
+                and math.isfinite(v))
+    def _fmt_pct(v):
+        return ("%.2f" % float(v)) if _num_pct(v) else _badge_text(v)
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
         # flaw 448: max() over identity_pct picks the FIRST row whenever a NaN
@@ -807,15 +815,10 @@ def _write_txt(report, meta, path):
         # a non-numeric identity raised TypeError, killing the whole export.
         # Rank only rows whose identity is a finite number; fall back to the
         # first row when none is, and never crash on a string value.
-        def _num_pct(v):
-            return (isinstance(v, (int, float)) and not isinstance(v, bool)
-                    and math.isfinite(v))
         ranked = [h for h in det if _num_pct(h.get("identity_pct"))]
         best = max(ranked, key=lambda h: float(h["identity_pct"])) if ranked else det[0]
-        def _fmt_pct(v):
-            return ("%.2f" % float(v)) if _num_pct(v) else str(v)
         L.append("Highest-identity call: %s at %s%% identity, %s%% allele coverage"
-                 % (best.get("allele", ""), _fmt_pct(best.get("identity_pct")),
+                 % (_badge_text(best.get("allele", "")), _fmt_pct(best.get("identity_pct")),
                     _fmt_pct(best.get("coverage_pct"))))
     # flaw 547: a by-class summary that is not a list reads as no rows
     # instead of "'float' object is not iterable" from the loop
@@ -825,7 +828,7 @@ def _write_txt(report, meta, path):
             L.append("  %s: %s" % (_text(c.get("drug_class", "")) or "unknown class",
                                     ", ".join(_text(g) for g in c.get("genes", []) or [])))
         else:
-            L.append("  %s" % c)
+            L.append("  %s" % _badge_text(c))
     if muts:
         L.append("Resistance point mutations: %d" % len(muts))
         for m in muts:
@@ -885,14 +888,14 @@ def _write_txt(report, meta, path):
     if part:
         L.append("Partial hits (not calls): %d" % len(part))
         for h in part[:10]:
-            L.append("  %s (%s%% id, %s%% cov)" % (h.get("allele", ""), h.get("identity_pct", ""), h.get("coverage_pct", "")))
+            L.append("  %s (%s%% id, %s%% cov)" % (_badge_text(h.get("allele", "")), _fmt_pct(h.get("identity_pct", "")), _fmt_pct(h.get("coverage_pct", ""))))
         if len(part) > 10:
             L.append("  ...and %d more (see the full JSON/CSV report)" % (len(part) - 10))
     low = _rows(report.get("low_confidence", []))
     if low:
         L.append("Low-confidence clusters (hidden from calls): %d" % len(low))
         for h in low[:10]:
-            L.append("  %s (%s%% id, %s%% cov)" % (h.get("allele", ""), h.get("identity_pct", ""), h.get("coverage_pct", "")))
+            L.append("  %s (%s%% id, %s%% cov)" % (_badge_text(h.get("allele", "")), _fmt_pct(h.get("identity_pct", "")), _fmt_pct(h.get("coverage_pct", ""))))
         if len(low) > 10:
             L.append("  ...and %d more (see the full JSON/CSV report)" % (len(low) - 10))
     L.append("")

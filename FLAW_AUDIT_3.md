@@ -1371,3 +1371,12 @@ bp=0, no hits, no crash (harness already reads them right).
 **Tests:** test_benchmark_run_record_names_a_missing_label_loudly +
 test_benchmark_run_record_names_a_bad_genes_field_loudly (2 new + both 608
 tests re-verified after the check-order change).
+## flaw 610 [round 42, Sat Dec 26 ~12:10 PM PKT]
+ReferenceDB._load_resfinder: when the refdb dir HAS allele .fsa files but
+every allele record in them was skipped (under 200 bp, N-heavy, duplicate
+names), the hollow-database ValueError claimed "contains no allele .fsa
+files" - a lie about the cause (a probe with a real beta-lactam.fsa holding
+4 junk records reproduced it). The error now names the truth when files
+exist: file count, skipped counts by reason, and the same re-extract
+advice; the old no-files wording survives only for a genuinely fileless
+dir. Companion test proves a real-length allele still loads. 2 tests.

@@ -5622,3 +5622,45 @@ def test_benchmark_run_record_names_a_bad_genes_field_loudly():
                     assert "genes" in str(xe), str(xe)
         finally:
             os.chdir(old)
+
+
+def test_refdb_hollow_error_tells_the_truth_when_fsa_files_exist_but_all_records_skipped():
+    """Flaw 610: a resfinder dir whose .fsa files EXIST but whose every allele
+    record was skipped (too short, N-heavy, duplicate names) used to raise the
+    hollow-database message that claims the directory contains no .fsa files -
+    a lie about the cause that sends a user hunting for files that are right
+    there. The error must name the real cause: how many files, how many
+    records skipped and why."""
+    import os, tempfile
+    import pathoshield_engine as pe
+    HDR = "Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n"
+    with tempfile.TemporaryDirectory() as d:
+        rf = os.path.join(d, "resfinder"); os.makedirs(rf)
+        open(os.path.join(rf, "phenotypes.txt"), "w").write(HDR)
+        # fsa file present, but every record is junk: 2 too short, 1 N-heavy, 1 dup
+        open(os.path.join(rf, "beta-lactam.fsa"), "w").write(
+            ">ndm_1\nACGTACGTAC\n>shv_2\nACGT\n>oqx_2\nNNNNNNNNNNNNNNNACGT\n>ndm_1\nACGTACGTAC\n")
+        try:
+            pe.ReferenceDB(rf, os.path.join(d, "pfdb"), include_classes=None)
+        except ValueError as e:
+            msg = str(e)
+            assert "no allele .fsa files" not in msg, msg
+            assert "skipped" in msg and "too short" in msg, msg
+            return
+        raise AssertionError("expected the truth-telling hollow ValueError, got none")
+
+
+def test_refdb_real_length_allele_loads_fine():
+    """Companion for flaw 610: a real-length allele in the same shape loads
+    normally, so the truth-telling error above only fires on genuinely hollow
+    loads."""
+    import os, tempfile
+    import pathoshield_engine as pe
+    HDR = "Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n"
+    with tempfile.TemporaryDirectory() as d:
+        rf = os.path.join(d, "resfinder"); os.makedirs(rf)
+        open(os.path.join(rf, "phenotypes.txt"), "w").write(HDR)
+        open(os.path.join(rf, "beta-lactam.fsa"), "w").write(
+            ">ndm_1\n" + "ACGT" * 52 + "A\n")
+        db = pe.ReferenceDB(rf, os.path.join(d, "pfdb"), include_classes=None)
+        assert len(db.alleles) == 1 and db.alleles[0]["name"] == "ndm_1"

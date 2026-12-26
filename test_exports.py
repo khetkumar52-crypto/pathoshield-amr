@@ -1744,6 +1744,31 @@ def test_mutation_cells_read_value_not_shape():
     assert mutrow[0][6] == "Quinolone"
 
 
+def test_txt_tails_read_value_not_shape():
+    """flaw 610: the TXT's highest-identity call line, the partial-hits tail,
+    the low-confidence tail and the by-class fallback read their text fields
+    through the badge law and their percents through the number law, so a
+    bytes or container value never renders repr junk into the TXT summary."""
+    rep = {"detected": [{"allele": b"blaOXA-48", "identity_pct": "97.5",
+                         "coverage_pct": 100.0}],
+           "partial": [{"allele": b"blaCTX-M-15", "identity_pct": b"88.1",
+                        "coverage_pct": ["55.0"]}],
+           "low_confidence": [{"allele": {"n": "dfrA14"}, "identity_pct": None,
+                               "coverage_pct": b"61.0"}],
+           "by_class": [b"beta-lactam"]}
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.txt")
+        app._write_txt(rep, {"source": "t", "point_scan_mode": "none"}, p)
+        txt = open(p, encoding="utf-8").read()
+    for junk in ("b'", 'b"', "['", "{'", "None%"):
+        assert junk not in txt, junk
+    assert "Highest-identity call: blaOXA-48" in txt
+    assert "blaCTX-M-15 (88.1% id, 55.0% cov)" in txt
+    assert "beta-lactam" in txt
+    assert "Low-confidence clusters (hidden from calls): 1" in txt
+    assert "Partial hits (not calls): 1" in txt
+
+
 def test_stat_pill_counts_read_as_numbers_never_repr():
     """flaw 606: the stat pills interpolated their counts and names raw
     (r.get("contigs"), the seconds family, ambiguous_bases_pct, the species
