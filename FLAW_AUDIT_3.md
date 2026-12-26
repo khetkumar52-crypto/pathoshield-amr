@@ -1775,3 +1775,35 @@ level so the law is directly testable.
 `test_prune_min_age_beyond_float_range_reads_as_the_default` (huge-int
 min_age prunes exactly like the default 3600, reports survive per keep).
 274 engine + 120 export tests ALL PASS.
+
+## flaw 639 - the cleanup note's count formatter still read isfinite() bare
+
+**Found (Sun Dec 27, 3:29 AM PKT, segment 56):** `_fmt_count` inside
+`_cleanup_note` (app.py, the "This file carried N character(s) ... removed
+before screening" note) checked
+`isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)`
+in ONE condition: Python evaluates left to right, so a huge INT
+(e.g. 10**400 from a hostile cleanup count) passed the isinstance arms and
+reached `math.isfinite(v)`, which raises OverflowError ("int too large to
+convert to float") past every guard. `_cleanup_note` serves BOTH the TXT
+export path (line 939) and the HTML render path (line 2343), so one
+corrupted count took the whole render down - the same
+beyond-float-range shape flaws 636/638 already ruled out at seven other
+sites.
+
+**Why it survived 636/638:** the 638 sweep audited sites where the
+isfinite read sat in its own statement or expression; this one hid the
+read inside a single chained `and` condition, so a grep for "bare
+isfinite statement" missed it. The law now names the shape explicitly:
+the isinstance gate must be a separate statement or the whole read must
+sit in a try - a chained `and ... and math.isfinite(v)` is NEVER a guard.
+
+**Fix:** gate first, isfinite inside a try (ValueError, OverflowError);
+a number beyond float range reads as the fallback "0", matching inf's
+existing behavior (isfinite False -> "0") and flaw 636's default law.
+Real counts keep their read (4 -> "4", 2 records).
+
+**Tests:** exports `test_cleanup_note_count_beyond_float_range_reads_as_the_fallback`
+(huge int shows the all-fallback note, mixed huge + real keeps the real
+count's read, inf reads as "0", real counts unchanged). 274 engine +
+121 export tests ALL PASS.

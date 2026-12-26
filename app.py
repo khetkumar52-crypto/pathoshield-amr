@@ -878,8 +878,18 @@ def _cleanup_note(cleanup):
     # (the string 'many' -> ValueError from the ',' format spec, a list ->
     # TypeError); the flaw 516 law reads it as the default 0
     def _fmt_count(v):
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-            return f"{v:,}"
+        # flaw 639: a huge INT count reached math.isfinite() bare, which
+        # raises OverflowError (int too large to convert to float) past the
+        # isinstance gate; the note builder serves both the TXT and HTML
+        # paths, so one corrupted count took the render down. The flaw
+        # 636/638 law: the isinstance gate first, the isfinite read inside a
+        # try, a number beyond float range reads as the fallback "0".
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            try:
+                if math.isfinite(v):
+                    return f"{v:,}"
+            except (ValueError, OverflowError):
+                pass
         return "0"
     if cleanup.get("total_removed"):
         parts.append("This file carried %s character(s) inside its sequence lines that were "

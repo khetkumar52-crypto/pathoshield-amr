@@ -1437,6 +1437,35 @@ def test_txt_highest_identity_survives_nan_and_strings():
 
 
 
+def test_cleanup_note_count_beyond_float_range_reads_as_the_fallback():
+    """flaw 639: _fmt_count passed a huge INT straight to math.isfinite(),
+    which raises OverflowError (int too large to convert to float) past the
+    isinstance gate, and the note builder serves both the TXT and HTML
+    paths, so one corrupted count took the render down. The flaw 636/638
+    law: a number beyond float range reads as the fallback "0"."""
+    import app
+    assert app._cleanup_note({"total_removed": 10**400, "gap_chars_removed": 0,
+                              "digits_removed": 0, "spaces_removed": 0,
+                              "records_affected": 0}) == (
+        "This file carried 0 character(s) inside its sequence lines that were "
+        "removed before screening (gap/dot/star: 0, digits: 0, spaces: 0) "
+        "across 0 record(s). Coordinates in this report count the cleaned "
+        "sequence, so a position after a removed character sits earlier than "
+        "in the original file.")
+    note = app._cleanup_note({"total_removed": 10**400, "gap_chars_removed": 1})
+    assert "0 character(s)" in note and "gap/dot/star: 1" in note, note
+    assert app._cleanup_note({"total_removed": float("inf")}) == (
+        "This file carried 0 character(s) inside its sequence lines that were "
+        "removed before screening (gap/dot/star: 0, digits: 0, spaces: 0) "
+        "across 0 record(s). Coordinates in this report count the cleaned "
+        "sequence, so a position after a removed character sits earlier than "
+        "in the original file.")
+    clean = app._cleanup_note({"total_removed": 4, "gap_chars_removed": 1,
+                               "digits_removed": 0, "spaces_removed": 0,
+                               "records_affected": 2})
+    assert "4 character(s)" in clean and "across 2 record(s)" in clean, clean
+
+
 def test_cleanup_note_hidden_when_clean_and_honest_when_dirty():
     """flaw 449: the coordinate-shift note must stay silent on clean files and
     name exactly what was removed (and which report surface says it) otherwise."""
