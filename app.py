@@ -49,6 +49,20 @@ def _num_or(v, default):
     return v
 
 
+def _mach_count(v, default):
+    """flaw 603: a machinery-note count reads as a NUMBER or the site's
+    fallback, never its shape: the raw interpolation rendered a container
+    count as "['12']", a bytes count as "b'18'", a dict as "{'n': 5}" and a
+    bool as "True" inside the note, and the mutation_calls comparison
+    crashed the whole render with TypeError on a list count. Whole floats
+    read as their int (the engine emits ints; 3.0 is a round-off shape, not
+    "3.0" alignments); _num_or keeps its own law for the rest."""
+    if isinstance(v, float) and not isinstance(v, bool) and v.is_integer():
+        v = int(v)
+    return _num_or(v, default)
+
+
+
 def _esc(v):
     """flaw 524: the HTML escape wrapper. html.escape crashes on a non-string
     ('float' object has no attribute 'replace'), and a display value such as a
@@ -1917,32 +1931,32 @@ def render_results(r):
     # the machinery note too, not just the index-mismatch note
     _scan_raw = r.get("scan", {})
     scan = _scan_raw if isinstance(_scan_raw, dict) else {}
-    machinery = (f"Seeded {scan.get('families_with_seeds', '?')} of {scan.get('families_total', '?')} "
-                 f"gene families; aligned {scan.get('alignments_done', '?')} allele-vs-region pairs "
-                 f"(each scored forward and reverse, {scan.get('alignments_run', '?')} alignments total) "
-                 f"from {scan.get('alleles_shortlisted', '?')} shortlisted alleles; "
-                 f"{scan.get('regions_skipped_too_large', 0)} region(s) skipped for size, "
-                 f"{scan.get('regions_below_identity', 0)} region(s) with no alignment above the reporting floor; "
-                 f"{scan.get('clusters_skipped', 0)} seed cluster(s) skipped "
-                 f"({scan.get('clusters_skipped_too_few_seeds', 0)} too few seeds, "
-                 f"{scan.get('clusters_skipped_too_wide', 0)} too wide); "
-                 f"{scan.get('loci_deduped', 0)} duplicate locus call(s) merged "
+    machinery = (f"Seeded {_mach_count(scan.get('families_with_seeds', '?'), '?')} of {_mach_count(scan.get('families_total', '?'), '?')} "
+                 f"gene families; aligned {_mach_count(scan.get('alignments_done', '?'), '?')} allele-vs-region pairs "
+                 f"(each scored forward and reverse, {_mach_count(scan.get('alignments_run', '?'), '?')} alignments total) "
+                 f"from {_mach_count(scan.get('alleles_shortlisted', '?'), '?')} shortlisted alleles; "
+                 f"{_mach_count(scan.get('regions_skipped_too_large', 0), 0)} region(s) skipped for size, "
+                 f"{_mach_count(scan.get('regions_below_identity', 0), 0)} region(s) with no alignment above the reporting floor; "
+                 f"{_mach_count(scan.get('clusters_skipped', 0), 0)} seed cluster(s) skipped "
+                 f"({_mach_count(scan.get('clusters_skipped_too_few_seeds', 0), 0)} too few seeds, "
+                 f"{_mach_count(scan.get('clusters_skipped_too_wide', 0), 0)} too wide); "
+                 f"{_mach_count(scan.get('loci_deduped', 0), 0)} duplicate locus call(s) merged "
                  f"(multi-copy genes report their best locus)"
-                 + (f"; {scan.get('families_alleles_capped', 0)} gene family allele list(s) "
+                 + (f"; {_mach_count(scan.get('families_alleles_capped', 0), 0)} gene family allele list(s) "
                     "capped at the 60-allele shortlist cap"
                     if scan.get("families_alleles_capped") else "")
-                 + (f"; {_pstat.get('mutation_calls_fired', 0)} point-mutation call(s) across copies"
-                    f" merged into {_pstat.get('mutation_calls_distinct', 0)} unique (gene, change) row(s)"
-                    if _pstat.get("mutation_calls_fired", 0)
-                       > _pstat.get("mutation_calls_distinct", 0)
+                 + (f"; {_mach_count(_pstat.get('mutation_calls_fired', 0), 0)} point-mutation call(s) across copies"
+                    f" merged into {_mach_count(_pstat.get('mutation_calls_distinct', 0), 0)} unique (gene, change) row(s)"
+                    if _mach_count(_pstat.get("mutation_calls_fired", 0), 0)
+                       > _mach_count(_pstat.get("mutation_calls_distinct", 0), 0)
                     else "")
-                 + (f"; {scan.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters"
+                 + (f"; {_mach_count(scan.get('wide_clusters_split', 0), 0)} wide cluster(s) split into per-copy clusters"
                     if scan.get("wide_clusters_split") else "")
-                 + (f"; {scan.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy"
+                 + (f"; {_mach_count(scan.get('tandem_arrays_accepted', 0), 0)} amplified copy array(s) walked copy by copy"
                     if scan.get("tandem_arrays_accepted") else "")
-                 + (f"; copy reading stopped at the per-cluster cap for {scan.get('copies_capped', 0)} cluster(s)"
+                 + (f"; copy reading stopped at the per-cluster cap for {_mach_count(scan.get('copies_capped', 0), 0)} cluster(s)"
                     if scan.get("copies_capped") else "")
-                 + (f"; {scan.get('required_gene_missing_skipped', 0)} conditional gene call(s) dropped "
+                 + (f"; {_mach_count(scan.get('required_gene_missing_skipped', 0), 0)} conditional gene call(s) dropped "
                     "(their phenotype row requires a companion gene that did not fire)"
                     if scan.get("required_gene_missing_skipped") else "")
                  # flaw 498: the machinery note never mentioned the spaced-seed
@@ -1951,20 +1965,20 @@ def render_results(r):
                  # the trigger) nor warn that on a genome past the rescue
                  # budget the pass was skipped entirely and divergent alleles
                  # below the exact-seed trigger were not rescued
-                 + (f"; {scan.get('families_rescued', 0)} gene family(ies) needed the "
+                 + (f"; {_mach_count(scan.get('families_rescued', 0), 0)} gene family(ies) needed the "
                     "spaced-seed rescue pass (their exact seeds alone never reach the trigger)"
                     if scan.get("families_rescued") else "")
                  + ("; genome is past the rescue budget, so the spaced-seed rescue pass "
                     "was SKIPPED and divergent alleles whose exact seeds never reach the "
                     "trigger were not rescued"
                     if scan.get("masked_rescue_skipped_genome") else "") + "; "
-                 + f"{scan.get('seeds_looked_up', 0)} k-mer seed lookups."
-                 + (f" {r.get('contigs_too_short_to_index', 0)} input contig(s) too short to index."
+                 + f"{_mach_count(scan.get('seeds_looked_up', 0), 0)} k-mer seed lookups."
+                 + (f" {_mach_count(r.get('contigs_too_short_to_index', 0), 0)} input contig(s) too short to index."
                     if r.get("contigs_too_short_to_index") else "")
-                 + (f" {r.get('db_alleles_skipped', 0)} database entries skipped (short, N-heavy or duplicate)."
+                 + (f" {_mach_count(r.get('db_alleles_skipped', 0), 0)} database entries skipped (short, N-heavy or duplicate)."
                     if r.get("db_alleles_skipped") else "")
-                 + (f" {r.get('db_pheno_gaps', 0)} allele(s) with no phenotype-table match, "
-                    f"{r.get('db_pheno_blank_keys', 0)} blank-key and {r.get('db_pheno_dup_keys', 0)} "
+                 + (f" {_mach_count(r.get('db_pheno_gaps', 0), 0)} allele(s) with no phenotype-table match, "
+                    f"{_mach_count(r.get('db_pheno_blank_keys', 0), 0)} blank-key and {_mach_count(r.get('db_pheno_dup_keys', 0), 0)} "
                     "duplicate phenotype row(s)."
                     if (r.get("db_pheno_gaps") or r.get("db_pheno_blank_keys")
                         or r.get("db_pheno_dup_keys")) else "")
@@ -1981,70 +1995,70 @@ def render_results(r):
     if pst:
         _gd2 = pst.get('genes_distinct', pst.get('genes_mapped', 0))
         # copies are not genes: say both numbers when they differ
-        _ps_head = (f" Point scan: {pst.get('genes_mapped', 0)} wild-type gene(s) mapped,"
+        _ps_head = (f" Point scan: {_mach_count(pst.get('genes_mapped', 0), 0)} wild-type gene(s) mapped,"
                     if _gd2 == pst.get('genes_mapped', 0) else
-                    f" Point scan: {pst.get('genes_mapped', 0)} mapped copies across {_gd2} wild-type gene(s),")
-        _ps_extra = (f" {pst.get('wide_clusters_split', 0)} wide cluster(s) split into per-copy clusters,"
+                    f" Point scan: {_mach_count(pst.get('genes_mapped', 0), 0)} mapped copies across {_gd2} wild-type gene(s),")
+        _ps_extra = (f" {_mach_count(pst.get('wide_clusters_split', 0), 0)} wide cluster(s) split into per-copy clusters,"
                      if pst.get("wide_clusters_split") else "")
-        _ps_extra += (f" {pst.get('tandem_arrays_accepted', 0)} amplified copy array(s) walked copy by copy,"
+        _ps_extra += (f" {_mach_count(pst.get('tandem_arrays_accepted', 0), 0)} amplified copy array(s) walked copy by copy,"
                       if pst.get("tandem_arrays_accepted") else "")
-        _ps_extra += (f" copy reading stopped at the per-cluster cap for {pst.get('copies_capped', 0)} cluster(s),"
+        _ps_extra += (f" copy reading stopped at the per-cluster cap for {_mach_count(pst.get('copies_capped', 0), 0)} cluster(s),"
                       if pst.get("copies_capped") else "")
         machinery += (_ps_head +
-                      f" {pst.get('mutation_rows_skipped', 0)} non-codon table row(s) skipped,"
-                      f" {pst.get('weak_clusters_skipped', 0)} weak cluster(s) skipped,"
-                      f" {pst.get('span_skipped_too_large', 0)} cluster(s) dropped as too wide,"
-                      f" {pst.get('genes_below_seed_floor', 0)} gene(s) too few seed hits,"
-                      f" {pst.get('genes_no_mapping', 0)} gene(s) below the mapping threshold,"
-                      f" {pst.get('mutation_rows_without_wt', 0)} mutation row(s) with no wild-type gene,"
-                      f" {pst.get('genes_no_kmers', 0)} gene(s) too short for a seed,"
-                      f" {pst.get('genes_no_codon_rows', 0)} gene(s) with no codon rows,"
-                      f" {pst.get('point_alignments_failed', 0)} failed alignment(s),"
-                      f" {pst.get('required_companion_missing_skipped', 0)} conditional resistance claim(s) dropped"
+                      f" {_mach_count(pst.get('mutation_rows_skipped', 0), 0)} non-codon table row(s) skipped,"
+                      f" {_mach_count(pst.get('weak_clusters_skipped', 0), 0)} weak cluster(s) skipped,"
+                      f" {_mach_count(pst.get('span_skipped_too_large', 0), 0)} cluster(s) dropped as too wide,"
+                      f" {_mach_count(pst.get('genes_below_seed_floor', 0), 0)} gene(s) too few seed hits,"
+                      f" {_mach_count(pst.get('genes_no_mapping', 0), 0)} gene(s) below the mapping threshold,"
+                      f" {_mach_count(pst.get('mutation_rows_without_wt', 0), 0)} mutation row(s) with no wild-type gene,"
+                      f" {_mach_count(pst.get('genes_no_kmers', 0), 0)} gene(s) too short for a seed,"
+                      f" {_mach_count(pst.get('genes_no_codon_rows', 0), 0)} gene(s) with no codon rows,"
+                      f" {_mach_count(pst.get('point_alignments_failed', 0), 0)} failed alignment(s),"
+                      f" {_mach_count(pst.get('required_companion_missing_skipped', 0), 0)} conditional resistance claim(s) dropped"
                       " (their required companion mutation was absent)." + _ps_extra
-                      + (f" {pst.get('codons_read_wildtype', 0)} codon read(s) matched the wild-type codon,"
-                         f" {pst.get('codons_outside_alignment', 0)} outside the alignment,"
-                         f" {pst.get('codons_with_ambiguity', 0)} ambiguous,"
-                         f" {pst.get('codons_untranslatable', 0)} untranslatable; "
-                         f"{pst.get('codons_read_stop', 0)} codon read(s) hit a premature stop codon, "
-                         f"{pst.get('codons_read_other', 0)} read(s) carried another amino-acid substitution the table does not list as resistance,"
-                         f" {pst.get('codons_deleted_fired', 0)} in-frame codon deletion(s) fired their table's del row,"
-                         f" {pst.get('codons_deleted_no_row', 0)} deleted codon(s) had no matching del row,"
-                         f" {pst.get('codons_ins_fired', 0)} protein insertion row(s) fired;"
-                         f" {pst.get('genes_attempted', 0)} wild-type gene(s) attempted."
+                      + (f" {_mach_count(pst.get('codons_read_wildtype', 0), 0)} codon read(s) matched the wild-type codon,"
+                         f" {_mach_count(pst.get('codons_outside_alignment', 0), 0)} outside the alignment,"
+                         f" {_mach_count(pst.get('codons_with_ambiguity', 0), 0)} ambiguous,"
+                         f" {_mach_count(pst.get('codons_untranslatable', 0), 0)} untranslatable; "
+                         f"{_mach_count(pst.get('codons_read_stop', 0), 0)} codon read(s) hit a premature stop codon, "
+                         f"{_mach_count(pst.get('codons_read_other', 0), 0)} read(s) carried another amino-acid substitution the table does not list as resistance,"
+                         f" {_mach_count(pst.get('codons_deleted_fired', 0), 0)} in-frame codon deletion(s) fired their table's del row,"
+                         f" {_mach_count(pst.get('codons_deleted_no_row', 0), 0)} deleted codon(s) had no matching del row,"
+                         f" {_mach_count(pst.get('codons_ins_fired', 0), 0)} protein insertion row(s) fired;"
+                         f" {_mach_count(pst.get('genes_attempted', 0), 0)} wild-type gene(s) attempted."
                          if (pst.get('codons_read_wildtype') or pst.get('codons_outside_alignment')
                              or pst.get('codons_with_ambiguity') or pst.get('codons_untranslatable')
                              or pst.get('codons_read_stop') or pst.get('codons_read_other')
                              or pst.get('codons_deleted_fired') or pst.get('codons_deleted_no_row')
                              or pst.get('codons_ins_fired')) else "")
-                      + (f" {pst.get('nucs_read_wildtype', 0)} NUC resistance position(s) read the wild-type base,"
-                         f" {pst.get('nucs_outside_alignment', 0)} outside the alignment,"
-                         f" {pst.get('nucs_with_ambiguity', 0)} ambiguous,"
-                         f" {pst.get('nucs_read_other', 0)} carried a base change the table does not list as resistance,"
-                         f" {pst.get('nucs_del_fired', 0)} NUC deletion row(s) fired,"
-                         f" {pst.get('nucs_ins_fired', 0)} NUC insertion row(s) fired."
+                      + (f" {_mach_count(pst.get('nucs_read_wildtype', 0), 0)} NUC resistance position(s) read the wild-type base,"
+                         f" {_mach_count(pst.get('nucs_outside_alignment', 0), 0)} outside the alignment,"
+                         f" {_mach_count(pst.get('nucs_with_ambiguity', 0), 0)} ambiguous,"
+                         f" {_mach_count(pst.get('nucs_read_other', 0), 0)} carried a base change the table does not list as resistance,"
+                         f" {_mach_count(pst.get('nucs_del_fired', 0), 0)} NUC deletion row(s) fired,"
+                         f" {_mach_count(pst.get('nucs_ins_fired', 0), 0)} NUC insertion row(s) fired."
                          if (pst.get('nucs_read_wildtype') or pst.get('nucs_outside_alignment')
                              or pst.get('nucs_with_ambiguity') or pst.get('nucs_read_other')
                              or pst.get('nucs_del_fired') or pst.get('nucs_ins_fired')) else "")
-                      + (f" {pst.get('nucs_ref_mismatch_rows', 0)} shipped table row(s) name a reference base"
+                      + (f" {_mach_count(pst.get('nucs_ref_mismatch_rows', 0), 0)} shipped table row(s) name a reference base"
                          f" their own wild-type file does not hold"
                          + (f" ({_esc('; '.join(pst.get('nucs_ref_mismatch_detail', []) or []))})"
                             if pst.get('nucs_ref_mismatch_detail') else "")
                          + "; a sample matching the wild-type allele there reads as wild-type."
                          if pst.get('nucs_ref_mismatch_rows') else "")
-                      + (f" {pst.get('aa_ref_mismatch_rows', 0)} shipped table row(s) name a reference amino acid"
+                      + (f" {_mach_count(pst.get('aa_ref_mismatch_rows', 0), 0)} shipped table row(s) name a reference amino acid"
                          f" their own wild-type codon does not translate to"
                          + (f" ({_esc('; '.join(pst.get('aa_ref_mismatch_detail', []) or []))})"
                             if pst.get('aa_ref_mismatch_detail') else "")
                          + "; a sample matching the wild-type codon there reads as wild-type."
                          if pst.get('aa_ref_mismatch_rows') else "")
-                      + (f" {pst.get('codon_out_of_range_rows', 0)} shipped table row(s) name a position"
+                      + (f" {_mach_count(pst.get('codon_out_of_range_rows', 0), 0)} shipped table row(s) name a position"
                          f" their wild-type record cannot read"
                          + (f" ({_esc('; '.join(pst.get('codon_out_of_range_detail', []) or []))})"
                             if pst.get('codon_out_of_range_detail') else "")
                          + "; those row(s) never fire and never verify."
                          if pst.get('codon_out_of_range_rows') else "")
-                      + (f" {pst.get('pf_multi_record_genes', 0)} wild-type gene file(s) carried multiple"
+                      + (f" {_mach_count(pst.get('pf_multi_record_genes', 0), 0)} wild-type gene file(s) carried multiple"
                          f" records (the first was used)." if pst.get('pf_multi_record_genes') else ""))
     if r.get("point_mode_note"):
         machinery += f" Note: {r['point_mode_note']}."

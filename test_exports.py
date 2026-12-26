@@ -1629,6 +1629,38 @@ def test_json_export_reads_set_bytes_as_real_json_not_repr():
     assert out2["row"]["bad"] is None and out2["row"]["good"] == 3
 
 
+
+def test_machinery_counts_read_as_numbers_never_repr():
+    """flaw 603: the machinery note interpolated a scan/point_stats count raw,
+    so a hand-built block rendered Python shape junk into the note ("['12']"
+    for a list count, "b'18'" for bytes, "{'n': 5}" for a dict, "True" and
+    "None" for a bool/None count, "3.0" for a whole float) and the
+    mutation_calls comparison crashed the WHOLE render with TypeError on a
+    list count. Every count now reads as a number or its site's fallback
+    (_mach_count), the same law the stat pills got from _num_or."""
+    base = {"detected": [], "partial": [], "critical": [], "low_confidence": [],
+            "mutations": [], "by_class": [], "point_stats": {}, "scan": {}}
+    scan = {"families_with_seeds": ["12"], "families_total": b"18",
+            "alignments_done": 3.0, "alignments_run": None,
+            "alleles_shortlisted": {"n": 5}, "regions_skipped_too_large": True,
+            "seeds_looked_up": 1000}
+    html = app.render_results({**base, "scan": scan})
+    assert "Seeded ? of 18 gene families" in html, "bytes count must read its number"
+    assert "aligned 3 allele-vs-region pairs" in html, "whole float reads as its int"
+    assert "? alignments total" in html, "None count reads the site fallback"
+    assert "? shortlisted alleles" in html
+    assert "0 region(s) skipped for size" in html, "bool count reads 0"
+    assert "['" not in html and "b'" not in html, "no repr junk in the note"
+
+    # the old crash: a container mutation_calls count killed the whole render
+    pst = {"genes_mapped": b"2", "mutation_calls_fired": ["7"],
+           "mutation_calls_distinct": 5}
+    html2 = app.render_results({**base, "scan": {"genome_bp_indexed": 1000},
+                                "point_stats": pst})
+    assert "Point scan: 2 wild-type gene(s) mapped" in html2
+    assert "['" not in html2 and "b'" not in html2
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later
