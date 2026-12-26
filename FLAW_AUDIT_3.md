@@ -1536,3 +1536,20 @@ withdrawal still wins. Regression test
 `test_carbapenem_notes_class_assertion_badges` covers KHM-1/imiS-style
 badging, the interpret critical bucket, the GES hedge, and the withdrawal
 and gate paths. Engine suite 266 ALL PASS; exports 103 PASS.
+
+## flaw 627 [T]
+interpret's low-confidence guard only caught a MISSING call key: the .get
+default fired for a row with no "call" at all, so such a row landed in the
+low-confidence bucket (the flaw 504 law). But a row whose call key EXISTS
+while holding an unreadable shape (None, "", 0, a list, bytes) matched none
+of the three buckets - .get returns the row's own odd value, never the
+default - so the row VANISHED from the whole report: no table row, no
+by_class, no CSV row, nothing anywhere. The flaw 504 law says an unreadable
+call reads as no assertion, the exact shape the low-confidence bucket exists
+to show so nothing is hidden. Patch: the bucket now takes every row that is
+neither detected nor partial (h.get("call") not in ("detected", "partial")),
+which also keeps an explicit "low-confidence" call where it already landed
+and changes nothing for clean rows. Regression test
+`test_unreadable_call_row_lands_in_low_confidence` covers every odd shape,
+the clean calls' buckets, and the missing-key path. Engine suite 267 ALL
+PASS; exports 103 PASS.

@@ -5863,5 +5863,30 @@ def test_carbapenem_notes_class_assertion_badges():
     assert not phenotype_names_carbapenem(None, None)
 
 
+def test_unreadable_call_row_lands_in_low_confidence():
+    """flaw 627: the low-confidence guard only caught a MISSING call key.
+    A row whose call key EXISTS but is an unreadable shape (None, "", 0, a
+    list, bytes) matched none of the three buckets - .get returns the row's
+    own odd value, never the default - so the row VANISHED from the whole
+    report: no table, no by_class, no CSV row. The flaw 504 law says an
+    unreadable call reads as no assertion, the exact shape the low-confidence
+    bucket exists to show so nothing is hidden; the bucket now takes every
+    row that is neither detected nor partial."""
+    for call in (None, "", 0, ["detected"], b"detected", False):
+        rep = interpret([{"call": call, "gene": "g1"}], [])
+        total = len(rep["detected"]) + len(rep["partial"]) + len(rep["low_confidence"])
+        assert total == 1, (call, rep)
+        assert rep["low_confidence"], call
+    # the good calls keep their buckets
+    rep = interpret([{"call": "detected", "gene": "g1"},
+                     {"call": "partial", "gene": "g2"},
+                     {"call": "low-confidence", "gene": "g3"}], [])
+    assert len(rep["detected"]) == 1 and len(rep["partial"]) == 1
+    assert len(rep["low_confidence"]) == 1, rep["low_confidence"]
+    # a missing call still lands low (the flaw 504 law)
+    rep = interpret([{"gene": "g4"}], [])
+    assert rep["low_confidence"], rep
+
+
 if __name__ == '__main__':
     _run_engine_tests()

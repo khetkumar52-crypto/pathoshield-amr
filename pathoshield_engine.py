@@ -4362,8 +4362,20 @@ def interpret(hits, mutations):
     # "shown so nothing is hidden" place - instead of raising a raw KeyError.
     detected = [_report_coords(h) for h in hits if h.get("call") == "detected"]
     partial = [_report_coords(h) for h in hits if h.get("call") == "partial"]
+    # flaw 627: the low-confidence guard above only caught a MISSING call
+    # key (the .get default fired). A row whose call key EXISTS but is an
+    # unreadable shape (None, "", 0, a list, bytes - a consumer-supplied row
+    # the flaw 504/515 boundary accepts) matched none of the three buckets:
+    # not "detected", not "partial", and not the .get default, because .get
+    # returns the row's own odd value, never the default. Such a row
+    # VANISHED from the whole report - no table, no by_class, no CSV row -
+    # while the flaw 504 law says an unreadable call reads as no assertion,
+    # the exact shape the low-confidence bucket exists to show so nothing
+    # is hidden. The bucket now takes every row that is neither detected
+    # nor partial, which also keeps an explicit "low-confidence" call where
+    # it already landed.
     low = [_report_coords(h) for h in hits
-           if h.get("call", "low-confidence") == "low-confidence"]
+           if h.get("call") not in ("detected", "partial")]
     # the curated gene list is not the only carbapenemase evidence: the
     # allele's own phenotype row naming a carbapenem drug is the bundled
     # database's assertion that the allele confers carbapenem resistance, so
