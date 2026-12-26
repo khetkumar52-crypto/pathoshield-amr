@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, PATHOSHIELD_VERSION
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
