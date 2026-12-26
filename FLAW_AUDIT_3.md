@@ -1354,3 +1354,20 @@ run_record(7) / (None) / ([7]) / ("x") -> SystemExit (loud); run_record({"key":
 **Tests:** test_benchmark_run_record_names_a_missing_example_loudly +
 test_benchmark_run_record_reads_a_junk_meta_loudly. Suite: RAN 254, ALL PASS,
 exit 0 (/tmp/suite608.log).
+## flaw 609 [round 41, Sat Dec 26 ~11:55 AM PKT, benchmark.py/test_engine.py]
+**Flaw:** flaw 608 validated the truth row's KEY but not the rest of its shape:
+a dict row with a usable key but no 'label' (or a 'genes' that is not a list of
+strings) died further down with a bare KeyError('label') / TypeError deep in the
+scoring, the same half-row-dies-loud-but-anonymously pattern.
+**Patch:** run_record now validates 'label' as a non-empty string and 'genes'
+as a list of non-empty strings right after the key check, raising the same
+loud SystemExit naming the field and the TRUTH fix. (The old missing-example
+test now passes a fully shaped row so it still exercises the FASTA path.)
+**Probe:** run_record({"key": "k", "genes": []}, None) -> SystemExit (loud,
+names 'label'); run_record({"key": "k", "label": "k", "genes": 7/"ndm"/[7]/
+None/{}}) -> SystemExit (loud, names 'genes'). With a FULLY shaped row,
+empty/garbage/header-only/binary-junk example FASTAs all screen honestly as
+bp=0, no hits, no crash (harness already reads them right).
+**Tests:** test_benchmark_run_record_names_a_missing_label_loudly +
+test_benchmark_run_record_names_a_bad_genes_field_loudly (2 new + both 608
+tests re-verified after the check-order change).

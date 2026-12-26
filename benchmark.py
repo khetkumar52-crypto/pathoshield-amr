@@ -137,6 +137,19 @@ def run_record(meta, refdb):
     if not isinstance(key, str) or not key.strip():
         raise SystemExit("benchmark: a truth row has no usable 'key' "
                          "(expected a non-empty string); fix the TRUTH table and rerun.")
+    # flaw 609: a truth row that is a dict but is missing its shape fields
+    # ("label", "genes") crashed further down with a bare KeyError ('label' /
+    # 'genes'), the same half-row-dies-loud-but-anonymously pattern flaw 608
+    # fixed for the key. The harness's law is a message that names the field
+    # and the fix.
+    if not isinstance(meta.get("label"), str) or not meta["label"].strip():
+        raise SystemExit("benchmark: a truth row has no usable 'label' "
+                         "(expected a non-empty string); fix the TRUTH table and rerun.")
+    if not isinstance(meta.get("genes"), list) or not all(
+            isinstance(g, str) and g.strip() for g in meta["genes"]):
+        raise SystemExit("benchmark: a truth row has a bad 'genes' field "
+                         "(expected a list of non-empty strings); fix the TRUTH "
+                         "table and rerun.")
     path = os.path.join("examples", key + ".fasta")
     # isfile, not exists: a DIRECTORY named like the sample still names no
     # record this harness can screen, and os.path.exists would let it through

@@ -5562,7 +5562,7 @@ def test_benchmark_run_record_names_a_missing_example_loudly():
     deleted file is a normal repo state, not a python error."""
     import benchmark
     try:
-        benchmark.run_record({"key": "no_such_file_xyz_benchmark"}, None)
+        benchmark.run_record({"key": "no_such_file_xyz_benchmark", "label": "x", "genes": []}, None)
         raise AssertionError("expected SystemExit for a missing example FASTA")
     except SystemExit as xe:
         msg = str(xe)
@@ -5585,3 +5585,40 @@ def test_benchmark_run_record_reads_a_junk_meta_loudly():
             raise AssertionError(f"expected SystemExit for meta={bad!r}")
         except SystemExit as xe:
             assert "TRUTH" in str(xe), str(xe)
+
+def test_benchmark_run_record_names_a_missing_label_loudly():
+    """flaw 609: a truth row that names its key but carries no 'label' crashes
+    the harness with a bare KeyError('label') instead of a message naming the
+    field and the fix."""
+    import os, tempfile, benchmark
+    with tempfile.TemporaryDirectory() as d:
+        ex = os.path.join(d, "examples"); os.makedirs(ex)
+        open(os.path.join(ex, "k.fasta"), "w").write(">a\nACGT\n")
+        old = os.getcwd(); os.chdir(d)
+        try:
+            try:
+                benchmark.run_record({"key": "k", "genes": []}, None)
+                raise AssertionError("expected SystemExit")
+            except SystemExit as xe:
+                assert "label" in str(xe), str(xe)
+        finally:
+            os.chdir(old)
+
+def test_benchmark_run_record_names_a_bad_genes_field_loudly():
+    """flaw 609: 'genes' that is missing or not a list of strings (7, a string,
+    a list with junk members) reads as a loud truth-row failure, not a bare
+    TypeError or KeyError deeper in the scoring."""
+    import os, tempfile, benchmark
+    with tempfile.TemporaryDirectory() as d:
+        ex = os.path.join(d, "examples"); os.makedirs(ex)
+        open(os.path.join(ex, "k.fasta"), "w").write(">a\nACGT\n")
+        old = os.getcwd(); os.chdir(d)
+        try:
+            for genes in (7, "ndm", [7], None, {"a": 1}):
+                try:
+                    benchmark.run_record({"key": "k", "label": "k", "genes": genes}, None)
+                    raise AssertionError(f"expected SystemExit for genes={genes!r}")
+                except SystemExit as xe:
+                    assert "genes" in str(xe), str(xe)
+        finally:
+            os.chdir(old)
