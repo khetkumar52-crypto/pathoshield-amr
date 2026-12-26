@@ -1398,3 +1398,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: a _mut_num law in render_results (same law as the CSV's _cell_num, flaw 611): None reads "?", bytes decode, containers name no number and read "?", real values pass through; the id/cov cell and the location start/end read through it.
 - verified (post-fix probe): bytes/container/None numerics in the mutations row - junk list NONE under the escaped-quote regex; "mapped 99.9% id, ?% cov", "100-130".
 - tests: test_mutation_table_numbers_read_value_not_shape added. Exports 97/97 PASS (was 96), engine 254/254 ALL PASS.
+
+## flaw 613 [HTML LOCUS + BY-CLASS CHIPS + PLAIN BULLET READ VALUE NOT SHAPE]
+- found (live probe of render_results with an all-bytes row): the locus cell read the contig name and strand raw through fmt_loc's f-string (b'chr1:? (b'+')'), and both the "Drug classes found:" chips and the plain-language by-class bullet read c.get("drug_class") raw (b'beta-lactam' in a chip and in a sentence). Three survivors of the flaw 604/605 law on the page the visitor actually reads.
+- fix: fmt_loc now reads contig and strand through _badge_text (container or empty reads "?"), and the chips, their color key and the plain bullet read drug_class through _badge_text.
+- verified (post-fix probe): all-bytes detected row + by_class row - junk list NONE under the escaped-quote regex; "chr1:? (+)", ">beta-lactam</span>", "(beta-lactam).".
+- tests: test_html_loc_and_byclass_read_value_not_shape added. Exports 98/98 PASS (was 97), engine 254/254 ALL PASS.

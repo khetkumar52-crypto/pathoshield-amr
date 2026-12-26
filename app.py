@@ -546,7 +546,11 @@ def fmt_loc(hit):
     span = (f"{int(start):,}-{int(end):,}"
             if isinstance(start, int) and not isinstance(start, bool)
             and isinstance(end, int) and not isinstance(end, bool) else "?")
-    return f'{contig}:{span} ({hit.get("strand", "?")})'
+    # flaw 613: the contig name and the strand read as VALUES not shapes
+    # (the same law every export's text cells already follow): a bytes
+    # contig name decodes, a container name reads "?", never b'chr1'
+    return (f'{_badge_text(contig) or "?"}:{span} '
+            f'({_badge_text(hit.get("strand", "?")) or "?"})')
 
 def _csv_safe(value):
     """Neutralize spreadsheet formula injection: cells starting with = + - @,
@@ -1718,7 +1722,7 @@ def render_results(r):
         for c in by_class:
             plain.append(f'- Looks resistant to <b>{_esc(", ".join(_badge_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
                          f'because of <b>{_esc(", ".join(_badge_text(g) for g in (c.get("genes", []) or [])))}</b> '
-                         f'({_esc(c.get("drug_class", "") or "unknown class")}).')
+                         f'({_esc(_badge_text(c.get("drug_class", "")) or "unknown class")}).')
     for m in muts[:6]:
         ph = m.get("phenotype", "") or "drug"
         plain.append(f'- A point mutation <b>{_esc(_badge_text(m.get("gene", "?")))} {_esc(_badge_text(m.get("change", "")))}</b> is linked to '
@@ -1819,8 +1823,8 @@ def render_results(r):
     # ---- chips (only when genes were found)
     chips = ""
     if det:
-        chips = '<span class="ps-note" style="display:block;margin-bottom:2px">Drug classes found:</span>' + "".join(f'<span class="ps-chip" style="background:{_class_color(c.get("drug_class", ""))}">'
-                        f'{_esc(c.get("drug_class", "") or "unknown class")}</span>'
+        chips = '<span class="ps-note" style="display:block;margin-bottom:2px">Drug classes found:</span>' + "".join(f'<span class="ps-chip" style="background:{_class_color(_badge_text(c.get("drug_class", "")))}">'
+                        f'{_esc(_badge_text(c.get("drug_class", "")) or "unknown class")}</span>'
                         for c in (_bc_raw if isinstance(_bc_raw, (list, tuple)) else [])
                         if isinstance(c, dict))
 

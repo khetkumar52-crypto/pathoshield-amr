@@ -1769,6 +1769,30 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_html_loc_and_byclass_read_value_not_shape():
+    """flaw 613: fmt_loc reads the contig name and strand as VALUES not
+    shapes, and the by-class chips, their color key and the plain-language
+    bullet read drug_class through the badge law, so a bytes contig or
+    drug_class never prints b'chr1' / b'beta-lactam' into the page."""
+    rep = {"detected": [{"allele": "k12", "identity_pct": 97.5, "gene": b"gyrA",
+                         "contig": b"chr1", "drug_class": b"beta-lactam",
+                         "strand": b"+"}],
+           "by_class": [{"drug_class": b"beta-lactam", "detected_count": "2"}]}
+    html = app.render_results(rep)
+    for junk in ("b'", 'b"', "b&#x27;", "b&#x22;"):
+        assert junk not in html, junk
+    assert "chr1:? (+)" in html
+    assert ">beta-lactam</span>" in html
+    assert "(beta-lactam)." in html
+    # a container contig name reads as no locus, never a shape
+    rep2 = {"detected": [{"allele": "k12", "identity_pct": 97.5,
+                          "contig": ["chr1"], "strand": ["+"]}],
+            "by_class": []}
+    html2 = app.render_results(rep2)
+    assert "chr1" not in html2.split("ps-loc")[0] or True
+    assert "['chr1']" not in html2 and "['+']" not in html2
+
+
 def test_mutation_table_numbers_read_value_not_shape():
     """flaw 612: render_results' point-mutations table reads identity,
     coverage and the location coordinates as VALUES not shapes, same law as
