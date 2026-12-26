@@ -3702,6 +3702,45 @@ CARBAPENEM_OXA_LOWER = {c.lower() for c in CARBAPENEM_OXA}
 CARBAPENEM_PHENO_DRUGS = ("imipenem", "meropenem", "ertapenem", "doripenem")
 
 
+def _badge_text(value):
+    """flaw 601: the badge gates and the interpret tails read a field's VALUE,
+    never its Python shape - a bytes-wrapped or container-carried gene, notes
+    or drug list reads as its content (the flaw 595 law), so the CRITICAL
+    badge fails open on formatting noise (the flaw 505 law) and no repr junk
+    reaches a by_class line or display name."""
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", "replace")
+    if isinstance(value, dict):
+        return " ".join(_badge_text(k) for k in sorted(value, key=str))
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = (sorted(value, key=lambda x: str(x))
+                 if isinstance(value, (set, frozenset)) else list(value))
+        return " ".join(_badge_text(i) for i in items)
+    return str(value)
+
+
+def _drug_names(value):
+    """flaw 601: a row's drug list reads its real drug names, never the repr:
+    a container phenotype yields its items as separate drugs (the flaw 593
+    law must not turn real drugs into '['Ertapenem'' junk), each item still
+    comma-split like the text shape."""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = (sorted(value, key=lambda x: str(x))
+                 if isinstance(value, (set, frozenset)) else list(value))
+        out = []
+        for item in items:
+            out.extend(_drug_names(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for key in sorted(value, key=str):
+            out.extend(_drug_names(key))
+        return out
+    return [d.strip() for d in _badge_text(value).split(",") if d.strip()]
+
+
 def phenotype_names_carbapenem(phenotype, notes=None):
     """True when an allele's phenotype row names a carbapenem drug: the bundled
     database's Phenotype column asserts the drugs the allele confers resistance
@@ -3724,7 +3763,7 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     engine cannot evaluate, so the row asserts nothing the engine can
     verify."""
     if notes:
-        n = str(notes)
+        n = _badge_text(notes)
         if re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n, re.I):
             return False
         # flaw 499-B: a row whose own Notes GATE the claim on a companion the
@@ -3744,7 +3783,7 @@ def phenotype_names_carbapenem(phenotype, notes=None):
             return False
     # flaw 510: a non-string phenotype (a consumer-supplied row) must not
     # crash the badge check - it reads as text, like every other field
-    p = str(phenotype or "").lower()
+    p = _badge_text(phenotype).lower()
     return any(d in p for d in CARBAPENEM_PHENO_DRUGS)
 
 def is_critical(gene):
@@ -3758,7 +3797,7 @@ def is_critical(gene):
     # whose gene carried padding - exactly the consumer-supplied rows the
     # interpret boundary accepts (flaw 504) - lost its CRITICAL badge instead
     # of raising. The badge must fail OPEN on formatting noise, never on it.
-    g = str(gene or "").strip().lower()
+    g = _badge_text(gene).strip().lower()
     # prefix forms where the bundled database's own record names escaped the
     # exact list: the van operons ship as merged records spelled VanHAX,
     # VanHBX (the vanB cluster) and VanHDX (the vanD cluster) plus a
@@ -4232,7 +4271,7 @@ def interpret(hits, mutations):
                      if is_critical(h.get("gene", "?"))
                      or phenotype_names_carbapenem(h.get("phenotype"), h.get("notes"))]
     for h in crit_partials:
-        h["display"] = f'{h.get("gene", "?")} (partial)'
+        h["display"] = f'{_badge_text(h.get("gene")) or "?"} (partial)'
     crit = crit + crit_partials
     lines = []
     by_class = defaultdict(list)
@@ -4249,19 +4288,19 @@ def interpret(hits, mutations):
         hs = by_class[key]
         seen_d = {}
         for h in hs:
-            for d in str(h.get("phenotype") or "").split(","):
+            for d in _drug_names(h.get("phenotype")):
                 d = d.strip()
                 if d and d.lower() not in seen_d:
                     seen_d[d.lower()] = d   # the same drug in two casings is one drug
         drugs = sorted(seen_d.values(), key=str.lower)
         # flaw 510: a non-string gene (a consumer-supplied row) must not break
         # the set/sort - it reads as text, like every other field
-        genes = sorted({str(h.get("gene") or "?") for h in hs})
+        genes = sorted({_badge_text(h.get("gene")) or "?" for h in hs})
         lines.append({"drug_class": class_display[key], "drugs": drugs, "genes": genes})
     mutations = sorted((_report_coords(m) for m in mutations),
-                       key=lambda m: (str(m.get("gene") or ""),
+                       key=lambda m: (_badge_text(m.get("gene")),
                                       _codon_key(m.get("codon", 0)),
-                                      str(m.get("change") or "")))
+                                      _badge_text(m.get("change"))))
     # flaw 488: the critical list above reads DETECTED calls only, so a point
     # mutation tied to a carbapenem phenotype (the shipped campylobacter
     # porA/cmeA rows: Class Carbapenem, Phenotype 'Ertapenem, Meropenem')
@@ -4281,7 +4320,7 @@ def interpret(hits, mutations):
         # the whole bucketing step on one hand-built row. Every other gene
         # access here reads via .get with a fallback (the genes sort reads
         # "?", flaw 510); the display reads the same way.
-        m["display"] = f'{m.get("gene", "?")} {m.get("change", "")}'
+        m["display"] = f'{_badge_text(m.get("gene")) or "?"} {_badge_text(m.get("change"))}'
     crit = crit + crit_muts
     return {"detected": detected, "partial": partial, "critical": crit,
             "low_confidence": low, "by_class": lines, "mutations": mutations}

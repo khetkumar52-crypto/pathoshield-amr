@@ -5061,14 +5061,18 @@ def test_interpret_critical_display_reads_a_missing_gene_key():
     - a KeyError that killed the whole bucketing step on one hand-built row.
     Every other gene access in interpret reads via .get with a fallback; the
     display reads the same way: no gene reads as "?", a non-string gene
-    reads as its text form, a real gene is untouched."""
+    reads as its text form, a real gene is untouched. flaw 601 extended the
+    law: the display reads the gene's VALUE through _badge_text (bytes and
+    containers read as their content, a dict yields its keys per the flaw
+    590/596 law), so the stale repr expectation below moved to the flaw 601
+    contract (the flaw 507 pattern)."""
     import pathoshield_engine as pe
     r = pe.interpret([], [{"phenotype": "Meropenem", "notes": ""}])
     assert r["critical"] and r["critical"][0].get("display") == "? "
     r2 = pe.interpret([], [{"gene": "blaKPC", "change": "G56D", "phenotype": ""}])
     assert r2["critical"][0].get("display") == "blaKPC G56D"
     r3 = pe.interpret([], [{"gene": {"junk": 1}, "phenotype": "Meropenem"}])
-    assert r3["critical"][0].get("display") == "{'junk': 1} "
+    assert r3["critical"][0].get("display") == "junk "
 
 
 def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
@@ -5457,6 +5461,47 @@ def test_pointfinder_drops_non_string_species_items():
     # the junk never leaked into the missing-tables record either
     db2 = pe.ReferenceDB("refdb", "pfdb", pointfinder_species=[None, 7])
     assert db2.pf_species_requested == [] and db2.pf_tables_missing == []
+
+
+
+def test_is_critical_and_interpret_tails_read_shape_not_repr():
+    """flaw 601: the badge gates and interpret tails read a field's VALUE,
+    never its Python shape - the old str() read keyed a bytes gene as
+    "b'blakpc'" and a container gene as "['blakpc']", so a shape-wrapped
+    WHO critical marker silently LOST its CRITICAL badge (the flaw 505 law
+    says the badge fails open on formatting noise), and the same read leaked
+    repr junk into the by_class line: a container phenotype invented the
+    fake drugs "['Ertapenem'" and "'Meropenem']", a bytes gene printed as
+    "b'blaKPC'" in the genes list, and the (partial) display name would
+    have rendered the repr too."""
+    assert is_critical(b"blaKPC")
+    assert is_critical(["blaKPC"])
+    assert is_critical(("mcr-1",))
+    assert is_critical({"blaKPC": 1})
+    assert is_critical({b"VanHAX"})
+    assert not is_critical(" rpoB ")
+    assert not is_critical(None)
+    assert not is_critical("")
+    assert not is_critical(83)
+    assert phenotype_names_carbapenem(["Ertapenem", "Meropenem"])
+    assert phenotype_names_carbapenem(b"Ertapenem, Meropenem")
+    assert phenotype_names_carbapenem({"Ertapenem": 1})
+    assert not phenotype_names_carbapenem(["Amoxicillin", "Ampicillin"])
+    assert not phenotype_names_carbapenem(None)
+
+    rep = interpret(
+        [{"call": "detected", "gene": b"blaKPC", "drug_class": "Carbapenem",
+          "phenotype": ["Ertapenem", "Meropenem"]},
+         {"call": "partial", "gene": ["mcr-1"], "drug_class": "Colistin"}],
+        [])
+    crit_displays = [r.get("display") for r in rep["critical"] if r.get("display")]
+    assert "mcr-1 (partial)" in crit_displays, crit_displays
+    assert not any("b'" in g or "['" in g for g in crit_displays), crit_displays
+    # the bytes-gene detected row still earns the badge, reading its VALUE
+    assert any(r.get("gene") == b"blaKPC" for r in rep["critical"]), rep["critical"]
+    line = [l for l in rep["by_class"] if l["drug_class"] == "Carbapenem"][0]
+    assert line["drugs"] == ["Ertapenem", "Meropenem"], line
+    assert line["genes"] == ["blaKPC"], line
 
 
 if __name__ == '__main__':
