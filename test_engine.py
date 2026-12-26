@@ -2150,8 +2150,12 @@ def test_report_layer_reads_consumer_fields_as_text():
     assert len(out['critical']) == 1, out
     assert all((isinstance(g, str) for c in out['by_class'] for g in c['genes']))
     merged = dedupe_mutations([{'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'Ampicillin', 'species_ref': 'sp1'}, {'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'ampicillin', 'species_ref': 'sp2'}, {'gene': 'g', 'codon': '1', 'change': 'x'}])
-    assert len(merged) == 2, merged
-    mrow = next((m for m in merged if m.get('codon') == 1))
+    # flaw 600 updated this expectation: the third row's numeric-STRING codon
+    # "1" keyed as 0 under the flaw 510 law and sat apart; the flaw 600 key
+    # law reads a numeric string as its number, so all three rows are the
+    # same biological mutation and merge into one
+    assert len(merged) == 1, merged
+    mrow = merged[0]
     assert mrow['phenotype'] == 'Ampicillin', merged
     assert mrow['species_ref'] == 'sp1; sp2', merged
     merged2 = dedupe_mutations([{'gene': 'g', 'codon': 1, 'change': 'x', 'phenotype': 'A'}, {'gene': 'g', 'codon': 1, 'change': 'x'}])
@@ -5322,6 +5326,59 @@ def test_lookup_scalar_query_reads_as_no_hits():
     k2, p2, c2 = gi.lookup([1, 2, 3])
     assert k2.size == 0 and p2.size == 0 and c2.size == 0
 
+
+
+def test_dedupe_key_reads_numeric_codon_bytes_and_container_shapes():
+    """flaw 600: the dedupe KEY read its gene and change through bare str()
+        and its codon through the flaw 510 number-or-0 law, so three shapes
+        keyed the same biological mutation APART from its plain spelling and
+        it exported as two rows: a numeric-string codon ("83" keyed as 0
+        against int 83), a bytes gene/change (str() rendered the repr,
+        "b'gyra'" != "gyra"), a container gene ("['gyra']"). The key is the
+        merge's own law (case-insensitive, casing is not biology): a numeric
+        string codon reads as its number, bytes decode as text, a container
+        yields no key text (flaw 598's reader). Non-numeric strings keep the
+        flaw 510 zero."""
+    import pathoshield_engine as pe
+    assert pe._codon_key(83) == 83 and pe._codon_key("83") == 83
+    assert pe._codon_key(" 83 ") == 83 and pe._codon_key(83.0) == 83
+    assert pe._codon_key("abc") == 0 and pe._codon_key(True) == 0 and pe._codon_key(None) == 0
+    assert pe._codon_key(b"83") == 83
+
+    rows = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "Quinolone",
+         "pmids": "12345678"},
+        {"gene": "gyra", "codon": "83", "change": "S83l", "drug_class": "Quinolone",
+         "pmids": "87654321"},
+    ]
+    out = dedupe_mutations(rows)
+    assert len(out) == 1, [(m["gene"], m["codon"], m["change"]) for m in out]
+    assert out[0]["pmids"] == "12345678 87654321"
+    assert out[0]["codon"] == 83  # the first spelling is kept, keying now agrees
+
+    rows2 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "pmids": "1"},
+        {"gene": b"gyra", "codon": 83, "change": b"S83l", "pmids": "2"},
+    ]
+    out2 = dedupe_mutations(rows2)
+    assert len(out2) == 1, [(m["gene"], m["change"]) for m in out2]
+    # the stored row reads as text, never the bytes repr
+    assert out2[0]["gene"] == "gyrA" and out2[0]["change"] == "S83L"
+
+    # a container gene yields no key text: it keys only against other
+    # gene-less rows, never against a real spelling
+    rows3 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "pmids": "1"},
+        {"gene": ["gyra"], "codon": 83, "change": "S83l", "pmids": "2"},
+    ]
+    assert len(dedupe_mutations(rows3)) == 2
+
+    # a genuinely different codon still stays apart
+    rows4 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "pmids": "1"},
+        {"gene": "gyra", "codon": "87", "change": "S83l", "pmids": "2"},
+    ]
+    assert len(dedupe_mutations(rows4)) == 2
 
 def test_dedupe_merge_tail_reads_containers_bytes_pmids_as_cells_not_repr():
     """flaw 598: the dedupe merge tail read every cell through str(), so two

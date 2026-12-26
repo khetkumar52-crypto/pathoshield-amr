@@ -3936,8 +3936,30 @@ def _codon_key(v):
     """flaw 510: the dedupe key and the report sort both treat the codon as a
     number; a row carrying a non-numeric codon (a consumer-supplied row, or a
     hand-built report) must not crash the comparison - it reads as 0 in the
-    key and in the sort order, its own value untouched on the row itself."""
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    key and in the sort order, its own value untouched on the row itself.
+    flaw 600: a NUMERIC-STRING codon is not a non-numeric codon: two tables
+    can carry the same position as 83 and as "83", and the old law keyed the
+    string as 0, so the same biological mutation exported as two rows. A
+    numeric string reads as its number (int first, then float for a whole or
+    decimal spelling - a float 83.0 keys equal to int 83 in Python); a
+    string that is not a number keeps the flaw 510 zero, and a bool is never
+    a codon."""
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, (int, float)):
+        return v
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8", "replace")
+    if isinstance(v, str):
+        s = v.strip()
+        try:
+            return int(s)
+        except ValueError:
+            try:
+                return float(s)
+            except ValueError:
+                return 0
+    return 0
 
 def dedupe_mutations(muts):
     """One call per (gene, codon, change): species tables overlap (E. coli and
@@ -3968,8 +3990,14 @@ def dedupe_mutations(muts):
         # same change two ways ("S83L" vs "s83l"): casing is not biology, so
         # the rows must merge, keeping the first casing a reader saw, exactly
         # like the union fields' own rule
-        key = (str(mu.get("gene", "")).lower(), _codon_key(mu.get("codon", 0)),
-               str(mu.get("change", "")).lower())
+        # flaw 600: the key's gene and change read through the flaw 598 cell
+        # reader, not bare str(): a bytes gene rendered "b'gyra'" and a
+        # container gene "['gyra']" as the key, so the same biological
+        # mutation spelled with those shapes keyed apart from its plain
+        # spelling and exported as two rows
+        key = (_merge_cell_text(mu.get("gene", "")).lower(),
+               _codon_key(mu.get("codon", 0)),
+               _merge_cell_text(mu.get("change", "")).lower())
         if key in out:
             # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
             # a reader saw: species tables overlap and one table can say
@@ -4076,8 +4104,8 @@ def dedupe_mutations(muts):
         out[key] = dict(mu)
         # flaw 510: normalize the merged text fields on the STORED row too, so
         # a later merge against a non-string value never adds a dict to a str
-        for _tf in ("phenotype", "drug_class", "mechanism", "notes",
-                    "species_ref"):
+        for _tf in ("gene", "change", "phenotype", "drug_class", "mechanism",
+                    "notes", "species_ref"):
             if _tf in out[key]:
                 out[key][_tf] = _merge_cell_text(out[key][_tf])
         if "pmids" in out[key]:
@@ -4085,7 +4113,8 @@ def dedupe_mutations(muts):
             # readable evidence (flaw 598), not an empty cell
             out[key]["pmids"] = _merge_pmids_text(out[key]["pmids"])
     return sorted(out.values(),
-                  key=lambda m: (str(m.get("gene") or ""), _codon_key(m.get("codon", 0))))
+                  key=lambda m: (_merge_cell_text(m.get("gene") or ""),
+                                 _codon_key(m.get("codon", 0))))
 
 def split_drug_classes(cls):
     """The Class column can carry several classes in one row ("Macrolide,
