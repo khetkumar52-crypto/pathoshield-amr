@@ -1337,3 +1337,20 @@ ran — flaw 599's death mode again, this time in test_exports.py, and every
 "RAN 92" since seg 38's insert ran a stale suite.
 FIX: runner moved to EOF. RAN 94 (92+2 recovered) ALL PASS on first true
 execution, both recovered tests pass. Engine 254/254 ALL PASS.
+## flaw 608 [round 41, Sat Dec 26 ~11:50 AM PKT, benchmark.py/test_engine.py]
+**Flaw:** benchmark.run_record() trusted its meta dict and the filesystem: a meta
+that is not a dict (7/None/[7]/"x") died on .get with a raw TypeError, and a key
+that names no example FASTA ("no_such_sample") crashed on open() with a raw
+FileNotFoundError. A deleted/renamed examples/*.fasta made the whole benchmark
+die with a bare traceback instead of a message that names the fix.
+**Patch:** run_record now validates meta as a dict and the key as a non-blank
+string, and checks the example FASTA exists (isfile, not exists: a DIRECTORY
+named like the sample is not a record either) before reading, raising SystemExit
+with a loud fix-it line that names the TRUTH fix or re-fetch instead of a bare
+traceback.
+**Probe:** run_record({"key": "no_such_sample"}, None) -> SystemExit (loud);
+run_record(7) / (None) / ([7]) / ("x") -> SystemExit (loud); run_record({"key":
+"weirdkey"}) where examples/weirdkey.fasta is a DIRECTORY -> SystemExit (loud).
+**Tests:** test_benchmark_run_record_names_a_missing_example_loudly +
+test_benchmark_run_record_reads_a_junk_meta_loudly. Suite: RAN 254, ALL PASS,
+exit 0 (/tmp/suite608.log).

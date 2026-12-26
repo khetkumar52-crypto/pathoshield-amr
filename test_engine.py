@@ -5551,3 +5551,37 @@ if __name__ == '__main__':
         print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
         raise SystemExit(1)
     print('ALL PASS')
+
+
+def test_benchmark_run_record_names_a_missing_example_loudly():
+    """flaw 608 regression: a TRUTH row whose example FASTA is missing (deleted,
+    renamed, or a fresh clone before the examples were fetched) crashed the
+    harness with a raw FileNotFoundError traceback instead of the harness's
+    own loud-failure law (SystemExit with a message naming the fix, the same
+    standard load_truth_records and the truth.json reader already meet). A
+    deleted file is a normal repo state, not a python error."""
+    import benchmark
+    try:
+        benchmark.run_record({"key": "no_such_file_xyz_benchmark"}, None)
+        raise AssertionError("expected SystemExit for a missing example FASTA")
+    except SystemExit as xe:
+        msg = str(xe)
+        assert "no_such_file_xyz_benchmark" in msg, msg
+        assert "missing" in msg, msg
+        assert "rerun" in msg.lower(), msg
+    except FileNotFoundError:
+        raise AssertionError("raw FileNotFoundError leaked; must read as a loud fix-it message")
+
+
+def test_benchmark_run_record_reads_a_junk_meta_loudly():
+    """flaw 608 companion: a meta that is not a dict, a dict whose 'key' is not
+    a non-empty string, or a whitespace-only key all name no record this
+    harness wrote; each must read as the same loud fix-it failure instead of
+    TypeError ('int' + 'str'), KeyError('key') or a NoneType subscript."""
+    import benchmark
+    for bad in (None, 7, {"name": "a"}, {"key": 7}, {"key": ""}, {"key": "   "}):
+        try:
+            benchmark.run_record(bad, None)
+            raise AssertionError(f"expected SystemExit for meta={bad!r}")
+        except SystemExit as xe:
+            assert "TRUTH" in str(xe), str(xe)

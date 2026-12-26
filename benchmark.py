@@ -123,7 +123,28 @@ def load_previous():
     return {}
 
 def run_record(meta, refdb):
-    path = os.path.join("examples", meta["key"] + ".fasta")
+    # flaw 608: a TRUTH row whose example FASTA is missing (deleted, renamed,
+    # or a fresh clone before the examples are fetched) crashed the harness
+    # with a raw FileNotFoundError traceback. The harness's own law is to fail
+    # LOUDLY with a message naming the fix (see load_truth_records' warning and
+    # the truth.json SystemExit), not to dump a traceback. A non-dict meta or a
+    # key that is not a non-empty string names no record this harness wrote,
+    # so both now read as the same loud failure instead of TypeError/KeyError.
+    if not isinstance(meta, dict):
+        raise SystemExit("benchmark: a truth row is not a record "
+                         "(expected a dict with a 'key'); fix the TRUTH table and rerun.")
+    key = meta.get("key")
+    if not isinstance(key, str) or not key.strip():
+        raise SystemExit("benchmark: a truth row has no usable 'key' "
+                         "(expected a non-empty string); fix the TRUTH table and rerun.")
+    path = os.path.join("examples", key + ".fasta")
+    # isfile, not exists: a DIRECTORY named like the sample still names no
+    # record this harness can screen, and os.path.exists would let it through
+    # to read_fasta, which dies with a raw IsADirectoryError.
+    if not os.path.isfile(path):
+        raise SystemExit(f"examples/{key}.fasta is missing (deleted, renamed, or the "
+                         "examples were never fetched). Re-fetch the example FASTAs or "
+                         "fix the TRUTH key, then rerun the benchmark.")
     contigs = read_fasta(path, is_path=True)
     bp = sum(len(s) for _, s in contigs)
     t0 = time.time()
