@@ -5888,5 +5888,26 @@ def test_unreadable_call_row_lands_in_low_confidence():
     assert rep["low_confidence"], rep
 
 
+def test_bytes_fasta_reads_as_text_not_repr():
+    """flaw 628: a bytes argument used to be str()-ed into its repr
+    ("b'>plasmid_1\\nATG...'"), which glued a b' prefix before the first
+    header and left every newline escaped, so an honest, valid bytes FASTA
+    read as one orphan bp blob with no header and came back as zero contigs
+    - a real sequence silently discarded (run_screen then showed "No
+    sequence found"). A bytes argument now decodes to real text with the
+    same errors="replace" policy file reads already use; every other
+    non-string shape keeps the flaw 514 behaviour."""
+    contigs = read_fasta(b">plasmid_1\nATGAAACGT\nATTTGCAA\n" * 40, is_path=False)
+    assert len(contigs) == 40, contigs
+    assert all(len(s) == 17 for _, s in contigs)
+    assert contigs[0] == ("plasmid_1", "ATGAAACGTATTTGCAA"[0:17])
+    # BOM + bad bytes decode honestly rather than crash
+    contigs = read_fasta("\ufeff".encode() + b">c1\nATGC" + b"\xff\xfe", is_path=False)
+    assert contigs == [("c1", "ATGCNN")], contigs
+    # other non-string shapes keep the flaw 514 behaviour (no crash, no text)
+    assert read_fasta(None, is_path=False) == []
+    assert read_fasta(42, is_path=False) == []
+
+
 if __name__ == '__main__':
     _run_engine_tests()

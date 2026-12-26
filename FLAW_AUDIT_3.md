@@ -1553,3 +1553,24 @@ and changes nothing for clean rows. Regression test
 `test_unreadable_call_row_lands_in_low_confidence` covers every odd shape,
 the clean calls' buckets, and the missing-key path. Engine suite 267 ALL
 PASS; exports 103 PASS.
+
+## flaw 628 [A+E]
+run_screen's paste cap guarded only isinstance(fasta_text, str). A bytes
+paste (a gradio API caller can pass bytes) skipped MAX_PASTE_CHARS entirely,
+so read_fasta parsed it in full - the exact multi-hundred-MB OOM vector the
+cap exists to stop - and read_fasta's non-str branch then str()-ed the bytes
+into their repr ("b'>plasmid_1\\nATG...'"), so even an honest, valid bytes
+FASTA screened as garbage: the b' prefix glued before the first header read
+as orphan bp and every newline arrived escaped, which left ZERO contigs -
+a real sequence silently discarded behind a "No sequence found" card.
+Fix, both layers: (1) run_screen now pays the same cap on the byte length
+of a bytes paste and decodes it to real text (utf-8, errors="replace")
+before the read, so a bytes paste screens exactly like the same text paste;
+(2) read_fasta's non-str branch decodes bytes the same way instead of
+str()-ing them into their repr, while every other non-string shape keeps
+the flaw 514 behaviour (no crash, no text). Regression tests
+test_bytes_fasta_reads_as_text_not_repr (engine: 40-record bytes FASTA,
+BOM + bad bytes, None/42 unchanged) and test_app_bytes_paste_capped_and_
+decoded (app: oversized bytes paste hits the cap card; the demo plasmid
+pasted as bytes screens with a full ps-wrap page). Engine suite 268 ALL
+PASS; exports 104 PASS.

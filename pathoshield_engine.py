@@ -388,7 +388,18 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         # value reads as no text, a truthy one as its text, the same rule the
         # render helpers apply to row fields (flaw 513)
         if not isinstance(path_or_text, str):
-            raw = str(path_or_text) if path_or_text else ""
+            # flaw 628: bytes used to be str()-ed into their repr here
+            # ("b'>plasmid_1\\nATG...'"), which glued a b' prefix before the
+            # first header and left every newline escaped, so an honest,
+            # valid bytes FASTA read as one orphan bp blob with no header and
+            # came back as zero contigs - a real sequence silently
+            # discarded. A bytes argument now decodes to real text with the
+            # same errors="replace" policy file reads already use; every
+            # other non-string shape keeps the flaw 514 behaviour.
+            if isinstance(path_or_text, (bytes, bytearray)):
+                raw = bytes(path_or_text).decode("utf-8", errors="replace")
+            else:
+                raw = str(path_or_text) if path_or_text else ""
         else:
             raw = path_or_text
     if raw.startswith("\ufeff"):

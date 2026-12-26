@@ -1961,6 +1961,36 @@ def test_stat_pill_counts_read_as_numbers_never_repr():
     assert "contigs" in html and ">0s<" in html and ">3s<" in html
 
 
+def test_app_bytes_paste_capped_and_decoded():
+    """flaw 628 app half: the paste cap guarded only isinstance(str), so a
+    bytes paste skipped MAX_PASTE_CHARS entirely and read_fasta parsed it
+    in full (the exact multi-hundred-MB OOM vector the cap exists to stop),
+    and the engine's non-str branch then str()-ed the bytes into their repr,
+    so even an honest valid bytes FASTA screened as garbage with zero
+    contigs. A bytes paste now pays the same cap on its byte length and is
+    decoded to real text before the read."""
+    if not (os.path.isdir("refdb") and os.path.isdir("pfdb")):
+        print("  (refdb/pfdb not extracted; skipping app bytes-paste test)")
+        return
+    big = b">big\n" + b"A" * (app.MAX_PASTE_CHARS + 100)
+    try:
+        html, paths, secs = app.run_screen(big, "escherichia_coli",
+                                           progress=lambda *a, **k: None)
+        assert paths is None
+        assert "too large" in html, html[:200]
+    finally:
+        del big
+    # a valid bytes FASTA paste now screens like the same text paste
+    if not os.path.exists("assets/demo_pmcr1.fasta"):
+        print("  (demo plasmid missing; skipping decode half)")
+        return
+    raw = open("assets/demo_pmcr1.fasta", "rb").read()
+    html_b, paths_b, secs_b = app.run_screen(raw, "escherichia_coli",
+                                             source_name="smoke-bytes",
+                                             progress=lambda *a, **k: None)
+    assert html_b and "ps-wrap" in html_b, html_b[:200]
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

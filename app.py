@@ -1066,6 +1066,25 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
     # multi-GB paste through the paste box or the gradio API was parsed in full
     # -- and read_fasta holds several copies of the text at once (raw, split
     # lines, joined chunks, cleaned copy) -- which can OOM the whole Space.
+    # flaw 628: the paste cap guarded only isinstance(fasta_text, str). A
+    # bytes paste (a gradio API caller can pass bytes) skipped the cap
+    # entirely, so read_fasta parsed it in full - the exact multi-hundred-MB
+    # OOM vector the cap exists to stop - and read_fasta's non-str branch
+    # then str()-ed the bytes into their repr ("b'>plasmid_1\\nATG...'"),
+    # so even an honest, valid bytes FASTA screened as garbage: the b'
+    # prefix glued before the first header read as orphan bp and every
+    # newline arrived escaped, which left zero contigs - a real sequence
+    # silently discarded. A bytes paste now pays the same cap on its byte
+    # length and is decoded to real text before the read.
+    if isinstance(fasta_text, (bytes, bytearray)):
+        if len(fasta_text) > MAX_PASTE_CHARS:
+            return _error_card(
+                f"That paste is {len(fasta_text)/1e6:,.0f} MB of text. PathoShield screens "
+                "genomes and plasmids, so sequence text is capped at "
+                f"{MAX_PASTE_CHARS//1_000_000} MB. If this is a whole-genome shotgun run, "
+                "screen one assembly at a time.",
+                title="The pasted sequence is too large")
+        fasta_text = fasta_text.decode("utf-8", errors="replace")
     if isinstance(fasta_text, str) and len(fasta_text) > MAX_PASTE_CHARS:
         return _error_card(
             f"That paste is {len(fasta_text)/1e6:,.0f} MB of text. PathoShield screens "
