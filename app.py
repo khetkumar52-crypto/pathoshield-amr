@@ -1724,7 +1724,10 @@ def render_results(r):
                          f'because of <b>{_esc(", ".join(_badge_text(g) for g in (c.get("genes", []) or [])))}</b> '
                          f'({_esc(_badge_text(c.get("drug_class", "")) or "unknown class")}).')
     for m in muts[:6]:
-        ph = m.get("phenotype", "") or "drug"
+        # flaw 614: the plain-language phenotype reads as a VALUE not a shape
+        # (the same law every other page cell follows): a bytes phenotype
+        # decodes, a container joins its items, never ['x'] or b'x' in prose
+        ph = _badge_text(m.get("phenotype", "")) or "drug"
         plain.append(f'- A point mutation <b>{_esc(_badge_text(m.get("gene", "?")))} {_esc(_badge_text(m.get("change", "")))}</b> is linked to '
                      f'{_esc(ph)} resistance in the literature.')
     if len(muts) > 6:

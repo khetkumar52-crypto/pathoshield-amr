@@ -1769,6 +1769,24 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_plain_language_phenotype_reads_value_not_shape():
+    """flaw 614: the plain-language point-mutation bullet reads its phenotype
+    as a VALUE not a shape (badge law): a bytes phenotype decodes, a
+    container joins its items, a None falls back to "drug", so no repr junk
+    lands in the prose a non-expert reads."""
+    rep = {"detected": [{"allele": "k12", "identity_pct": 97.5,
+                         "drug_class": "beta-lactam", "contig": "chr1"}],
+           "mutations": [{"gene": "gyrA", "change": "S83L", "phenotype": ["carbapenem"]},
+                         {"gene": "gyrB", "change": "D87N", "phenotype": b"bytes-pheno"},
+                         {"gene": "gyrC", "change": "A1T", "phenotype": None}]}
+    html = app.render_results(rep)
+    for junk in ("b'", 'b"', "['", "{'", ">None<", "&#x27;carbapenem"):
+        assert junk not in html, junk
+    assert "is linked to carbapenem resistance" in html
+    assert "is linked to bytes-pheno resistance" in html
+    assert "is linked to drug resistance" in html
+
+
 def test_html_loc_and_byclass_read_value_not_shape():
     """flaw 613: fmt_loc reads the contig name and strand as VALUES not
     shapes, and the by-class chips, their color key and the plain-language

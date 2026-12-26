@@ -1404,3 +1404,10 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: fmt_loc now reads contig and strand through _badge_text (container or empty reads "?"), and the chips, their color key and the plain bullet read drug_class through _badge_text.
 - verified (post-fix probe): all-bytes detected row + by_class row - junk list NONE under the escaped-quote regex; "chr1:? (+)", ">beta-lactam</span>", "(beta-lactam).".
 - tests: test_html_loc_and_byclass_read_value_not_shape added. Exports 98/98 PASS (was 97), engine 254/254 ALL PASS.
+
+## flaw 614 [PLAIN-LANGUAGE MUTATION PHENOTYPE READS VALUE NOT SHAPE]
+- found (live probe of render_results): the plain-language point-mutation bullet read its phenotype raw (ph = m.get("phenotype", "") or "drug"), so a list phenotype printed [&#x27;carbapenem&#x27;] and a bytes phenotype printed b&#x27;bytes-pheno&#x27; in the prose a non-expert reads. The gene/change beside it already read the badge law; the phenotype was the survivor.
+- fix: ph reads _badge_text(m.get("phenotype", "")) or "drug" (bytes decode, containers join their items, None falls to "drug").
+- verified (post-fix probe): three mutation rows (list, bytes, None) - junk list NONE; "is linked to carbapenem resistance", "is linked to bytes-pheno resistance", "is linked to drug resistance".
+- tests: test_plain_language_phenotype_reads_value_not_shape added. Exports 99/99 PASS (was 98), engine 254/254 ALL PASS.
+- checked-clean this block: the JSON report export path already carries the flaw 597 bytes law (json round-trip clean, no repr junk), so the JSON candidate was dead on arrival.
