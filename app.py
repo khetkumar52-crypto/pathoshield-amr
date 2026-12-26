@@ -1650,7 +1650,23 @@ def _drug_chips(phenotype):
         # the 576 test's dict pin covered only a single-item dict with no
         # comma. Now every collection reads one chip per item (iterating a
         # dict yields its keys, a set its elements).
-        phenotype = ", ".join(str(x) for x in phenotype if x)
+        # flaw 637: an ITEM that is itself a container is no drug name: str([1, 2])
+        # is "[1, 2]" and str({b"a": 1}) is "{'a': 1}", and the comma-splitting below
+        # then cut the bracket and quote text into fragments that rendered as visible
+        # chip labels ("[1", "2]", "b'a'"), the shape-leak the 576/590 laws closed
+        # for the whole cell but left open per item. A nested container and a bool
+        # read as no chip at all (the _pmid_links container law; a bool is not a
+        # drug name either, the flaw 564 law), a bytes item decodes, and a real
+        # string or number keeps the 576/590 text read.
+        def _chip_text(x):
+            if isinstance(x, str):
+                return x
+            if isinstance(x, (bytes, bytearray)):
+                return x.decode("utf-8", "replace")
+            if isinstance(x, bool) or isinstance(x, (list, tuple, dict, set, frozenset)):
+                return ""
+            return str(x) if x else ""
+        phenotype = ", ".join(t for t in (_chip_text(x) for x in phenotype) if t)
     elif not isinstance(phenotype, str):
         phenotype = str(phenotype) if phenotype else ""
     return "".join(f'<span class="ps-drug">{_esc(d.strip())}</span>'

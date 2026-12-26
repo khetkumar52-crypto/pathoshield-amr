@@ -5107,9 +5107,11 @@ def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
     to dicts, sets and frozensets (one chip per item, a dict yields
     its keys)."""
     import app
+    # flaw 637: a nested container ITEM no longer reads as its str() text
+    # (a "{'b': 1}" chip was bracket-and-quote junk in a visible clinical
+    # label); it reads as no chip at all
     assert app._drug_chips(["a", {"b": 1}]) == (
-        '<span class="ps-drug">a</span>'
-        '<span class="ps-drug">{&#x27;b&#x27;: 1}</span>')
+        '<span class="ps-drug">a</span>')
     assert app._drug_chips(["Ampicillin", "Ciprofloxacin"]) == (
         '<span class="ps-drug">Ampicillin</span>'
         '<span class="ps-drug">Ciprofloxacin</span>')
@@ -5126,9 +5128,10 @@ def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
         '<span class="ps-drug">Ciprofloxacin</span>')
     # a nested dict ITEM still reads as its text (the 576 pin above), only the
     # list/dict/set/frozenset container itself now joins per item
+    # flaw 637: the nested dict item drops out entirely; None and 5 behave
+    # as the 576 law left them
     assert app._drug_chips(["Ampicillin", {"Ciprofloxacin": 1}, None, 5]) == (
         '<span class="ps-drug">Ampicillin</span>'
-        '<span class="ps-drug">{&#x27;Ciprofloxacin&#x27;: 1}</span>'
         '<span class="ps-drug">5</span>')
     assert app._drug_chips({"Ampicillin", "Ciprofloxacin"}) in (
         '<span class="ps-drug">Ampicillin</span>'

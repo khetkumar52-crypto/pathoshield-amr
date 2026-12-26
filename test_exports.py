@@ -81,6 +81,23 @@ def test_drug_chips_empty():
     assert app._drug_chips(None) == ""
     assert "ps-drug" in app._drug_chips("ciprofloxacin, levofloxacin")
 
+def test_drug_chips_nested_container_items_never_leak_shapes():
+    """flaw 637: an item that is itself a container is no drug name: str([1, 2])
+    is "[1, 2]" and str({b"a": 1}) is "{'a': 1}", and the comma-splitting below
+    cut the bracket and quote text into fragments that rendered as visible chip
+    labels ("[1", "2]", "b'a'"). A nested container and a bool read as no chip at
+    all; a bytes item decodes; a real string or number keeps its text."""
+    assert app._drug_chips([[1, 2], [3]]) == ""
+    assert app._drug_chips({b"ampicillin": 1}) == (
+        '<span class="ps-drug">ampicillin</span>')
+    assert app._drug_chips([b"ampicillin"]) == (
+        '<span class="ps-drug">ampicillin</span>')
+    assert app._drug_chips([True]) == ""
+    html = app._drug_chips(["ampicillin", (1, 2)])
+    assert "ps-drug" in html and "ampicillin" in html and "(" not in html
+    assert "b&#x27;a&#x27;" not in app._drug_chips({b"ampicillin": 1})
+    assert app._drug_chips("ciprofloxacin, levofloxacin").count("ps-drug") == 2
+
 def test_bar_clamps():
     html = app._bar(150, "#f00")
     assert "100.0%" in html
