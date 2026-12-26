@@ -5757,5 +5757,58 @@ def _run_engine_tests():
     print('ALL PASS')
 
 
+
+def test_point_scan_tolerates_corrupt_pf_bookkeeping():
+    """flaw 624: the pf_* stats attributes carry the scan's own bookkeeping
+    (species requested, tables missing, rows skipped, gene counts). A
+    reference whose bookkeeping lost its shape (None, a string, a number
+    where a list/dict/int belongs: a damaged cache or hand-rebuilt
+    reference) crashed the point scan in four different ways - a TypeError
+    iterating pf_species_requested, .values() on a non-dict pf_gene_counts,
+    += on a non-number pf_rows_skipped. The shape law reads a shape the
+    bookkeeping no longer carries as empty/zero: the scan runs, the mapped
+    wild-type gene still reports, zero rows vote, the zeroed point stats
+    build themselves."""
+    import pathoshield_engine as pe
+    import random
+    random.seed(431)
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
+    p195 = 194 * 3
+    wt = wt[:p195] + 'CAT' + wt[p195 + 3:]
+    genome = wt[:p195] + 'AAT' + wt[p195 + 3:]
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp8')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\nAA\tH\t195\t#rpoB_1_LR027516.1\tN\tRifampicin\tres\t1\tx\t\n')
+        rdb = pe.ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp8'])
+        gi = pe.GenomeIndex([('g1', genome)])
+        muts0, mapped0, _ = pe.detect_point_mutations(gi, rdb)
+        assert mapped0 and muts0, "the intact fixture must detect its variant"
+        for attr in ("pf_species_requested", "pf_tables_missing",
+                     "pf_gene_counts", "pf_rows_skipped"):
+            for bad in (None, 'x', 5, [], 0.5):
+                setattr(rdb, attr, bad)
+                muts, mapped, stats = pe.detect_point_mutations(gi, rdb)
+                assert isinstance(muts, list), (
+                    "the scan must complete with a list, got %r"
+                    % (type(muts).__name__,))
+                assert muts == muts0, (
+                    "bookkeeping corruption must not change the biology, got %r"
+                    % (muts,))
+                assert mapped, (
+                    "the mapped wild-type gene must still report, got %r"
+                    % (mapped,))
+
+
 if __name__ == '__main__':
     _run_engine_tests()

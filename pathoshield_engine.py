@@ -2845,6 +2845,24 @@ def detect_point_mutations(genome_index, refdb):
     mut_view = (refdb.mutation_tables
                 if isinstance(getattr(refdb, "mutation_tables", None), dict)
                 else {})
+    # flaw 624: the pf_* stats attributes carry the scan's own bookkeeping
+    # (species requested, tables missing, rows skipped, gene counts). A
+    # reference whose bookkeeping lost its shape (None, a string, a number
+    # where a list/dict/int belongs: a damaged cache or hand-rebuilt
+    # reference) crashed the point scan in four different ways - a TypeError
+    # iterating pf_species_requested, .values() on a non-dict pf_gene_counts,
+    # += on a non-number pf_rows_skipped. The shape law reads a shape the
+    # bookkeeping no longer carries as empty/zero: the scan runs and the
+    # zeroed point stats build themselves.
+    for _attr, _shape in (("pf_species_requested", list),
+                          ("pf_tables_missing", list),
+                          ("pf_rows_skipped", int),
+                          ("pf_gene_counts", dict)):
+        # repair only a reference that still carries the attribute: the flaw
+        # 536 law leaves an object that is not a ReferenceDB untouched (it
+        # screens nothing below), and a str accepts no attribute writes
+        if hasattr(refdb, _attr) and not isinstance(getattr(refdb, _attr), _shape):
+            setattr(refdb, _attr, _shape())
     for sp, wts in _species_view.items():
         if not isinstance(wts, dict):
             continue

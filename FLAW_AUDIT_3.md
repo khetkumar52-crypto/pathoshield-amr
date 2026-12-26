@@ -1485,3 +1485,19 @@ tripwire - any test_* function discovery did not run means a test was defined
 after the runner executes, and that fails the suite LOUDLY with the skipped
 names (exit 1), never silently. The call line stays the last line of the file.
 Suite count 262 -> 263, all green.
+
+## flaw 624 [W]
+The scan's own bookkeeping crashed the point scan when it lost its shape: a
+reference whose pf_species_requested was not a list died with a TypeError
+iterating it, pf_gene_counts that is not a dict died on .values() in the
+summary build, and a non-number pf_rows_skipped died on +=. Four attrs, four
+crash shapes, all in a reference that loaded fine (a damaged cache or
+hand-rebuilt reference). Patch: at the scan entry the four attrs are read
+under the shape law, but repair only touches a reference that still carries
+each attribute (the flaw 536 law leaves an object that is not a ReferenceDB
+untouched, and a str accepts no attribute writes; the first repair draft
+broke the flaw 536 screen test and was scoped the same session). Regression
+test `test_point_scan_tolerates_corrupt_pf_bookkeeping` corrupts all four
+attrs with None/'x'/5/[]/0.5 on the real rpoB H195N fixture and asserts the
+corruption changes NOTHING about the biology: the same H195N row fires,
+mapped genes still report. Engine suite 264 ALL PASS; exports 103 PASS.
