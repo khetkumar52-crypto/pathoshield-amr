@@ -1769,6 +1769,28 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_mutation_table_numbers_read_value_not_shape():
+    """flaw 612: render_results' point-mutations table reads identity,
+    coverage and the location coordinates as VALUES not shapes, same law as
+    the CSV's _cell_num (flaw 611): a bytes-wrapped number decodes, a
+    container or None names no number and reads "?", so no repr junk lands
+    in the visible id/cov/loc cells."""
+    rep = {"mutations": [{"gene": "gyrA", "change": "S83L",
+                          "identity_pct": b"99.9", "coverage_pct": ["100.0"],
+                          "start": b"100", "end": b"130"}]}
+    html = app.render_results(rep)
+    for junk in ("b'", 'b"', "['", "{'", ">None<", "&#x27;100.0"):
+        assert junk not in html, junk
+    assert "mapped 99.9% id, ?% cov" in html
+    assert "100-130" in html
+    rep2 = {"mutations": [{"gene": "gyrA", "change": "S83L",
+                           "identity_pct": None, "coverage_pct": 100.0,
+                           "start": None, "end": 130}]}
+    html2 = app.render_results(rep2)
+    assert "mapped ?% id, 100.0% cov" in html2
+    assert "?-130" in html2
+
+
 def test_csv_number_cells_read_value_not_shape():
     """flaw 611: the CSV's number cells (identity, coverage, coordinates,
     codon bounds) and the mutation row's gene_ref read their VALUE, never

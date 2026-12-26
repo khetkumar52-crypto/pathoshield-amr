@@ -1392,3 +1392,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: a _cell_num law in _write_csv: None reads empty, bytes decode, containers name no number and read empty, real numbers and strings pass through; the shared group row and the mutation row read every number cell through it, and the mutation row's gene_ref (a text field) joins the flaw 605 badge law.
 - verified (post-fix probe): all four group rows + the mutation row probe with bytes/container/None numerics - junk list NONE.
 - tests: test_csv_number_cells_read_value_not_shape added. Exports 96/96 PASS (was 95), engine 254/254 ALL PASS.
+
+## flaw 612 [HTML MUTATION TABLE NUMBERS READ VALUE NOT SHAPE]
+- found (live probe of render_results): the point-mutations table read identity/coverage through str() raw and the location start/end through str() raw, so a bytes identity printed b'99.9' (HTML-escaped b&#x27;99.9&#x27;), a container coverage printed ['100.0'] (escaped [&#x27;100.0&#x27;]) and bytes coordinates printed b'100'/b'130'. A first junk scan missed the bytes case because HTML escaping turns the quote into &#x27;; the second scan (b&#x27; regex) is the honest one.
+- fix: a _mut_num law in render_results (same law as the CSV's _cell_num, flaw 611): None reads "?", bytes decode, containers name no number and read "?", real values pass through; the id/cov cell and the location start/end read through it.
+- verified (post-fix probe): bytes/container/None numerics in the mutations row - junk list NONE under the escaped-quote regex; "mapped 99.9% id, ?% cov", "100-130".
+- tests: test_mutation_table_numbers_read_value_not_shape added. Exports 97/97 PASS (was 96), engine 254/254 ALL PASS.

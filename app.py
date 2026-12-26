@@ -1584,6 +1584,18 @@ def render_results(r):
     def _html_rows(group):
         return [h for h in (group if isinstance(group, (list, tuple)) else [])
                 if isinstance(h, dict)]
+    # flaw 612: the point-mutations table reads its numbers as VALUES not
+    # shapes, same law as the CSV's _cell_num (flaw 611): a bytes-wrapped
+    # number decodes, a container or a None names no number and reads "?",
+    # so no repr junk can land in the visible id/cov/loc cells
+    def _mut_num(v):
+        if v is None:
+            return "?"
+        if isinstance(v, (bytes, bytearray)):
+            v = v.decode("utf-8", "replace")
+        if isinstance(v, (list, tuple, dict, set, frozenset)):
+            return "?"
+        return str(v)
     crit = _html_rows(r.get("critical", []))
     det = _html_rows(r.get("detected", []))
     part = _html_rows(r.get("partial", []))
@@ -1839,8 +1851,8 @@ def render_results(r):
             mrows.append("<tr>"
                          f'<td>{mbadge}<span class="ps-gene">{_esc(_badge_text(m.get("gene", "?")))}</span>'
                          f'<br><span class="ps-note">{_esc(_badge_text(m.get("species_ref", "")))}'
-                         f' &middot; mapped {_esc(str(m.get("identity_pct")) if m.get("identity_pct") is not None else "?")}% id, '
-                         f'{_esc(str(m.get("coverage_pct")) if m.get("coverage_pct") is not None else "?")}% cov</span></td>'
+                         f' &middot; mapped {_esc(_mut_num(m.get("identity_pct")))}% id, '
+                         f'{_esc(_mut_num(m.get("coverage_pct")))}% cov</span></td>'
                          f'<td><span class="ps-allele">{_esc(_badge_text(m.get("change", "")))}</span></td>'
                          f'<td><span class="ps-chip" style="background:{_class_color(_badge_text(m.get("drug_class", "")))}">'
                          f'{_esc(_badge_text(m.get("drug_class", "")) or "?")}</span></td>'
@@ -1849,8 +1861,8 @@ def render_results(r):
                          f'<td class="ps-note" title="{_esc(_badge_text(m.get("notes", "")))}">'
                          f'{_esc(_shorten(_badge_text(m.get("notes", "")))) or "&ndash;"}</td>'
                          f'<td><span class="ps-loc">{_esc(_badge_text(m.get("contig", "")))}:'
-                         f'{_esc(str(m.get("start") if m.get("start") is not None else "?"))}-'
-                         f'{_esc(str(m.get("end") if m.get("end") is not None else "?"))}</span></td></tr>')
+                         f'{_esc(_mut_num(m.get("start")))}-'
+                         f'{_esc(_mut_num(m.get("end")))}</span></td></tr>')
         mut_tbl = ('<div class="ps-scroll"><table class="ps">'
                    '<tr><th scope="col">Gene (species table)</th><th scope="col">Mutation</th><th scope="col">Drug class</th>'
                    '<th scope="col">Phenotype</th><th scope="col">Evidence</th><th scope="col">Notes</th>'
