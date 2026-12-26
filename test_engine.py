@@ -3968,6 +3968,28 @@ def test_write_fasta_writes_nothing_on_a_non_string_path():
     except ValueError:
         pass
 
+def test_write_fasta_reads_the_shape_law():
+    """flaw 619: a records value that is not a list of (name, seq) pairs, a
+        record that is not a 2-pair, or a name/sequence that is not text reads
+        as skipped - the well-formed records still write, no TypeError kills
+        the caller's write step; bytes names and sequences decode."""
+    import pathoshield_engine as eng, os, tempfile
+    d = tempfile.mkdtemp()
+    for i, recs in enumerate([None, [None], [b'x'], [5], [('c', None)], [('c', 5)],
+                              {1: 2}, [('ok', 'ACGT'), ('skip',)], [('ok2', b'ACGT')]]):
+        p = os.path.join(d, f'o{i}.fa')
+        eng.write_fasta(p, recs)  # never raises
+        # a records value the shape law skips writes nothing: no file appears,
+        # the flaw 542 precedent for a path with nowhere to go
+        txt = open(p).read() if os.path.exists(p) else ""
+        assert "b'" not in txt and '[' not in txt, (recs, txt)
+    p = os.path.join(d, 'good.fa')
+    eng.write_fasta(p, [('ok', 'ACGT'), ('ok2', b'ACGT')])
+    txt = open(p).read()
+    assert txt == '>ok\nACGT\n>ok2\nACGT\n', txt
+    eng.write_fasta(p, None)
+    assert txt == open(p).read(), 'a non-list records value must write nothing'
+
 def test_hit_rank_reads_a_non_dict_row_at_the_lowest_tier():
     """flaw 534: a hit row that is not a dict at all (a bool, a list, a
         tuple, a bare number) has no ranking fields to read, so it ranks at

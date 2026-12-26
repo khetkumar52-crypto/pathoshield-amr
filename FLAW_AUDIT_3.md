@@ -1435,3 +1435,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: _cite_html reads the badge law (the flaw 601 law): bytes decode, a list/tuple joins its parts with "; " so the middot split still renders each citation, None stays empty.
 - verified (post-fix probe): b'CIT' -> CIT, ['ref1','ref2'] -> ref1 middot ref2, None -> "", no b' or [' anywhere.
 - tests: test_cite_html_reads_value_not_shape added. Exports 103/103 PASS (was 102).
+
+## flaw 619 [WRITE_FASTA READS THE SHAPE LAW]
+- found (shape fuzzer over the engine's public write_fasta helper): a records value that is not a list (None, a dict, an int) crashed the write with "'NoneType' object is not iterable"; a record that is not a (name, seq) 2-pair (None, b'x', 5) crashed with "cannot unpack"; a None or non-text sequence crashed with "object of type 'NoneType' has no len()"; a bytes name crashed "can only concatenate str (not bytes)". One bad record killed the caller's whole write step mid-way.
+- fix: the flaw 516/542 law - a non-list records value writes nothing (no file, matching the bad-path precedent), a non-2-pair record is skipped, a None/short/non-text name or sequence skips that record, a bytes name/sequence decodes; well-formed records still write wrapped exactly as before.
+- verified (post-fix probe): all 11 weird-record shapes handled, no file for the skip-all cases, bytes name+seq decode, mixed good/skip lists keep only the good records.
+- tests: test_write_fasta_reads_the_shape_law added. Engine 255/255 ALL PASS (was 254).

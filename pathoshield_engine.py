@@ -518,8 +518,24 @@ def write_fasta(path, records, width=70):
     # path still raises to the caller
     if not isinstance(path, str) or not path:
         return
+    # flaw 619: a records value in a non-list shape, a record that is not a
+    # (name, seq) pair, or a name/sequence that is not text reads as skipped
+    # (the flaw 516 law for containers, flaw 542's for values): the file is
+    # written with the records that ARE well-formed instead of a TypeError
+    # killing the caller's whole write step mid-way
+    if isinstance(records, (str, bytes, bytearray, dict)) or not hasattr(records, "__iter__"):
+        return
     with open(path, "w", encoding="utf-8") as fh:
-        for name, seq in records:
+        for record in records:
+            if not isinstance(record, (list, tuple)) or len(record) != 2:
+                continue
+            name, seq = record
+            if isinstance(name, (bytes, bytearray)):
+                name = name.decode("utf-8", "replace")
+            if isinstance(seq, (bytes, bytearray)):
+                seq = seq.decode("utf-8", "replace")
+            if not isinstance(name, str) or not isinstance(seq, str) or not seq:
+                continue
             fh.write(">" + name + "\n")
             for i in range(0, len(seq), width):
                 fh.write(seq[i:i + width] + "\n")
