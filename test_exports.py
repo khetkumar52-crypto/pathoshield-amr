@@ -2208,6 +2208,50 @@ def test_fmt_loc_happy_path_still_formats_commas_and_strand():
     assert got == "chr1:1,000-2,000 (+)", got
 
 
+def test_csv_pmids_list_entries_read_as_values_not_repr():
+    """flaw 635: flaw 616's law, one level deeper. The container was
+    un-braced but its ENTRIES still read as str(), so a pmids field carried
+    as a list exported the bytes entry's repr "b'12345678'", the text
+    "None" for a None entry, and "[1]" for a nested container into the
+    machine-readable Evidence column. Every entry reads through the badge
+    law (the value, never the shape); an entry whose badge read is empty
+    (None names no PMID) drops out, matching the HTML lane."""
+    assert app._csv_pmids([b"12345678", "87654321"]) == "12345678; 87654321"
+    assert "None" not in app._csv_pmids([1, None, 2])
+    assert app._csv_pmids([1, None, 2]) == "1; 2"
+    assert "[1]" not in app._csv_pmids([[1], 2])
+    assert app._csv_pmids([[1], 2]) == "1; 2"
+    assert app._csv_pmids(["87654321", "12345678"]) == "87654321; 12345678"  # list order keeps
+
+
+def test_csv_pmids_container_entries_read_as_values_not_repr():
+    """flaw 635: the dict/set branches had the same entry-level str() read,
+    so a dict keyed by bytes exported its keys' repr. Keys read through the
+    badge law too, sorted by text like before."""
+    assert app._csv_pmids({b"ab": 1}) == "ab"
+    assert "b'" not in app._csv_pmids({b"ab": 1})
+    assert app._csv_pmids({"p1": "12345678"}) == "p1"   # a dict yields its keys (prior law)
+    assert app._csv_pmids({"12345678", "87654321"}) == "12345678; 87654321"
+
+
+def test_csv_pmids_csv_row_carries_decoded_evidence_not_repr():
+    """flaw 635: end to end, the CSV Evidence cell for a row whose pmids is
+    a list of bytes writes the decoded PMIDs, never the b'...' repr."""
+    import tempfile, os
+    report = {"detected": [{"gene": "blaKPC", "allele": "KPC-3",
+                            "identity_pct": 99.0, "coverage_pct": 100.0,
+                            "pmids": [b"12345678"], "contig": "chr1",
+                            "start": 100, "end": 250}],
+              "partial": [], "low_confidence": [], "mutations": []}
+    meta = {"source": "test", "generated_human": "now"}
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, "out.csv")
+    app._write_csv(report, meta, p)
+    text = open(p, encoding="utf-8-sig").read()
+    assert "b'12345678'" not in text, text
+    assert "12345678" in text, text
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

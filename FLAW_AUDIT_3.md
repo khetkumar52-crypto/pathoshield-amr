@@ -1707,3 +1707,11 @@ permission asks, milestone-only).**
 
 **Tests:** `test_fmt_loc_impossible_span_reads_no_locus` (negative, zero, reversed, bool, nan, inf, and the shape-law controls), `test_fmt_loc_valid_span_still_formats_and_html_lane_carries_it` (happy path with commas and strand; a reversed row never prints `chr1:500-100` on the page, an in-range row still prints `chr1:100-250`); prior `test_fmt_loc_reads_a_bool_coordinate_as_no_locus` and `test_fmt_loc_string_coords` hold unchanged. Engine suite 270/270 ALL PASS, exports 113/110 -> 113 EXPORTS PASS.
 
+## flaw 635 (Sat Dec 26 11:25 PM PKT, seg 52) - a pmids CONTAINER's ENTRIES read as their Python shape (str()) in the CSV Evidence column
+
+- **Where:** `app.py` `_csv_pmids` (the list/tuple and dict/set/frozenset branches).
+- **What:** flaw 616 un-braced the pmids CONTAINER (never `"{87654321}"` or `"{'p1': ...}"` in the machine-readable Evidence column), but its ENTRIES still read as their Python shape via `str()`: a pmids field carried as a **list** exported the bytes entry's repr `"b'12345678'"`, exported the text `"None"` for a None entry (the CSV cell names a PMID that does not exist), and a nested container exported `"[1]"`. The dict/set branches had the same entry-level read: a dict keyed by bytes exported its keys' repr. Exactly the junk flaw 616's own law was written to prevent, sitting one level inside the container it guarded.
+- **Why it hurts:** the Evidence column is the row's machine-readable citation; a `b'...'` repr or a `None` text is shape noise no reference tool resolves, and the CSV disagreed with the HTML lane, which already reads entries as values and skips the ones it cannot use.
+- **Fix:** every entry reads through the badge law (flaw 601's chain: the value, never the shape), and an entry whose badge read is empty (None names no PMID) drops out, matching the HTML lane. List order stays meaningful; unordered containers still sort by text.
+- **Tests:** `test_csv_pmids_list_entries_read_as_values_not_repr`, `test_csv_pmids_container_entries_read_as_values_not_repr`, `test_csv_pmids_csv_row_carries_decoded_evidence_not_repr` (end-to-end: the real CSV row carries the decoded PMID, never the repr). Existing flaw-596 container law still green.
+- **Status:** engine suite 270/270 ALL PASS; exports 113 -> **116**/116 EXPORTS PASS.

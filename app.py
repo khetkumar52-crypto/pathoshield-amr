@@ -632,10 +632,20 @@ def _csv_pmids(pmids):
     # it, never the b'...' repr in the machine-readable Evidence column
     if isinstance(pmids, (bytes, bytearray)):
         pmids = pmids.decode("utf-8", "replace")
+    # flaw 635: flaw 616's own law, one level deeper. The CONTAINER was
+    # un-braced, but its ENTRIES still read as their Python shape (str()):
+    # a pmids field carried as a list exported the bytes entry's repr
+    # "b'12345678'" and the text "None" for a None entry into the
+    # machine-readable Evidence column, and a nested container exported
+    # "[1]" - the exact junk flaw 616 was written to prevent, sitting one
+    # level inside the container. Every entry reads through the badge law
+    # (the value, never the shape, flaw 601's chain), and an entry whose
+    # badge read is empty (None names no PMID) drops out, matching the
+    # HTML lane which already skips entries it cannot use.
     if isinstance(pmids, (list, tuple)):
-        return "; ".join(str(p_) for p_ in pmids)
+        return "; ".join(t for t in (_badge_text(p_) for p_ in pmids) if t)
     if isinstance(pmids, (dict, set, frozenset)):
-        return "; ".join(str(x) for x in sorted(pmids, key=str))
+        return "; ".join(t for t in (_badge_text(k) for k in sorted(pmids, key=str)) if t)
     return str(pmids or "")
 
 def _finite_report(obj):
