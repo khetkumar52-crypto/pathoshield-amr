@@ -666,6 +666,17 @@ def _write_csv(report, meta, path):
         # as empty/skipped, never invented data
         def _rows(group):
             return group if isinstance(group, (list, tuple)) else []
+        # flaw 611: a CSV number cell reads its VALUE, never its shape: a
+        # bytes-wrapped number decodes, a container names no number and reads
+        # empty, so no repr junk lands in the machine-readable columns
+        def _cell_num(v):
+            if v is None:
+                return ""
+            if isinstance(v, (bytes, bytearray)):
+                return v.decode("utf-8", "replace")
+            if isinstance(v, (list, tuple, dict, set, frozenset)):
+                return ""
+            return v
         for call, group in (("detected", report.get("detected", [])),
                             ("partial", report.get("partial", [])),
                             # the TXT summary points readers at the CSV for the
@@ -675,10 +686,10 @@ def _write_csv(report, meta, path):
                 if not isinstance(h, dict):
                     continue
                 row = [call, _badge_text(h.get("gene", "")), _badge_text(h.get("allele", "")), _badge_text(h.get("accession", "")),
-                       h.get("identity_pct", ""), h.get("coverage_pct", ""),
+                       _cell_num(h.get("identity_pct", "")), _cell_num(h.get("coverage_pct", "")),
                        _badge_text(h.get("drug_class", "")),
                        _badge_text(h.get("phenotype", "")), _badge_text(h.get("mechanism", "")), _csv_pmids(h.get("pmids", "")),
-                       _badge_text(h.get("contig", "")), h.get("start", ""), h.get("end", ""), "", "", _badge_text(h.get("strand", "")), "",
+                       _badge_text(h.get("contig", "")), _cell_num(h.get("start", "")), _cell_num(h.get("end", "")), "", "", _badge_text(h.get("strand", "")), "",
                        _badge_text(h.get("notes", "")),
                        _crit_flag(h) if call in ("detected", "partial") else ""]
                 w.writerow(guarded(row))
@@ -689,11 +700,11 @@ def _write_csv(report, meta, path):
             # shapes, same law as the detected row above (flaw 604); identity/
             # coverage/coordinates keep their number laws.
             row = ["point_mutation", _badge_text(m.get("gene", "")), _badge_text(m.get("change", "")),
-                   m.get("gene_ref", ""), m.get("identity_pct", ""),
-                   m.get("coverage_pct", ""), _badge_text(m.get("drug_class", "")),
+                   _badge_text(m.get("gene_ref", "")), _cell_num(m.get("identity_pct", "")),
+                   _cell_num(m.get("coverage_pct", "")), _badge_text(m.get("drug_class", "")),
                    _badge_text(m.get("phenotype", "")), _badge_text(m.get("mechanism", "")), _csv_pmids(m.get("pmids", "")),
-                   _badge_text(m.get("contig", "")), m.get("start", ""), m.get("end", ""),
-                   m.get("codon_start", ""), m.get("codon_end", ""),
+                   _badge_text(m.get("contig", "")), _cell_num(m.get("start", "")), _cell_num(m.get("end", "")),
+                   _cell_num(m.get("codon_start", "")), _cell_num(m.get("codon_end", "")),
                    _badge_text(m.get("strand", "")), _badge_text(m.get("species_ref", "")),
                    _badge_text(m.get("notes", "")), _crit_flag(m)]
             w.writerow(guarded(row))

@@ -1769,6 +1769,42 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_csv_number_cells_read_value_not_shape():
+    """flaw 611: the CSV's number cells (identity, coverage, coordinates,
+    codon bounds) and the mutation row's gene_ref read their VALUE, never
+    their shape: a bytes-wrapped number decodes, a container names no number
+    and reads empty, None reads empty, so no repr junk lands in the
+    machine-readable columns of any group row."""
+    rep = {"detected": [{"allele": "k12", "identity_pct": b"97.5",
+                         "coverage_pct": 100.0, "start": b"100", "end": ["130"]}],
+           "partial": [{"allele": b"blaCTX-M-15", "identity_pct": b"88.1",
+                        "coverage_pct": ["55.0"]}],
+           "low_confidence": [{"allele": {"n": "dfrA14"}, "identity_pct": None,
+                               "coverage_pct": b"61.0"}],
+           "mutations": [{"gene": "gyrA", "change": "S83L", "gene_ref": b"gyrA_AF1",
+                          "identity_pct": b"99.9", "coverage_pct": ["100.0"],
+                          "start": b"100", "end": b"130",
+                          "codon_start": ["1"], "codon_end": b"3"}],
+           "by_class": []}
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(rep, {"source": "t", "point_scan_mode": "none"}, p)
+        rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    for r in rows:
+        for cell in r:
+            assert "b'" not in cell and 'b"' not in cell, r
+            assert "[" not in cell and "{" not in cell and cell != "None", r
+    det = [r for r in rows if r and r[0] == "detected"][0]
+    assert det[4] == "97.5" and det[5] == "100.0" and det[11] == "100" and det[12] == ""
+    par = [r for r in rows if r and r[0] == "partial"][0]
+    assert par[4] == "88.1" and par[5] == ""
+    low = [r for r in rows if r and r[0] == "low-confidence"][0]
+    assert low[4] == "" and low[5] == "61.0"
+    mut = [r for r in rows if r and r[0] == "point_mutation"][0]
+    assert mut[3] == "gyrA_AF1" and mut[4] == "99.9" and mut[5] == ""
+    assert mut[11] == "100" and mut[12] == "130" and mut[13] == "" and mut[14] == "3"
+
+
 def test_stat_pill_counts_read_as_numbers_never_repr():
     """flaw 606: the stat pills interpolated their counts and names raw
     (r.get("contigs"), the seconds family, ambiguous_bases_pct, the species

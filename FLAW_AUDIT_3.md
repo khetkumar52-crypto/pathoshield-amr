@@ -1386,3 +1386,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: the _num_pct/_fmt_pct number laws hoisted out of the detected block to function level (the tails can now use them even when no call was detected); _fmt_pct's non-numeric fallback now reads _badge_text instead of str(); the highest-identity allele, both tails' allele/identity/coverage and the by-class fallback all read through _badge_text.
 - verified (post-fix probe): "Highest-identity call: blaOXA-48 at 97.5% identity", "  beta-lactam", "  blaCTX-M-15 (88.1% id, 55.0% cov)" - junk list NONE.
 - tests: test_txt_tails_read_value_not_shape added; a dict allele reads its keys per the flaw 601 law. Exports 95/95 PASS (was 94), engine 254/254 ALL PASS.
+
+## flaw 611 [CSV NUMBER CELLS READ VALUE NOT SHAPE]
+- found (live probe): _write_csv's shared detected/partial/low-confidence row and the point_mutation row read identity_pct, coverage_pct, start, end, codon_start, codon_end and gene_ref raw, so a bytes-wrapped number printed b'88.1' / b'97.5' / b'100' / b'130' / b'3' / b'gyrA_AF1', a container printed ['55.0'] / ['130'] / ['1'] / ['100.0'] and a None printed 'None' into the machine-readable columns. The flaw 604/605/606 value-not-shape laws never reached the CSV number cells.
+- fix: a _cell_num law in _write_csv: None reads empty, bytes decode, containers name no number and read empty, real numbers and strings pass through; the shared group row and the mutation row read every number cell through it, and the mutation row's gene_ref (a text field) joins the flaw 605 badge law.
+- verified (post-fix probe): all four group rows + the mutation row probe with bytes/container/None numerics - junk list NONE.
+- tests: test_csv_number_cells_read_value_not_shape added. Exports 96/96 PASS (was 95), engine 254/254 ALL PASS.
