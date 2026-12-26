@@ -1704,27 +1704,6 @@ def test_table_gene_cells_read_value_not_shape():
     assert not any("b'" in cell or "['" in cell for r in rows for cell in r), rows[:3]
 
 
-if __name__ == "__main__":
-    """Run EVERY test_* function defined in this module. The old runner named
-    tests in a hand-maintained tuple placed mid-file: any test added later
-    silently never ran. Discovery here is structural: a test defined in this
-    file runs in this file, and a failing test fails the exit code."""
-    import types
-    ran, failed = [], []
-    for name, obj in list(globals().items()):
-        if name.startswith("test_") and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f"  PASS {name}")
-            except Exception as e:  # surface the failure, never swallow it
-                failed.append((name, e))
-                print(f"  FAIL {name}: {e}")
-    print(f"RAN {len(ran)} export tests")
-    if failed:
-        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
-        raise SystemExit(1)
-    print("EXPORTS PASS")
 
 def test_mutation_cells_read_value_not_shape():
     """flaw 605: app.py's point-mutation surfaces (the HTML mutations table,
@@ -1764,3 +1743,49 @@ def test_mutation_cells_read_value_not_shape():
     assert mutrow and mutrow[0][1] == "gyrA" and mutrow[0][2] == "S83L"
     assert mutrow[0][6] == "Quinolone"
 
+
+def test_stat_pill_counts_read_as_numbers_never_repr():
+    """flaw 606: the stat pills interpolated their counts and names raw
+    (r.get("contigs"), the seconds family, ambiguous_bases_pct, the species
+    table names, the plainspeak by-class drugs), so a hand-built report
+    rendered shape junk into the HTML pill row: a list contigs printed
+    "['5'] contigs", bytes seconds printed "b'1.2's", a None second printed
+    "Nones", a dict ambiguous_pct printed "{'n': 5}%", a list index printed
+    "['1']s", a bytes table name printed "b'klebsiella'", bytes drugs
+    invented fake drug names. The flaw 603 _mach_count law and the flaw 604
+    _badge_text law never reached the pills. Every pill count now reads as a
+    number and every pill name as text."""
+    rep = {**SAMPLE, "detected": [], "partial": [], "critical": [],
+           "low_confidence": [], "mutations": [], "by_class": [],
+           "contigs": ["5"], "seconds_alleles": b"1.2", "seconds_point": None,
+           "seconds_db": "3", "ambiguous_bases_pct": {"n": 5},
+           "seconds_index": ["1"], "genome_bp": 1000,
+           "species_tables": [b"klebsiella"]}
+    html = app.render_results(rep)
+    assert "['5']" not in html and "b'1.2'" not in html and "Nones" not in html
+    assert "{'n': 5}" not in html and "['1']" not in html
+    assert "b'klebsiella'" not in html and "klebsiella" in html
+    assert "contigs" in html and ">0s<" in html and ">3s<" in html
+
+
+if __name__ == "__main__":
+    """Run EVERY test_* function defined in this module. The old runner named
+    tests in a hand-maintained tuple placed mid-file: any test added later
+    silently never ran. Discovery here is structural: a test defined in this
+    file runs in this file, and a failing test fails the exit code."""
+    import types
+    ran, failed = [], []
+    for name, obj in list(globals().items()):
+        if name.startswith("test_") and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f"  PASS {name}")
+            except Exception as e:  # surface the failure, never swallow it
+                failed.append((name, e))
+                print(f"  FAIL {name}: {e}")
+    print(f"RAN {len(ran)} export tests")
+    if failed:
+        print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
+        raise SystemExit(1)
+    print("EXPORTS PASS")

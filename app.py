@@ -1657,24 +1657,28 @@ def render_results(r):
                    'Point-mutation reading is organism-dependent.</p></div>')
 
     # ---- stat pills
+    # flaw 606: every pill count reads as a number (_mach_count, the flaw 603 law)
+    # and every pill name reads as text (_badge_text), never as a shape: a list
+    # contigs printed "['5'] contigs", bytes seconds printed "b'1.2's", a None
+    # second printed "Nones".
     _tables = r.get("species_tables", [])
-    _tables = [_text(t) for t in _tables] if isinstance(_tables, (list, tuple)) else []
+    _tables = [_badge_text(t) for t in _tables] if isinstance(_tables, (list, tuple)) else []
     species_str = ", ".join(_tables[:3]) or "none"
     if len(_tables) > 3:
         species_str += f" +{len(r['species_tables']) - 3} more"
     pills = (f'<div class="ps-pills">'
              f'<span class="ps-pill">Genome <b>{_num_or(r.get("genome_bp"), 0):,} bp</b> &middot; '
-             f'{r.get("contigs", 0)} contig{"s" if r.get("contigs", 0) != 1 else ""}</span>'
+             f'{_mach_count(r.get("contigs"), 0)} contig{"s" if _mach_count(r.get("contigs"), 0) != 1 else ""}</span>'
              f'<span class="ps-pill">Genes <b>{len(det)}</b></span>'
              f'<span class="ps-pill">Classes <b>{n_classes}</b></span>'
              f'<span class="ps-pill">Point mutations <b>{len(muts)}</b></span>'
              f'<span class="ps-pill">Partial hits <b>{len(part)}</b></span>'
              + (f'<span class="ps-pill">Low-confidence <b>{len(low)}</b></span>' if low else "")
-             + f'<span class="ps-pill">Gene scan <b>{r.get("seconds_alleles", 0)}s</b> + point scan '
-             f'<b>{r.get("seconds_point", 0)}s</b> + db load <b>{r.get("seconds_db", 0)}s</b>'
-             + (f' + index <b>{r.get("seconds_index")}s</b>' if r.get("seconds_index") is not None else "")
+             + f'<span class="ps-pill">Gene scan <b>{_mach_count(r.get("seconds_alleles"), 0)}s</b> + point scan '
+             f'<b>{_mach_count(r.get("seconds_point"), 0)}s</b> + db load <b>{_mach_count(r.get("seconds_db"), 0)}s</b>'
+             + (f' + index <b>{_mach_count(r.get("seconds_index"), 0)}s</b>' if r.get("seconds_index") is not None else "")
              + (" (cached)" if r.get("db_cached") else "") + '</span>'
-             f'<span class="ps-pill" title="N plus other IUPAC ambiguity codes (R, Y, K, M, ...)">Ambiguous bases <b>{r.get("ambiguous_bases_pct", 0)}%</b></span>'
+             f'<span class="ps-pill" title="N plus other IUPAC ambiguity codes (R, Y, K, M, ...)">Ambiguous bases <b>{_mach_count(r.get("ambiguous_bases_pct"), 0)}%</b></span>'
              f'<span class="ps-pill" title="{_esc(", ".join(_tables))}">Species tables <b>{_esc(species_str)}</b></span>'
              '</div>')
 
@@ -1686,7 +1690,7 @@ def render_results(r):
         by_class = [c for c in (_bc_raw if isinstance(_bc_raw, (list, tuple)) else [])
                     if isinstance(c, dict)]
         for c in by_class:
-            plain.append(f'- Looks resistant to <b>{_esc(", ".join(_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
+            plain.append(f'- Looks resistant to <b>{_esc(", ".join(_badge_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
                          f'because of <b>{_esc(", ".join(_badge_text(g) for g in (c.get("genes", []) or [])))}</b> '
                          f'({_esc(c.get("drug_class", "") or "unknown class")}).')
     for m in muts[:6]:

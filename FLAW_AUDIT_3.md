@@ -1313,3 +1313,27 @@ coverage/coordinates keep their number laws. Verified: no repr junk in
 HTML/TXT/CSV, gene cell reads gyrA, chip reads Quinolone.
 VERIFY: regression test test_mutation_cells_read_value_not_shape (HTML +
 TXT + CSV); engine 254/254 ALL PASS; exports 92/92 (91+1) PASS.
+## flaw 606 [STAT PILL COUNTS] — found Sat 26 Dec 2026 ~11:25 AM PKT
+PROBE: hand-built report (contigs list, bytes/None/string seconds, dict
+ambiguous_bases_pct, list seconds_index, bytes species table, bytes drugs)
+through render_results printed shape junk into the HTML pill row and the
+plainspeak by-class line: "['5'] contigs", "b'1.2's", "Nones", "{'n': 5}%",
+"['1']s", "b'klebsiella'", bytes drugs invented fake drug names — the flaw
+603 _mach_count law and the flaw 604 _badge_text law never reached the stat
+pills or the plainspeak by-class drugs list.
+FIX: every pill count reads as a number through _mach_count (contigs count
+and its != 1 comparison, seconds_alleles/point/db/index, ambiguous_bases_pct)
+and every pill name as text through _badge_text (species table names,
+by-class drugs); genome_bp keeps its _num_or law. Verified: zero repr junk,
+pills read "0 contigs"/"0s"/"3s"/"0%", table name reads klebsiella.
+VERIFY: regression test test_stat_pill_counts_read_as_numbers_never_repr.
+
+## flaw 607 [TEST RUNNER DRIFT] — found Sat 26 Dec 2026 ~11:30 AM PKT
+PROBE: test_exports.py defined 94 test functions but the __main__ runner sat
+at line 1707 of 1772, MID-FILE: discovery over globals() only sees functions
+defined BEFORE it runs, so test_mutation_cells_read_value_not_shape (flaw
+605) and test_stat_pill_counts_read_as_numbers_never_repr (flaw 606) never
+ran — flaw 599's death mode again, this time in test_exports.py, and every
+"RAN 92" since seg 38's insert ran a stale suite.
+FIX: runner moved to EOF. RAN 94 (92+2 recovered) ALL PASS on first true
+execution, both recovered tests pass. Engine 254/254 ALL PASS.
