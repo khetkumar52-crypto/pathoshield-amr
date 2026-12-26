@@ -597,7 +597,22 @@ def _finite_report(obj):
     if isinstance(obj, float) and not math.isfinite(obj):
         return None
     if isinstance(obj, dict):
-        return {k: _finite_report(v) for k, v in obj.items()}
+        # flaw 629: the recursion above fixed VALUES and never touched KEYS.
+        # json.dumps stringifies int/bool/None keys, but a hand-built report
+        # row carrying a bytes key (b"ndm1") or a tuple key ((1, 2)) passed
+        # _finite_report unchanged and the writer's bare json.dumps raised
+        # TypeError - the whole JSON export died instead of writing a file,
+        # the exact hard failure flaw 447's law was written to prevent.
+        # A bytes key decodes as text (the flaw 595 law: the content, never
+        # the repr) and any other non-string key reads as its text, so every
+        # key json.dumps sees is already a str.
+        def _report_key(k):
+            if isinstance(k, (bytes, bytearray)):
+                return bytes(k).decode("utf-8", "replace")
+            if not isinstance(k, str):
+                return str(k)
+            return k
+        return {_report_key(k): _finite_report(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [_finite_report(v) for v in obj]
     # flaw 597: the CSV/HTML readers read set/frozenset/bytes row fields as

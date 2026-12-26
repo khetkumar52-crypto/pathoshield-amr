@@ -1991,6 +1991,29 @@ def test_app_bytes_paste_capped_and_decoded():
     assert html_b and "ps-wrap" in html_b, html_b[:200]
 
 
+def test_json_writer_keys_survive_nonstring_report_keys():
+    """flaw 629: _finite_report fixed VALUES and never touched KEYS.
+    json.dumps stringifies int/bool/None keys, but a hand-built report row
+    carrying a bytes key (b"ndm1") or a tuple key ((1, 2)) passed
+    _finite_report unchanged and the writer's bare json.dumps raised
+    TypeError - the whole JSON export died instead of writing a file, the
+    exact hard failure flaw 447's law was written to prevent. A bytes key
+    now decodes as text (the flaw 595 law: the content, never the repr) and
+    any other non-string key reads as its text, so every key json.dumps
+    sees is already a str."""
+    import json as _json
+    rep = {b"ndm1": {"gene": "g", "identity_pct": 99.0}, (1, 2): {"call": "detected"}}
+    out = _json.loads(_json.dumps(app._finite_report(rep), default=str))
+    assert "ndm1" in out and "(1, 2)" in out, out
+    # clean reports are byte-identical in shape
+    r2 = app._finite_report({"detected": [], "meta": {"version": 2}})
+    assert r2 == {"detected": [], "meta": {"version": 2}}
+    # nan values still null and nested bytes keys still decode
+    deep = {"rows": [{"pmids": {b"123": [float("inf")]}}]}
+    out2 = _json.loads(_json.dumps(app._finite_report(deep), default=str))
+    assert out2["rows"][0]["pmids"]["123"] == [None], out2
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

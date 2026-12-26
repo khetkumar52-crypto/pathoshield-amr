@@ -1574,3 +1574,18 @@ BOM + bad bytes, None/42 unchanged) and test_app_bytes_paste_capped_and_
 decoded (app: oversized bytes paste hits the cap card; the demo plasmid
 pasted as bytes screens with a full ps-wrap page). Engine suite 268 ALL
 PASS; exports 104 PASS.
+
+## flaw 629 [A]
+_finite_report fixed VALUES and never touched KEYS. json.dumps
+stringifies int/bool/None keys, but a hand-built report row carrying a
+bytes key (b"ndm1") or a tuple key ((1, 2)) passed _finite_report
+unchanged and the writer's bare json.dumps (app.py) raised TypeError -
+the whole JSON export died instead of writing a file, the exact hard
+failure flaw 447's law was written to prevent. Fix: the dict branch now
+coerces keys - bytes/bytearray decode as text (the flaw 595 law: the
+content, never the repr), any other non-string key reads as its text - so
+every key json.dumps sees is already a str; int/bool/None keys keep
+json.dumps' own stringification ("7", "True", "null"), nan keys read as
+"nan", and clean reports are byte-identical in shape. Regression test
+test_json_writer_keys_survive_nonstring_report_keys. Engine suite 268 ALL
+PASS; exports 105 PASS.
