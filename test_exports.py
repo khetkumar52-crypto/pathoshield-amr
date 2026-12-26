@@ -2014,6 +2014,37 @@ def test_json_writer_keys_survive_nonstring_report_keys():
     assert out2["rows"][0]["pmids"]["123"] == [None], out2
 
 
+def test_csv_number_cells_reject_bools_and_nonfinite():
+    """flaw 631: the CSV's number cells read a bool and a non-finite float
+    as no number: a bool identity/coverage exported the cells "True" and
+    "False", and a nan/inf exported "nan" and "inf", straight into the
+    machine-readable columns, so a stats run over the exported CSV hit a
+    text cell inside a numeric column. The bool law (flaw 564) and the
+    non-finite law (flaw 577/615) already govern every other number lane;
+    the export was the one lane that read them as values. A numeric column
+    carries a number or an empty cell, never invented text."""
+    import tempfile, os
+    rep = {"detected": [{"gene": "blaKPC", "allele": "blaKPC-2",
+                         "identity_pct": True, "coverage_pct": 97.0}],
+           "mutations": [{"gene": "gyrA", "change": "S83L",
+                          "identity_pct": False, "coverage_pct": 95.0,
+                          "start": float("inf")}],
+           "partial": [], "low_confidence": [], "by_class": []}
+    path = os.path.join(tempfile.mkdtemp(), "probe631.csv")
+    app._write_csv(rep, {}, path)
+    rows = [l.rstrip("\n").split(",") for l in open(path, encoding="utf-8-sig")]
+    assert rows[1][4] == "" and rows[1][5] == "97.0", rows[1]
+    assert rows[2][4] == "" and rows[2][5] == "95.0" and rows[2][11] == "", rows[2]
+    rep2 = {"detected": [{"gene": "ndm1", "allele": "ndm-1",
+                          "identity_pct": float("nan"),
+                          "coverage_pct": float("inf")}],
+            "mutations": [], "partial": [], "low_confidence": []}
+    path2 = os.path.join(tempfile.mkdtemp(), "probe631b.csv")
+    app._write_csv(rep2, {}, path2)
+    rows2 = [l.rstrip("\n").split(",") for l in open(path2, encoding="utf-8-sig")]
+    assert rows2[1][4] == "" and rows2[1][5] == "", rows2[1]
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

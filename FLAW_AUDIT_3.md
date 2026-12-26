@@ -1596,3 +1596,32 @@ PASS; exports 105 PASS.
 - Fix: interpret now drops non-dict mutation rows outright (the flaw 515/516 law: a row that is not a dict asserts nothing and is dropped, never blank-converted) and runs `dedupe_mutations(mutations, preserve_singletons=True)` before bucketing. `dedupe_mutations` gained the `preserve_singletons` kwarg (default False, byte-identical for every existing caller): a row whose key was seen ONCE keeps its RAW field values, because the flaw 510 stored-row normalization exists so a LATER merge never adds a dict to a str, and a row that never merges has no later merge; collapsing its container fields had thrown away the flaw 601 display read (a dict gene renders "junk" through the badge, "" through the merge reader), which broke the pinned flaw 575/601 display test until the raw rows were restored.
 - Tests: `test_interpret_drops_nondict_mutation_rows`, `test_interpret_dedupes_duplicate_mutations` appended to test_engine.py (270 total). Engine 270/270 ALL PASS, exports 105/105 EXPORTS PASS.
 - Law: a non-dict row is DROPPED, not blank-converted, everywhere the bucket-tolerant path touches consumer rows; and the raw-consumer funnel (interpret) owns the dedupe call, not the writers downstream.
+## flaw 631 (Sat Dec 26 2026, segment 48, ~7:40-7:55 PM PKT)
+
+**Surface:** the machine-readable CSV export, `_write_csv`'s `_cell_num`
+in app.py (the number-cell law flaw 611 built).
+
+**Bug:** `_cell_num` read a bool and a non-finite float as numbers. Every
+other number lane already reads a bool as not-a-number (flaw 564, `_num_or`
+and the `_mach_count` bool law) and a non-finite float as not-a-number
+(flaw 577 for the HTML bar, flaw 615 for the TXT's `_mut_num`), but the
+export's number-cell reader let both through, so a consumer-supplied report
+row with `identity_pct: True` exported the CSV cell `True` and a row with
+`identity_pct: nan` / `coverage_pct: inf` exported the cells `nan` and
+`inf` straight into the machine-readable identity/coverage/coordinate
+columns. The CSV is the export a stats run reads: a bool or non-finite
+cell inside a numeric column corrupts every downstream average and sort
+with invented-looking text. Probed before the fix: rows exported
+`True,97.0`, `nan,inf`, and `False,95.0`.
+
+**Fix:** `_cell_num` now reads a bool as no number (empty cell) and a
+non-finite float as no number, keeping the real numbers raw. A numeric
+column carries a number or nothing; the empty cell matches how None and
+containers already read, and the bool law / non-finite law now govern the
+export lane too.
+
+**Tests:** `test_csv_number_cells_reject_bools_and_nonfinite` (detected row
+with a bool identity, mutation row with a bool identity and an inf start
+coordinate, nan/inf detected row) added to test_exports.py. Exports
+106/106 EXPORTS PASS; engine 270/270 ALL PASS.
+

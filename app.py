@@ -705,6 +705,18 @@ def _write_csv(report, meta, path):
                 return v.decode("utf-8", "replace")
             if isinstance(v, (list, tuple, dict, set, frozenset)):
                 return ""
+            # flaw 631: a bool is not a number (the flaw 564 law) and a
+            # non-finite float is not one either (the flaw 577/615 law): both
+            # passed the shape checks and landed RAW in the machine-readable
+            # columns as the cells "True" / "False" / "nan" / "inf", so a
+            # stats run over the exported CSV hit a text cell inside a
+            # numeric column. A numeric column carries a number or nothing:
+            # the empty cell is the honest "no number here", matching how
+            # None and containers already read.
+            if isinstance(v, bool):
+                return ""
+            if isinstance(v, float) and not math.isfinite(v):
+                return ""
             return v
         for call, group in (("detected", report.get("detected", [])),
                             ("partial", report.get("partial", [])),
