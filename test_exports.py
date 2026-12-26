@@ -1661,6 +1661,49 @@ def test_machinery_counts_read_as_numbers_never_repr():
     assert "['" not in html2 and "b'" not in html2
 
 
+
+def test_table_gene_cells_read_value_not_shape():
+    """flaw 604: app.py's table cells and name lists read a gene/allele field
+    through str()-family readers (_esc's str(), _text), so a shape-wrapped
+    field rendered Python repr junk into every HTML table (a bytes gene
+    printed "b'blaKPC'", a list gene printed "['blaKPC']", a dict gene
+    printed "{'n': 'kpc'}") while interpret's tails read the same shapes as
+    text (flaw 601's law, which never reached app.py). The badge membership
+    also matched shape to shape, so a bytes crit row only badged a bytes
+    detected row. Every display read now goes through the engine's
+    _badge_text, so the cells read their value, and the badge matches any
+    spelling of the same gene."""
+    row_bytes = {"gene": b"blaKPC", "allele": b"blaKPC_1", "identity_pct": 99.0,
+                 "coverage_pct": 100.0, "drug_class": "carbapenem",
+                 "call": "detected"}
+    row_list = dict(row_bytes, gene=["blaKPC"], allele="kpc_1")
+    rep = {**SAMPLE, "detected": [row_bytes], "partial": [row_list],
+           "critical": [row_bytes],
+           "low_confidence": [{"gene": {"n": "kpc"}, "allele": b"seed_cluster_1",
+                               "identity_pct": 40.0, "coverage_pct": 30.0}]}
+    html = app.render_results(rep)
+    assert "CRITICAL" in html
+    assert "b&#x27;" not in html, "bytes repr leaked into a table cell"
+    assert "['" not in html and "{'" not in html, "container repr leaked"
+    assert "blaKPC_1" in html and "seed_cluster_1" in html
+    assert html.count(">blaKPC<") >= 2  # the wrapped genes read their text
+
+    # the TXT marker lists read the value too, never the shape
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.txt")
+        app._write_txt(rep, rep, p)
+        txt = open(p, encoding="utf-8").read()
+    assert "b'blaKPC'" not in txt and "['blaKPC']" not in txt
+    assert "blaKPC" in txt
+
+    # the CSV text cells read the value too
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(rep, rep, p)
+        rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    assert not any("b'" in cell or "['" in cell for r in rows for cell in r), rows[:3]
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

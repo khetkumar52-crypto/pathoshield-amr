@@ -88,6 +88,7 @@ from pathoshield_engine import (
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
     split_drug_classes, is_critical, phenotype_names_carbapenem,
+    _badge_text,
 )
 
 # display-ready partial-call bounds derived from the engine's thresholds, so the
@@ -673,12 +674,12 @@ def _write_csv(report, meta, path):
             for h in _rows(group):
                 if not isinstance(h, dict):
                     continue
-                row = [call, h.get("gene", ""), h.get("allele", ""), h.get("accession", ""),
+                row = [call, _badge_text(h.get("gene", "")), _badge_text(h.get("allele", "")), _badge_text(h.get("accession", "")),
                        h.get("identity_pct", ""), h.get("coverage_pct", ""),
-                       h.get("drug_class", ""),
-                       h.get("phenotype", ""), h.get("mechanism", ""), _csv_pmids(h.get("pmids", "")),
-                       h.get("contig", ""), h.get("start", ""), h.get("end", ""), "", "", h.get("strand", ""), "",
-                       h.get("notes", ""),
+                       _badge_text(h.get("drug_class", "")),
+                       _badge_text(h.get("phenotype", "")), _badge_text(h.get("mechanism", "")), _csv_pmids(h.get("pmids", "")),
+                       _badge_text(h.get("contig", "")), h.get("start", ""), h.get("end", ""), "", "", _badge_text(h.get("strand", "")), "",
+                       _badge_text(h.get("notes", "")),
                        _crit_flag(h) if call in ("detected", "partial") else ""]
                 w.writerow(guarded(row))
         for m in _rows(report.get("mutations", [])):
@@ -793,7 +794,7 @@ def _write_txt(report, meta, path):
         # named once per marker, sorted: two copies of one gene fired two
         # rows, and the line used to read "blaOXA-48, blaOXA-48"
         L.append("CRITICAL PRIORITY MARKERS: "
-                 + ", ".join(sorted({_text(h.get("display") or h.get("gene", ""))
+                 + ", ".join(sorted({_badge_text(h.get("display") or h.get("gene", ""))
                                      for h in crit if isinstance(h, dict)})))
     if det:
         L.append("Acquired resistance genes detected: %d" % len(det))
@@ -1532,23 +1533,23 @@ def _gene_rows(hits, critical_genes):
         critical_genes = set()
     rows = []
     for h in hits:
-        crit = _text(h.get("gene", "")) in critical_genes
+        crit = _badge_text(h.get("gene", "")) in critical_genes
         badge = '<span class="ps-badge ps-badge-crit">CRITICAL</span>' if crit else ""
-        color = _class_color(h.get("drug_class", ""))
-        sub_plain = _esc(h.get("accession", ""))
+        color = _class_color(_badge_text(h.get("drug_class", "")))
+        sub_plain = _esc(_badge_text(h.get("accession", "")))
         if h.get("mechanism"):
-            sub_plain += (("<br>" if sub_plain else "") + _esc(h.get("mechanism", "")))
+            sub_plain += (("<br>" if sub_plain else "") + _esc(_badge_text(h.get("mechanism", ""))))
         if h.get("notes"):
-            sub_plain += (("<br>" if sub_plain else "") + _esc(_shorten(h.get("notes", ""))))
+            sub_plain += (("<br>" if sub_plain else "") + _esc(_shorten(_badge_text(h.get("notes", "")))))
         rows.append(
             "<tr>"
-            f'<td>{badge}<span class="ps-gene">{_esc(h.get("gene", ""))}</span></td>'
-            f'<td><span class="ps-allele">{_esc(h.get("allele", ""))}</span>'
+            f'<td>{badge}<span class="ps-gene">{_esc(_badge_text(h.get("gene", "")))}</span></td>'
+            f'<td><span class="ps-allele">{_esc(_badge_text(h.get("allele", "")))}</span>'
             + (f'<br><span class="ps-note">{sub_plain}</span>' if sub_plain else "") + '</td>'
             f'<td>{_bar(h.get("identity_pct", 0), color)}</td>'
             f'<td>{_bar(h.get("coverage_pct", 0), "#34d399")}</td>'
-            f'<td><span class="ps-chip" style="background:{color}">{_esc(h.get("drug_class", "") or "?")}</span></td>'
-            f'<td>{_drug_chips(h.get("phenotype", "")) or "&ndash;"}</td>'
+            f'<td><span class="ps-chip" style="background:{color}">{_esc(_badge_text(h.get("drug_class", "")) or "?")}</span></td>'
+            f'<td>{_drug_chips(_badge_text(h.get("phenotype", ""))) or "&ndash;"}</td>'
             f'<td>{_pmid_links(h.get("pmids", "")) or "&ndash;"}</td>'
             f'<td><span class="ps-loc">{_esc(fmt_loc(h))}</span></td>'
             "</tr>")
@@ -1590,7 +1591,7 @@ def render_results(r):
     _pst_missing = ([_text(t) for t in _pst_missing
                      if isinstance(t, str) and t]
                     if isinstance(_pst_missing, (list, tuple, set)) else [])
-    crit_genes = {_text(h.get("gene", "")) for h in crit}
+    crit_genes = {_badge_text(h.get("gene", "")) for h in crit}
     # a multi-class Class column ("Macrolide, Lincosamide, ...") is several real
     # classes: count the split classes case-insensitively, never the raw string
     n_classes = len({c.lower() for h in det for c in split_drug_classes(h.get("drug_class")) if c})
@@ -1600,7 +1601,7 @@ def render_results(r):
         # a multi-copy gene fires one row per locus, so the raw rows read
         # "blaOXA-48, blaOXA-48" and called one marker "markers": name each
         # MARKER once, sorted, and count the distinct names for the plural
-        crit_names = sorted({_text(h.get("display") or h.get("gene", ""))
+        crit_names = sorted({_badge_text(h.get("display") or h.get("gene", ""))
                              for h in crit if isinstance(h, dict)})
         names = ", ".join(crit_names)
         verdict = (f'<div class="ps-card ps-verdict-crit"><h2>&#9888; Critical resistance marker'
@@ -1700,7 +1701,7 @@ def render_results(r):
         # "(partial)" display name and hoists them into the red banner. The
         # old copy called EVERY partial "usually a harmless relative", so the
         # same page reassured about a locus its own banner called critical.
-        _crit_part = sorted({_text(h.get("display") or h.get("gene", ""))
+        _crit_part = sorted({_badge_text(h.get("display") or h.get("gene", ""))
                              for h in part if isinstance(h, dict) and h.get("display")})
         _harm_n = len(part) - len(_crit_part)
         if _crit_part:
@@ -1913,8 +1914,8 @@ def render_results(r):
         lrows = []
         for h in low:
             lrows.append("<tr>"
-                         f'<td><span class="ps-gene">{_esc(h.get("gene", ""))}</span></td>'
-                         f'<td><span class="ps-allele">{_esc(h.get("allele", ""))}</span></td>'
+                         f'<td><span class="ps-gene">{_esc(_badge_text(h.get("gene", "")))}</span></td>'
+                         f'<td><span class="ps-allele">{_esc(_badge_text(h.get("allele", "")))}</span></td>'
                          f'<td>{_bar(h.get("identity_pct", 0), "#64748b")}</td>'
                          f'<td>{_bar(h.get("coverage_pct", 0), "#64748b")}</td>'
                          f'<td><span class="ps-loc">{_esc(fmt_loc(h))}</span></td>'
@@ -2094,7 +2095,7 @@ def render_results(r):
         # the qualifier that tells the reader it is a truncated copy, not a
         # whole-gene call, was silently dropped on copy
         txt_lines.insert(2, "CRITICAL: "
-                      + ", ".join(sorted({_text(h.get("display") or h.get("gene", ""))
+                      + ", ".join(sorted({_badge_text(h.get("display") or h.get("gene", ""))
                         for h in crit if isinstance(h, dict)})))
     txt_lines.append("Generated by %s on %s" % (r.get("tool", "PathoShield"),
                                                 r.get("generated_human", r.get("generated", ""))))
