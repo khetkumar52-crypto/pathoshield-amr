@@ -3893,6 +3893,45 @@ def _required_satisfied(required, fired):
             return True
     return False
 
+def _merge_cell_text(v):
+    """flaw 598: the merge tail's text reader. flaw 510 made every merged cell
+    read through str() so a consumer row could not crash the union, but str()
+    renders the REPR, not the content, for two whole shape families: a
+    container (["Quinolone"], {"12345678"}) exports its bracket/brace junk into
+    the merged cell, and a bytes value renders b'Quinolone' instead of its
+    content (the flaw 595 shape). The merge is where species-table overlaps
+    funnel through, so every merged row's phenotype/drug_class/mechanism/
+    notes/species_ref carried the junk into the CSV, TXT, HTML and JSON at
+    once. Law, matching the earlier consumers: a container is not a readable
+    cell, it yields no text (flaw 516 - never invented data); bytes carrying
+    text decode as text, a decode failure reads its lossy form, never the
+    repr; scalars keep the flaw 510 text read."""
+    if isinstance(v, (list, tuple, dict, set, frozenset)):
+        return ""
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8", "replace")
+    return str(v or "")
+
+def _merge_pmids_text(v):
+    """flaw 598: the merge tail's PMIDs reader. A PMID set/dict is a READABLE
+    evidence cell, not an empty one (flaw 596's law reached the CSV writer,
+    flaw 597's the JSON export, but neither reached here): str() rendered the
+    repr ("{'87654321', '12345678'}", "{'p1': '12345678'}") and the tolerant
+    split then cut the braces into junk tokens that merged into the stored
+    cell. Law: dict yields its keys, set/frozenset their items, SORTED by text
+    so one report reads identically on every run (unordered containers read
+    hash-seed-dependent otherwise); list/tuple keep their input order, which
+    is already the table's spelling; bytes decode as text first."""
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8", "replace")
+    if isinstance(v, dict):
+        return " ".join(sorted(str(k) for k in v.keys()))
+    if isinstance(v, (set, frozenset)):
+        return " ".join(sorted(str(x) for x in v))
+    if isinstance(v, (list, tuple)):
+        return " ".join(str(x) for x in v)
+    return str(v or "")
+
 def _codon_key(v):
     """flaw 510: the dedupe key and the report sort both treat the codon as a
     number; a row carrying a non-numeric codon (a consumer-supplied row, or a
@@ -3944,8 +3983,8 @@ def dedupe_mutations(muts):
             def union(field, sep, incoming):
                 # flaw 510: every merged cell is read as text; a non-string
                 # value (a consumer-supplied row) must not crash the split
-                existing = str(out[key].get(field, "") or "")
-                incoming = str(incoming or "")
+                existing = _merge_cell_text(out[key].get(field, ""))
+                incoming = _merge_cell_text(incoming)
                 # split the stored value with the SAME tolerant split the
                 # incoming value gets: a cell re-exported from Excel can drop
                 # the space after its comma ("Nalidixic acid,Ciprofloxacin"),
@@ -3983,11 +4022,11 @@ def dedupe_mutations(muts):
             # PMID twice ("19209951,19209951"), and appending kept that glue in
             # every merged row
             pm_have = {}
-            for q in re.split(r"[;,\s]+", str(out[key].get("pmids", "") or "")):
+            for q in re.split(r"[;,\s]+", _merge_cell_text(out[key].get("pmids", ""))):
                 q = q.strip()
                 if q:
                     pm_have.setdefault(q, q)
-            for q in re.split(r"[;,\s]+", str(mu.get("pmids", "") or "")):
+            for q in re.split(r"[;,\s]+", _merge_pmids_text(mu.get("pmids", ""))):
                 q = q.strip()
                 if q and q not in pm_have:
                     pm_have[q] = q
@@ -4000,16 +4039,16 @@ def dedupe_mutations(muts):
             # same tolerant way and rebuild from unique tokens, first-seen
             # casing kept, exactly like the pmids rebuild above.
             have_nt = {}
-            for t in re.split(r"\s*\|\s*", str(out[key].get("notes", "") or "")):
+            for t in re.split(r"\s*\|\s*", _merge_cell_text(out[key].get("notes", ""))):
                 t = t.strip()
                 if t:
                     have_nt.setdefault(t.lower(), t)
-            for t in re.split(r"\s*\|\s*", str(mu.get("notes", "") or "")):
+            for t in re.split(r"\s*\|\s*", _merge_cell_text(mu.get("notes", ""))):
                 t = t.strip()
                 if t and t.lower() not in have_nt:
                     have_nt[t.lower()] = t
             out[key]["notes"] = " | ".join(have_nt.values())
-            sr = str(mu.get("species_ref", "") or "")
+            sr = _merge_cell_text(mu.get("species_ref", ""))
             have_sr = {s.strip().lower(): s.strip()
                        for s in str(out[key].get("species_ref", "") or "").split("; ")}
             if sr and sr.strip().lower() not in have_sr:
@@ -4037,10 +4076,14 @@ def dedupe_mutations(muts):
         out[key] = dict(mu)
         # flaw 510: normalize the merged text fields on the STORED row too, so
         # a later merge against a non-string value never adds a dict to a str
-        for _tf in ("phenotype", "drug_class", "mechanism", "pmids", "notes",
+        for _tf in ("phenotype", "drug_class", "mechanism", "notes",
                     "species_ref"):
             if _tf in out[key]:
-                out[key][_tf] = str(out[key][_tf] or "")
+                out[key][_tf] = _merge_cell_text(out[key][_tf])
+        if "pmids" in out[key]:
+            # the PMIDs cell gets its own reader: a set/dict of PMIDs is
+            # readable evidence (flaw 598), not an empty cell
+            out[key]["pmids"] = _merge_pmids_text(out[key]["pmids"])
     return sorted(out.values(),
                   key=lambda m: (str(m.get("gene") or ""), _codon_key(m.get("codon", 0))))
 

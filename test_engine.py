@@ -5196,25 +5196,6 @@ def test_usable_mut_rows_fills_damaged_metadata_shapes():
     assert intact["res_nucs"] == ["TTG"]
 
 
-if __name__ == '__main__':
-    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
-    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
-    import types
-    ran, failed = ([], [])
-    for name, obj in list(globals().items()):
-        if name.startswith('test_') and isinstance(obj, types.FunctionType):
-            ran.append(name)
-            try:
-                obj()
-                print(f'  PASS {name}')
-            except Exception as e:
-                failed.append((name, repr(e)))
-                print(f'  FAIL {name}: {e!r}')
-    print(f'RAN {len(ran)} tests')
-    if failed:
-        print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
-        raise SystemExit(1)
-    print('ALL PASS')
 def test_prune_junk_keep_and_age_read_as_defaults():
     """flaw 572: _prune_report_files sliced the keep list with the raw keep
         argument, so a string/float/None keep crashed with 'slice indices
@@ -5341,6 +5322,69 @@ def test_lookup_scalar_query_reads_as_no_hits():
     k2, p2, c2 = gi.lookup([1, 2, 3])
     assert k2.size == 0 and p2.size == 0 and c2.size == 0
 
+
+def test_dedupe_merge_tail_reads_containers_bytes_pmids_as_cells_not_repr():
+    """flaw 598: the dedupe merge tail read every cell through str(), so two
+        whole shape families exported their REPR, not their content, into the
+        merged rows - and the merge is where species-table overlaps funnel
+        through, so the junk landed in the CSV, TXT, HTML and JSON at once.
+        A container drug_class (["Quinolone"]) stringified to "['Quinolone']"
+        and merged into the stored cell (the flaw 593 shape, one consumer
+        over); a bytes drug_class rendered "b'Quinolone'" (the flaw 595
+        shape); a set/dict pmids rendered "{'87654321', '12345678'}" and the
+        tolerant split then cut the braces into junk tokens (the flaw 596
+        shape, neither of whose laws reached this tail). Law: containers yield
+        no text (flaw 516), bytes decode as text (flaw 595), dict/set pmids
+        join their keys/items SORTED by text so one report reads identically
+        on every run (flaw 596)."""
+    rows = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "Quinolone",
+         "pmids": {"12345678", "87654321"}, "phenotype": "cipro", "notes": "n1",
+         "species_ref": "E. coli"},
+        {"gene": "gyra", "codon": 83, "change": "S83l", "drug_class": "Quinolone",
+         "pmids": {"87654321"}, "phenotype": "Cipro", "notes": "n2",
+         "species_ref": "K. pneumoniae"},
+    ]
+    out = dedupe_mutations(rows)
+    assert len(out) == 1, out
+    m = out[0]
+    assert m["drug_class"] == "Quinolone", m["drug_class"]
+    assert m["pmids"] == "12345678 87654321", m["pmids"]
+    assert m["phenotype"] == "cipro"
+    assert m["notes"] == "n1 | n2"
+    assert m["species_ref"] == "E. coli; K. pneumoniae"
+
+    # bytes drug_class decodes as text, never "b'Quinolone'"
+    rows2 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": b"Quinolone",
+         "pmids": "12345678"},
+        {"gene": "gyra", "codon": 83, "change": "S83L", "drug_class": b"Quinolone",
+         "pmids": "87654321"},
+    ]
+    out2 = dedupe_mutations(rows2)
+    assert len(out2) == 1
+    assert out2[0]["drug_class"] == "Quinolone", out2[0]["drug_class"]
+    assert out2[0]["pmids"] == "12345678 87654321"
+
+    # a container drug_class yields NO class, and dict pmids read as their keys
+    rows3 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": ["Quinolone"],
+         "pmids": {"p1": "12345678"}},
+        {"gene": "parC", "codon": 80, "change": "S80I", "drug_class": "Quinolone",
+         "pmids": "87654321"},
+    ]
+    out3 = dedupe_mutations(rows3)
+    by_gene = {m["gene"]: m for m in out3}
+    assert by_gene["gyrA"]["drug_class"] == "", by_gene["gyrA"]["drug_class"]
+    assert by_gene["gyrA"]["pmids"] == "p1", by_gene["gyrA"]["pmids"]
+    assert by_gene["parC"]["drug_class"] == "Quinolone"
+
+    # a set pmids cell on an UNMERGED stored row also reads sorted, not as the
+    # hash-seed-dependent repr
+    rows4 = [{"gene": "gyrA", "codon": 83, "change": "S83L",
+              "pmids": {"87654321", "12345678"}}]
+    assert dedupe_mutations(rows4)[0]["pmids"] == "12345678 87654321"
+
 def test_pointfinder_drops_non_string_species_items():
     """flaw 577: _load_pointfinder walked the requested species list raw, so
         one item that is not a string (None, a number a caller passed inside
@@ -5356,3 +5400,24 @@ def test_pointfinder_drops_non_string_species_items():
     # the junk never leaked into the missing-tables record either
     db2 = pe.ReferenceDB("refdb", "pfdb", pointfinder_species=[None, 7])
     assert db2.pf_species_requested == [] and db2.pf_tables_missing == []
+
+
+if __name__ == '__main__':
+    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
+    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
+    import types
+    ran, failed = ([], [])
+    for name, obj in list(globals().items()):
+        if name.startswith('test_') and isinstance(obj, types.FunctionType):
+            ran.append(name)
+            try:
+                obj()
+                print(f'  PASS {name}')
+            except Exception as e:
+                failed.append((name, repr(e)))
+                print(f'  FAIL {name}: {e!r}')
+    print(f'RAN {len(ran)} tests')
+    if failed:
+        print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
+        raise SystemExit(1)
+    print('ALL PASS')
