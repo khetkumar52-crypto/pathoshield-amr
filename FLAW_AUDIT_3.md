@@ -1295,3 +1295,21 @@ test_exports 90/90 (89+1), test_engine 243/243 ALL PASS.
 - probe: a detected row with gene b"blaKPC" rendered "b'blaKPC'" into the gene cell (HTML-escaped "b&#x27;blaKPC&#x27;"), a list gene rendered "['blaKPC']", a dict gene rendered "{'n': 'kpc'}"; the low-confidence tail, the verdict banner's marker names, the TXT "CRITICAL PRIORITY MARKERS" line and the CSV text cells carried the same junk; the CRITICAL badge membership matched shape to shape (_text(gene) in a _text-built set), so a bytes crit row only badged a bytes detected row and a str detected row of the same gene lost its badge. interpret's tails read the same shapes as text since flaw 601, but app.py's table layer never got that law.
 - fix: _badge_text imported from the engine and every display read goes through it: _gene_rows' badge membership + gene/allele/accession/mechanism/notes/drug_class/phenotype cells, the low-confidence tail's gene/allele cells, crit_genes, the four display-name lists (banner, TXT summary, TXT crit-partial, plainspeak), and the CSV row's text cells (identity/coverage/coordinates keep their own number laws). A dict now reads its keys, a container its sorted items, bytes its text: one spelling of a gene badges every spelling of the same gene.
 - verify: probe - gene cells render blaKPC (bytes and list both), seed_cluster_1 reads its text, badge on, zero repr junk anywhere in the page. Regression test test_table_gene_cells_read_value_not_shape (HTML + TXT + CSV). Engine 254/254 ALL PASS, exports 92/92 (91+1).
+## flaw 605 [MUTATION CELL SHAPES] — found Sat 26 Dec 2026 ~10:35 AM PKT
+PROBE: hand-built mutations row (gene/change/species_ref/mechanism as bytes,
+drug_class as list, notes as dict) through render_results/_write_txt/_write_csv
+printed `b'gyrA'`, `b'S83L'` and `['Quinolone']` into the HTML mutations table
+(ps-gene cell, ps-allele cell, drug chip), the TXT resistance-tail line, the
+verdict banner's mutation names, the plainspeak line, the copy-paste summary
+line, the by-class TXT tail and the CSV point_mutation row — the flaw 604 law
+never reached the mutation layer, which still read every text field through
+raw str()-family readers while the numeric cells had their number laws.
+FIX: every mutation display read goes through the engine's _badge_text
+(CSV point_mutation row text cells, TXT tail line, banner mutation names,
+plainspeak line, HTML table's gene/species_ref/change/drug-chip/
+_class_color arg/phenotype/notes title + _shorten body/contig cells,
+copy-paste summary line, by-class TXT tail class + gene list); identity/
+coverage/coordinates keep their number laws. Verified: no repr junk in
+HTML/TXT/CSV, gene cell reads gyrA, chip reads Quinolone.
+VERIFY: regression test test_mutation_cells_read_value_not_shape (HTML +
+TXT + CSV); engine 254/254 ALL PASS; exports 92/92 (91+1) PASS.

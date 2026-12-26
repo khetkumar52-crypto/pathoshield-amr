@@ -685,14 +685,17 @@ def _write_csv(report, meta, path):
         for m in _rows(report.get("mutations", [])):
             if not isinstance(m, dict):
                 continue
-            row = ["point_mutation", m.get("gene", ""), m.get("change", ""),
+            # flaw 605: the mutation row reads its text cells as VALUES not
+            # shapes, same law as the detected row above (flaw 604); identity/
+            # coverage/coordinates keep their number laws.
+            row = ["point_mutation", _badge_text(m.get("gene", "")), _badge_text(m.get("change", "")),
                    m.get("gene_ref", ""), m.get("identity_pct", ""),
-                   m.get("coverage_pct", ""), m.get("drug_class", ""),
-                   m.get("phenotype", ""), m.get("mechanism", ""), _csv_pmids(m.get("pmids", "")),
-                   m.get("contig", ""), m.get("start", ""), m.get("end", ""),
+                   m.get("coverage_pct", ""), _badge_text(m.get("drug_class", "")),
+                   _badge_text(m.get("phenotype", "")), _badge_text(m.get("mechanism", "")), _csv_pmids(m.get("pmids", "")),
+                   _badge_text(m.get("contig", "")), m.get("start", ""), m.get("end", ""),
                    m.get("codon_start", ""), m.get("codon_end", ""),
-                   m.get("strand", ""), m.get("species_ref", ""),
-                   m.get("notes", ""), _crit_flag(m)]
+                   _badge_text(m.get("strand", "")), _badge_text(m.get("species_ref", "")),
+                   _badge_text(m.get("notes", "")), _crit_flag(m)]
             w.writerow(guarded(row))
 
 def _cleanup_note(cleanup):
@@ -826,7 +829,7 @@ def _write_txt(report, meta, path):
     if muts:
         L.append("Resistance point mutations: %d" % len(muts))
         for m in muts:
-            L.append("  %s %s (%s)" % (m.get("gene", ""), m.get("change", ""), m.get("drug_class", "")))
+            L.append("  %s %s (%s)" % (_badge_text(m.get("gene", "")), _badge_text(m.get("change", "")), _badge_text(m.get("drug_class", ""))))
     psm = meta.get("point_scan_mode", "none")
     if psm and psm != "none":
         # the internal mode word ("one"/"all") meant nothing to a reader of the
@@ -1620,7 +1623,7 @@ def render_results(r):
     elif muts:
         verdict = (f'<div class="ps-card ps-verdict-warn"><h2>&#9878; Resistance point mutation'
                    f'{"s" if len(muts) > 1 else ""} found</h2>'
-                   f'<p><b style="color:#fde68a">{_esc(", ".join(_text(m.get("gene", "?")) + " " + _text(m.get("change", "?")) for m in muts[:4]))}'
+                   f'<p><b style="color:#fde68a">{_esc(", ".join(_badge_text(m.get("gene", "?")) + " " + _badge_text(m.get("change", "?")) for m in muts[:4]))}'
                    f'{" and " + str(len(muts) - 4) + " more" if len(muts) > 4 else ""}</b> '
                    'in house genes (no acquired gene reached the threshold). Mutations are '
                    'organism-specific: check the species table used.</p></div>')
@@ -1684,11 +1687,11 @@ def render_results(r):
                     if isinstance(c, dict)]
         for c in by_class:
             plain.append(f'- Looks resistant to <b>{_esc(", ".join(_text(d) for d in (c.get("drugs", []) or [])) or "(see alleles)")}</b> '
-                         f'because of <b>{_esc(", ".join(_text(g) for g in (c.get("genes", []) or [])))}</b> '
+                         f'because of <b>{_esc(", ".join(_badge_text(g) for g in (c.get("genes", []) or [])))}</b> '
                          f'({_esc(c.get("drug_class", "") or "unknown class")}).')
     for m in muts[:6]:
         ph = m.get("phenotype", "") or "drug"
-        plain.append(f'- A point mutation <b>{_esc(m.get("gene", "?"))} {_esc(m.get("change", ""))}</b> is linked to '
+        plain.append(f'- A point mutation <b>{_esc(_badge_text(m.get("gene", "?")))} {_esc(_badge_text(m.get("change", "")))}</b> is linked to '
                      f'{_esc(ph)} resistance in the literature.')
     if len(muts) > 6:
         plain.append(f'- ...and {len(muts) - 6} more point mutation(s), all listed in the table below.')
@@ -1816,18 +1819,18 @@ def render_results(r):
                           or phenotype_names_carbapenem(m.get("phenotype", ""),
                                                         m.get("notes"))) else "")
             mrows.append("<tr>"
-                         f'<td>{mbadge}<span class="ps-gene">{_esc(m.get("gene", "?"))}</span>'
-                         f'<br><span class="ps-note">{_esc(m.get("species_ref", ""))}'
+                         f'<td>{mbadge}<span class="ps-gene">{_esc(_badge_text(m.get("gene", "?")))}</span>'
+                         f'<br><span class="ps-note">{_esc(_badge_text(m.get("species_ref", "")))}'
                          f' &middot; mapped {_esc(str(m.get("identity_pct")) if m.get("identity_pct") is not None else "?")}% id, '
                          f'{_esc(str(m.get("coverage_pct")) if m.get("coverage_pct") is not None else "?")}% cov</span></td>'
-                         f'<td><span class="ps-allele">{_esc(m.get("change", ""))}</span></td>'
-                         f'<td><span class="ps-chip" style="background:{_class_color(m.get("drug_class", ""))}">'
-                         f'{_esc(m.get("drug_class", "") or "?")}</span></td>'
-                         f'<td>{_esc(m.get("phenotype", "")) or "&ndash;"}</td>'
+                         f'<td><span class="ps-allele">{_esc(_badge_text(m.get("change", "")))}</span></td>'
+                         f'<td><span class="ps-chip" style="background:{_class_color(_badge_text(m.get("drug_class", "")))}">'
+                         f'{_esc(_badge_text(m.get("drug_class", "")) or "?")}</span></td>'
+                         f'<td>{_esc(_badge_text(m.get("phenotype", ""))) or "&ndash;"}</td>'
                          f'<td>{_pmid_links(m.get("pmids", "")) or "&ndash;"}</td>'
-                         f'<td class="ps-note" title="{_esc(m.get("notes", ""))}">'
-                         f'{_esc(_shorten(m.get("notes", ""))) or "&ndash;"}</td>'
-                         f'<td><span class="ps-loc">{_esc(m.get("contig", ""))}:'
+                         f'<td class="ps-note" title="{_esc(_badge_text(m.get("notes", "")))}">'
+                         f'{_esc(_shorten(_badge_text(m.get("notes", "")))) or "&ndash;"}</td>'
+                         f'<td><span class="ps-loc">{_esc(_badge_text(m.get("contig", "")))}:'
                          f'{_esc(str(m.get("start") if m.get("start") is not None else "?"))}-'
                          f'{_esc(str(m.get("end") if m.get("end") is not None else "?"))}</span></td></tr>')
         mut_tbl = ('<div class="ps-scroll"><table class="ps">'
@@ -2083,11 +2086,11 @@ def render_results(r):
     _bc2 = r.get("by_class", [])
     for c in (_bc2 if isinstance(_bc2, (list, tuple)) else []):
         if isinstance(c, dict):
-            txt_lines.append("  %s: %s" % (_text(c.get("drug_class", "")),
+            txt_lines.append("  %s: %s" % (_badge_text(c.get("drug_class", "")),
                                             ", ".join(_text(g) for g in (c.get("genes", []) or []))))
     if muts:
         txt_lines.append("  Point mutations: "
-                         + "; ".join(f'{_text(m.get("gene", ""))} {_text(m.get("change", ""))}' for m in muts))
+                         + "; ".join(f'{_badge_text(m.get("gene", ""))} {_badge_text(m.get("change", ""))}' for m in muts))
     if crit:
         # flaw 490: the copy-paste summary used the bare gene name, so a
         # critical PARTIAL hit read "CRITICAL: mcr-1" in copied text while

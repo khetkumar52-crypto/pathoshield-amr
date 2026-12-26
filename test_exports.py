@@ -1725,3 +1725,42 @@ if __name__ == "__main__":
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
         raise SystemExit(1)
     print("EXPORTS PASS")
+
+def test_mutation_cells_read_value_not_shape():
+    """flaw 605: app.py's point-mutation surfaces (the HTML mutations table,
+    the CSV point_mutation row, the TXT resistance-tail line, the verdict
+    banner's mutation names, the plainspeak line, the copy-paste summary and
+    the by-class TXT tail) read a mutation's gene/change/drug_class/notes
+    fields through raw str()-family readers, so a bytes gene printed
+    "b'gyrA'" and a list drug_class invented the fake class "['Quinolone']"
+    into every export. Every mutation display read now goes through the
+    engine's _badge_text, so the cells read their value; the numeric cells
+    (identity, coverage, coordinates) keep their number laws."""
+    mut = {"gene": b"gyrA", "change": b"S83L", "species_ref": b"gyrA_AF123456",
+           "identity_pct": 99.0, "coverage_pct": 100.0, "drug_class": ["Quinolone"],
+           "phenotype": "Ciprofloxacin", "mechanism": b"QRDR", "pmids": "12345678",
+           "contig": "c1", "start": 100, "end": 130, "strand": "+",
+           "notes": {"n": "QRDR rule"}}
+    rep = {**SAMPLE, "detected": [], "partial": [], "critical": [],
+           "low_confidence": [], "mutations": [mut], "by_class": []}
+    html = app.render_results(rep)
+    assert "b&#x27;" not in html, "bytes repr leaked into the mutations table"
+    assert "b'gyrA'" not in html and "['Quinolone']" not in html
+    assert ">gyrA<" in html and ">S83L<" in html and ">Quinolone<" in html
+
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.txt")
+        app._write_txt(rep, rep, p)
+        txt = open(p, encoding="utf-8").read()
+    assert "b'gyrA'" not in txt and "['Quinolone']" not in txt
+    assert "gyrA S83L (Quinolone)" in txt
+
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "r.csv")
+        app._write_csv(rep, rep, p)
+        rows = list(csv.reader(open(p, encoding="utf-8-sig")))
+    assert not any("b'" in cell or "['" in cell for r in rows for cell in r), rows[:3]
+    mutrow = [r for r in rows if r and r[0] == "point_mutation"]
+    assert mutrow and mutrow[0][1] == "gyrA" and mutrow[0][2] == "S83L"
+    assert mutrow[0][6] == "Quinolone"
+
