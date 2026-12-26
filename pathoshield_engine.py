@@ -4125,7 +4125,7 @@ def _codon_key(v):
                 return 0
     return 0
 
-def dedupe_mutations(muts):
+def dedupe_mutations(muts, preserve_singletons=False):
     """One call per (gene, codon, change): species tables overlap (E. coli and
     K. pneumoniae share gyrA numbering), so the same biological mutation fires
     from two tables. The codon belongs in the key: the same gene+change at a
@@ -4142,6 +4142,8 @@ def dedupe_mutations(muts):
         muts = []
     muts = [m for m in muts if isinstance(m, dict)]
     out = {}
+    first_row = {}
+    seen_count = {}
     for mu in muts:
         # flaw 518: a row missing the gene or change key field reads as empty
         # text (the flaw 513 rule), so one incomplete consumer row cannot
@@ -4162,6 +4164,11 @@ def dedupe_mutations(muts):
         key = (_merge_cell_text(mu.get("gene", "")).lower(),
                _codon_key(mu.get("codon", 0)),
                _merge_cell_text(mu.get("change", "")).lower())
+        # flaw 630: remember which row first carried each key and how many
+        # rows carried it, so a caller that asks for singletons preserved can
+        # restore a lone row's raw fields after the loop
+        first_row.setdefault(key, mu)
+        seen_count[key] = seen_count.get(key, 0) + 1
         if key in out:
             # union fields dedupe CASE-INSENSITIVELY, keeping the first casing
             # a reader saw: species tables overlap and one table can say
@@ -4276,6 +4283,16 @@ def dedupe_mutations(muts):
             # the PMIDs cell gets its own reader: a set/dict of PMIDs is
             # readable evidence (flaw 598), not an empty cell
             out[key]["pmids"] = _merge_pmids_text(out[key]["pmids"])
+    # flaw 630: a lone row (its key seen once) is not a merge product, so a
+    # caller that asks keeps its RAW field values: the flaw 510 normalization
+    # exists so a LATER merge never adds a dict to a str, and a row that
+    # never merges has no later merge - collapsing its container fields
+    # (a dict gene reading "" here but "junk" through the flaw 601 display)
+    # threw away readable content for no reason
+    if preserve_singletons:
+        for _k, _mu in first_row.items():
+            if seen_count.get(_k) == 1:
+                out[_k] = dict(_mu)
     return sorted(out.values(),
                   key=lambda m: (_merge_cell_text(m.get("gene") or ""),
                                  _codon_key(m.get("codon", 0))))
@@ -4366,7 +4383,20 @@ def interpret(hits, mutations):
     # which per flaw 504 lands in the low-confidence bucket, instead of
     # crashing the bucketing step at the first .get
     hits = [h if isinstance(h, dict) else {} for h in hits]
-    mutations = [m if isinstance(m, dict) else {} for m in mutations]
+    # flaw 630: the merge lane's flaw 518 law never reached this path. A
+    # mutation row that is not a dict asserts nothing and is DROPPED
+    # (dedupe_mutations' own law), not converted to an empty {} row: the {}
+    # survived into the report as a real row and rendered as a blank mutation
+    # row in every export, a mutation shown where nothing was asserted. And
+    # interpret never ran the merge at all: dedupe_mutations exists because
+    # species tables overlap, yet two identical rows (the same gene, codon and
+    # change, however the codon was spelled) came out of this path as TWO
+    # rows. Both laws now hold: non-dict rows drop, the merge runs, then the
+    # usual 1-based coords and sort.
+    mutations = [m for m in mutations if isinstance(m, dict)]
+    # flaw 630: preserve_singletons keeps a lone row's raw fields (the flaw
+    # 601 display reads a dict gene's keys); only true duplicates merge
+    mutations = dedupe_mutations(mutations, preserve_singletons=True)
     # flaw 504: a report row missing an OPTIONAL field must not take the whole
     # bucketing step down (fmt_loc's own law). A row with no "call" asserts
     # nothing, so it lands in the low-confidence bucket - the honest

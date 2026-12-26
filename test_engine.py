@@ -5909,5 +5909,27 @@ def test_bytes_fasta_reads_as_text_not_repr():
     assert read_fasta(42, is_path=False) == []
 
 
+def test_interpret_drops_nondict_mutation_rows():
+    """flaw 630: dedupe_mutations' flaw 518 law says a mutation row that is
+    not a dict asserts nothing and is dropped; interpret's old conversion
+    kept it as an empty {} row that rendered as a blank mutation row."""
+    rep = interpret([], ["S83L", None, {"gene": "gyrA", "codon": 83, "change": "S83L"}])
+    assert rep["mutations"] == [m for m in rep["mutations"] if m.get("gene") == "gyrA"], rep["mutations"]
+    assert len(rep["mutations"]) == 1
+    assert rep["mutations"][0]["gene"] == "gyrA"
+
+
+def test_interpret_dedupes_duplicate_mutations():
+    """flaw 630: interpret never ran dedupe_mutations, so the same biological
+    mutation (the same gene, codon and change, codon spelled 83 and "83")
+    came out as two rows; the merge now runs before the sort."""
+    rep = interpret([], [{"gene": "gyrA", "codon": 83, "change": "S83L"},
+                         {"gene": "gyrA", "codon": "83", "change": "S83L"}])
+    assert len(rep["mutations"]) == 1, rep["mutations"]
+    assert rep["mutations"][0]["gene"] == "gyrA"
+    assert rep["mutations"][0]["codon"] == 83
+    assert rep["mutations"][0]["change"] == "S83L"
+
+
 if __name__ == '__main__':
     _run_engine_tests()
