@@ -569,6 +569,23 @@ def read_upload(path):
 
 # ------------------------------------------------------------------ outputs
 
+def _coord_num(v):
+    """flaw 634: a locus coordinate reads as its NUMBER, never as its Python
+    shape - the flaw 551/571/600 law, applied to the locus. The OLD fmt_loc
+    gated the span on isinstance(x, int) alone, so two plain ints were
+    trusted blindly and a locus that cannot exist in a 1-based report
+    printed as a real one: start -5 end -1 rendered "chr1:-5--1", 0-0
+    rendered "chr1:0-0", and a REVERSED span 500-100 rendered
+    "chr1:500-100". A coordinate reads as a number only when it is a plain
+    int (bools are not ints, flaw 571's law); a span is real only when
+    both ends read and 1 <= start <= end. Everything else keeps the "?"
+    path - the range check is the same honesty flaw 571 gave bools, not a
+    new shape law."""
+    if isinstance(v, bool):
+        return None
+    return v if isinstance(v, int) else None
+
+
 def fmt_loc(hit):
     # every key read defensively: a report row missing an optional field must not
     # take the whole results page down. flaw 515: a row that is not a dict
@@ -582,9 +599,10 @@ def fmt_loc(hit):
     # that does not exist - instead of the honest "?" every other odd shape
     # gets (flaw 551's law: bools are not coordinates). Real coordinates,
     # ints included, still format as before.
-    span = (f"{int(start):,}-{int(end):,}"
-            if isinstance(start, int) and not isinstance(start, bool)
-            and isinstance(end, int) and not isinstance(end, bool) else "?")
+    s_num, e_num = _coord_num(start), _coord_num(end)
+    span = (f"{s_num:,}-{e_num:,}"
+            if s_num is not None and e_num is not None
+            and s_num >= 1 and s_num <= e_num else "?")  # flaw 634
     # flaw 613: the contig name and the strand read as VALUES not shapes
     # (the same law every export's text cells already follow): a bytes
     # contig name decodes, a container name reads "?", never b'chr1'

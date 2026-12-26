@@ -1697,3 +1697,13 @@ ALL PASS (full rerun), exports 110/110 EXPORTS PASS (107 + 3).
 
 **Found on segment 50 of the flaw grind (Boss's Dec 22 order: nonstop, no
 permission asks, milestone-only).**
+## flaw 634 - the locus span trusted any two ints, so a locus that cannot exist printed as a real one
+
+**Where:** `app.py` `fmt_loc` (the locus cell on the results page and in the per-hit HTML table; both HTML loc lanes).
+
+**What a report could do:** the span was gated on `isinstance(start, int) and isinstance(end, int)` alone. Two plain ints were trusted blindly, so a row whose span could not exist in a 1-based report still printed a real-looking locus: start -5, end -1 rendered `chr1:-5--1`, start 0, end 0 rendered `chr1:0-0`, and a REVERSED span start 500, end 100 rendered `chr1:500-100`. Same failure as flaw 571's bools (a locus that does not exist displayed as one), one shape later: bools had been excluded but impossible INT ranges were still trusted.
+
+**Fix:** new `_coord_num` helper reads a coordinate as a number only when it is a plain int (bools are not ints, flaw 571's law stands); the span formats only when both ends read and `1 <= start <= end`, else the honest `?` - strings and floats keep reading `?` (the committed flaw 600 / flaw 571 shape laws), and a 0 means the row skipped the 1-based conversion, so guessing a shift would corrupt it (`_report_coords` passes such rows through untouched).
+
+**Tests:** `test_fmt_loc_impossible_span_reads_no_locus` (negative, zero, reversed, bool, nan, inf, and the shape-law controls), `test_fmt_loc_valid_span_still_formats_and_html_lane_carries_it` (happy path with commas and strand; a reversed row never prints `chr1:500-100` on the page, an in-range row still prints `chr1:100-250`); prior `test_fmt_loc_reads_a_bool_coordinate_as_no_locus` and `test_fmt_loc_string_coords` hold unchanged. Engine suite 270/270 ALL PASS, exports 113/110 -> 113 EXPORTS PASS.
+

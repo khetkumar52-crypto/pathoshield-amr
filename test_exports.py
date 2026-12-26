@@ -2153,6 +2153,61 @@ def test_by_class_list_genes_still_read_item_by_item():
     assert "aminoglycoside: aph(3''-Ib), aph(6)-Id\n" in txt, txt
 
 
+def test_fmt_loc_impossible_span_reads_no_locus():
+    """flaw 634: the old fmt_loc gated the span on isinstance(x, int) alone,
+    so a locus that cannot exist in a 1-based report printed as a real
+    one: negative ends rendered "chr1:-5--1", zero rendered "chr1:0-0",
+    and a REVERSED span rendered "chr1:500-100". A span is real only when
+    both ends read as plain ints and 1 <= start <= end; impossible ones
+    read as no locus, the same honesty flaw 571 gave bools. The committed
+    shape laws stand unchanged: strings and floats are still not
+    coordinates (flaw 600 / flaw 571)."""
+    cases = [
+        {"contig": "chr1", "start": -5, "end": -1},
+        {"contig": "chr1", "start": 0, "end": 0},
+        {"contig": "chr1", "start": 500, "end": 100},
+        {"contig": "chr1", "start": True, "end": True},
+        {"contig": "chr1", "start": float("nan"), "end": 250},
+        {"contig": "chr1", "start": 1, "end": float("inf")},
+        {"contig": "chr1", "start": "100", "end": "250"},
+        {"contig": "chr1", "start": 100.0, "end": 250.0},
+        {"contig": "chr1", "start": "100.0", "end": "250.0"},
+    ]
+    for hit in cases:
+        got = app.fmt_loc(hit)
+        assert got == "chr1:? (?)", (hit, got)
+
+
+def test_fmt_loc_valid_span_still_formats_and_html_lane_carries_it():
+    """flaw 634: the normal path is untouched - plain ints in range format
+    with comma thousands and the strand tail - and a row whose span is
+    impossible does not print the fake locus on the page."""
+    got = app.fmt_loc({"contig": "chr1", "start": 1000, "end": 2000,
+                       "strand": "+"})
+    assert got == "chr1:1,000-2,000 (+)", got
+    bad_row = {"gene": "g1", "allele": "a1", "identity_pct": 99.0,
+               "coverage_pct": 100.0, "drug_class": "carbapenem",
+               "phenotype": "Meropenem", "contig": "chr1",
+               "start": 500, "end": 100}
+    html = app.render_results({"detected": [bad_row], "mutations": [],
+                               "partial": [], "low_confidence": [],
+                               "critical": []})
+    assert "chr1:500-100" not in html, html[:400]
+    good_row = dict(bad_row, start=100, end=250)
+    html2 = app.render_results({"detected": [good_row], "mutations": [],
+                                "partial": [], "low_confidence": [],
+                                "critical": []})
+    assert "chr1:100-250" in html2, html2[:400]
+
+
+def test_fmt_loc_happy_path_still_formats_commas_and_strand():
+    """flaw 634: the normal integer path keeps its exact rendering - comma
+    thousands, the strand tail, one-based inclusive."""
+    got = app.fmt_loc({"contig": "chr1", "start": 1000, "end": 2000,
+                       "strand": "+"})
+    assert got == "chr1:1,000-2,000 (+)", got
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later
