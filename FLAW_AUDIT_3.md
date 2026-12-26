@@ -1625,3 +1625,31 @@ with a bool identity, mutation row with a bool identity and an inf start
 coordinate, nan/inf detected row) added to test_exports.py. Exports
 106/106 EXPORTS PASS; engine 270/270 ALL PASS.
 
+## flaw 632 (Sat Dec 26 2026, segment 49, ~8:40-8:55 PM PKT)
+
+**Surface:** both text exports - `_write_csv`'s `guarded()` cell loop and
+`_write_txt`'s final write point (app.py). The JSON export is already
+safe: `ensure_ascii` escapes U+0000 as \u0000, so every reader accepts it
+(the flaw 447 lane).
+
+**Bug:** a NUL byte is not text, and the two text exports never said so.
+A consumer-supplied report row (or a contig name from binary junk read as
+text) carrying U+0000 passed every reader (`_badge_text`, `_cell_num`,
+`_shorten` all pass unknown scalars through) and landed RAW in the export
+files: probed before the fix, one detected row with `gene: "blaKP\x00C"`
+exported a CSV holding 3 NUL bytes and a TXT whose highest-identity line
+read `blaKP\x00C-2`. A CSV with a NUL byte is a file no downstream tool
+opens cleanly: Excel flags it as corrupt and offers repair, strict RFC
+4180 readers refuse it outright - the exact every-downstream-tool promise
+flaw 447 already keeps for the JSON export.
+
+**Fix:** `guarded()` strips U+0000 from every string cell before the
+TEXT_COLS / strand / raw branches (so a NUL inside a numeric-string cell
+cannot survive the raw branch either), and `_write_txt` strips it once at
+its single write point. The rest of the text survives (`blaKPC`,
+`ctg1`); no row is invented or dropped.
+
+**Tests:** `test_export_text_strips_nul_bytes` (CSV + TXT round-trip with
+a NUL in gene/allele/contig, text survival asserted) added to
+test_exports.py. Exports 107/107 EXPORTS PASS; engine 270/270 ALL PASS.
+

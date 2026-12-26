@@ -2045,6 +2045,34 @@ def test_csv_number_cells_reject_bools_and_nonfinite():
     assert rows2[1][4] == "" and rows2[1][5] == "", rows2[1]
 
 
+def test_export_text_strips_nul_bytes():
+    """flaw 632: a NUL byte is not text. A consumer-supplied row (or a
+    contig name from binary junk read as text) carrying U+0000 passed RAW
+    into the text exports: the CSV landed with NUL bytes Excel flags as a
+    corrupt file and strict RFC 4180 readers refuse, and the TXT summary
+    carried the same poison in its highest-identity line, breaking the same
+    every-downstream-tool promise flaw 447 already keeps for the JSON
+    export (ensure_ascii escapes NUL there). A NUL is stripped and the rest
+    of the text survives; no row is invented or dropped."""
+    import tempfile, os
+    rep = {"detected": [{"gene": "blaKP\x00C", "allele": "blaKP\x00C-2",
+                         "identity_pct": 99.0, "contig": "ctg\x001"}],
+           "mutations": [], "partial": [], "low_confidence": [],
+           "by_class": []}
+    d = tempfile.mkdtemp()
+    app._write_csv(rep, {}, os.path.join(d, "nul.csv"))
+    app._write_txt(rep, {}, os.path.join(d, "nul.txt"))
+    csv_raw = open(os.path.join(d, "nul.csv"), "rb").read()
+    txt_raw = open(os.path.join(d, "nul.txt"), "rb").read()
+    assert b"\x00" not in csv_raw, "NUL survived the CSV export"
+    assert b"\x00" not in txt_raw, "NUL survived the TXT export"
+    csv_text = csv_raw.decode("utf-8-sig")
+    assert "blaKPC" in csv_text and "ctg1" in csv_text, csv_text
+    assert "99.0" in csv_text, csv_text
+    txt_text = txt_raw.decode("utf-8")
+    assert "blaKPC-2" in txt_text, [l for l in txt_text.splitlines() if "KP" in l]
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

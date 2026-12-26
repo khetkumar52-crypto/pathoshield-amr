@@ -682,6 +682,17 @@ def _write_csv(report, meta, path):
         def guarded(row):
             out = []
             for i, c in enumerate(row):
+                # flaw 632: a NUL byte is not text. A consumer-supplied row
+                # (or a contig name from binary junk read as text) can carry
+                # U+0000, and the writer passed it through RAW: the exported
+                # CSV is a file no downstream tool can open cleanly (Excel
+                # flags it as corrupt and offers repair, strict RFC 4180
+                # readers refuse it), which breaks the same promise flaw 447
+                # already keeps for the JSON export. A NUL is stripped and
+                # the rest of the text survives; the read never invents or
+                # silently drops the row.
+                if isinstance(c, str) and "\x00" in c:
+                    c = c.replace("\x00", "")
                 if i in TEXT_COLS:
                     out.append(str(_csv_safe(c)))
                 elif i == 15 and str(c) not in ("", "+", "-"):
@@ -985,7 +996,10 @@ def _write_txt(report, meta, path):
     L.append("Screened against %s"
              % (_badge_text(meta.get("db_line")) or "CGE ResFinder + PointFinder"))
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(L) + "\n")
+        # flaw 632: the same NUL law the CSV applies, at the TXT's single
+        # write point: a NUL byte a consumer-supplied row carried must not
+        # land raw in the machine-readable summary text.
+        fh.write("\n".join(L).replace("\x00", "") + "\n")
 
 # ------------------------------------------------------------------ screening
 
