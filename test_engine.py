@@ -5178,6 +5178,23 @@ def test_num_or_reads_a_number_beyond_float_range_as_the_default():
     assert app._num_or("12", 0.90) == 12
     assert app._num_or(12.5, 0.90) == 12.5
 
+def test_display_sort_id_reads_a_number_beyond_float_range_as_zero():
+    """flaw 638: flaw 636 fixed five sites of the beyond-float-range law but
+    missed the flaw 581 display sort's own number reader, _sort_id: a huge INT
+    passed math.isfinite(v) directly, which raises OverflowError past every
+    guard, and the sort sits inside the main screening run, so one corrupted
+    row took the whole finished screen to the unexpected-error card (the
+    exact shape flaws 517/581 rule out). An unshowable number sorts as 0.0
+    like every other unreadable value."""
+    import app
+    assert app._sort_id(10**400) == 0.0
+    assert app._sort_id(int("9" * 400)) == 0.0
+    assert app._sort_id(float("inf")) == 0.0
+    assert app._sort_id(True) == 0.0
+    assert app._sort_id("99") == 0.0
+    assert app._sort_id(97.5) == 97.5
+    assert app._sort_id(12) == 12.0
+
 
 def test_hit_rank_reads_a_number_beyond_float_range_as_the_lowest_tier():
     """flaw 636: _hit_rank called float(h.get(...)) and an int beyond float

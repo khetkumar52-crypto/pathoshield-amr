@@ -1731,3 +1731,47 @@ permission asks, milestone-only).**
 - **Probe:** `_drug_chips([[1, 2], [3]])` was "<span class=\"ps-drug\">[1</span><span class=\"ps-drug\">2]</span><span class=\"ps-drug\">[3]</span>"; now "". `_drug_chips({b"ampicillin": 1})` was a "b'ampicillin'" chip; now "ampicillin". Plain strings, numbers and the 576/590 pins unchanged.
 - **Tests:** exports `test_drug_chips_nested_container_items_never_leak_shapes`.
 - **Status:** engine suite 273 -> **273**/273 ALL PASS (the 576/590 pin updated: a nested dict item now drops out instead of reading as its str() text); exports 118 -> **119**/119 EXPORTS PASS.
+
+## flaw 638 - a number beyond float range still reached isfinite() at two sites of the 636 law itself
+
+**Found (Sun Dec 27, 2:29 AM PKT, segment 55):** flaw 636 taught "a number
+beyond float range reads as the default" and patched five sites, but a huge
+INT (e.g. 10**400 from a junk numeric string parse) reaches
+`math.isfinite(v)` directly, and `isfinite` raises OverflowError
+("int too large to convert to float") before any isinstance check can
+protect it. Two sites of the law's own surface still had the bare read:
+
+1. `_sort_id` (app.py, the flaw 581 display sort's number reader, defined
+   nested inside the main screening run): `math.isfinite(v)` raised
+   OverflowError on a huge-int identity_pct, and the sort sits inside the
+   run's try, so ONE corrupted row took the whole finished screen to the
+   unexpected-error card - the exact "one odd row cannot crash the sort"
+   shape flaws 517/581 rule out. Promoted `_sort_id` to a module-level
+   helper (testable) with the try-wrapped read: bool and non-numbers sort
+   as 0.0, a float/isfinite read inside (ValueError, OverflowError) sorts
+   unshowable numbers as 0.0, real numbers keep their value.
+
+2. `_prune_report_files` (app.py, min_age_seconds freshness check): the
+   isfinite guard sat bare in the isinstance chain, so a huge-int
+   min_age_seconds raised OverflowError past it, and the prune runs INSIDE
+   the run's try, so the except then deleted every report the run had just
+   written and showed the error card for a screen that had already
+   succeeded - a destruction-after-success path. The isfinite read now
+   runs in its own try; beyond-float-range reads as the default 3600,
+   matching flaw 572's garbage-reads-as-default law.
+
+**Why it survived 636:** the 636 sweep grepped conversion sites
+(`float(`, `Decimal(`) and added isinstance+isfinite chains, but every
+chain it ADDED carried the bug itself: `not math.isfinite(v)` evaluates
+isfinite BEFORE the isinstance arms can short-circuit it, unless the
+isinstance check runs first. The law is now: the isinstance gate runs
+first; the isfinite read is wrapped; OverflowError reads as the default.
+
+**Fix:** try-wrapped isfinite at both sites; `_sort_id` hoisted to module
+level so the law is directly testable.
+
+**Tests:** engine `test_display_sort_id_reads_a_number_beyond_float_range_as_zero`
+(huge int, inf, bool, str -> 0.0; real numbers keep their value); exports
+`test_prune_min_age_beyond_float_range_reads_as_the_default` (huge-int
+min_age prunes exactly like the default 3600, reports survive per keep).
+274 engine + 120 export tests ALL PASS.

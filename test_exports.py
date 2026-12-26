@@ -1513,6 +1513,23 @@ def test_prune_never_deletes_a_fresh_report_someone_may_download():
     left = sorted(os.listdir(d))
     assert left == ["fresh_2.json", "fresh_3.json", "fresh_4.json"], left
 
+def test_prune_min_age_beyond_float_range_reads_as_the_default():
+    """flaw 638: a huge INT min_age_seconds passed math.isfinite() directly,
+    which raises OverflowError past the guard, and the prune runs inside the
+    run's try, so the except then deleted every report the run had just
+    written. A number beyond float range reads as the default 3600, the same
+    law flaw 636 applied to its five sites."""
+    import tempfile as tf, time
+    d = tf.mkdtemp()
+    now = time.time()
+    for i in range(5):
+        p = os.path.join(d, f"aged_{i}.json")
+        open(p, "w").write("x")
+        os.utime(p, (now - 7200, now - 7200))
+    removed = app._prune_report_files(d, "aged_", keep=2, min_age_seconds=10**400)
+    assert removed == 3, removed
+    assert len(os.listdir(d)) == 2, sorted(os.listdir(d))
+
 
 def test_db_complete_requires_allele_files():
     """_db_complete_at used to accept a database stripped to its phenotype

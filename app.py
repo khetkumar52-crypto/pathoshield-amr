@@ -386,6 +386,26 @@ def refdb_cache_has(species):
     with _refdb_lock:
         return key in _refdb_cache
 
+def _sort_id(v):
+    """The flaw 581 display sort's number reader. The flaw 581/504/515 law: a
+    finite number keeps its value, everything else sorts as 0 (last among its
+    class), never a crash.
+    flaw 638: flaw 636 taught "a number beyond float range reads as the
+    default" and fixed five sites, but missed this one: a huge INT passed
+    isfinite(v) directly, which raises OverflowError (int too large to
+    convert to float) past every guard, and the sort sits inside the main
+    screening run, so ONE corrupted row took the whole finished screen to the
+    unexpected-error card - the exact one-odd-row-kills-the-screen shape
+    flaws 517/581 rule out. The float/isfinite read now runs inside a try;
+    an unshowable number sorts as 0 like every other unreadable value."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return 0.0
+    try:
+        return float(v) if math.isfinite(v) else 0.0
+    except (ValueError, OverflowError):
+        return 0.0
+
+
 def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     """Keep only the newest `keep` report files: a long-lived Space otherwise
     accumulates one JSON/CSV/TXT triple per run until its disk fills.
@@ -415,10 +435,20 @@ def _prune_report_files(directory, prefix, keep=30, min_age_seconds=3600):
     # freshness comparison (now - mtime < 'nan' is a TypeError): it reads
     # as the default 3600, so a caller passing garbage can never disable
     # the age guard that protects a report someone is about to download
-    if (isinstance(min_age_seconds, bool)
-            or not isinstance(min_age_seconds, (int, float))
-            or not math.isfinite(min_age_seconds)):
+    if isinstance(min_age_seconds, bool) or not isinstance(min_age_seconds, (int, float)):
         min_age_seconds = 3600
+    else:
+        # flaw 638: a huge INT min_age passed isfinite() directly, which
+        # raises OverflowError past this guard, and the prune runs INSIDE the
+        # run's try, so the except then deleted every report the run had just
+        # written and showed the error card for a screen that had already
+        # succeeded. The 636 law: a number beyond float range reads as the
+        # default 3600.
+        try:
+            if not math.isfinite(min_age_seconds):
+                min_age_seconds = 3600
+        except (ValueError, OverflowError):
+            min_age_seconds = 3600
 
     try:
         import time as _time
@@ -1343,9 +1373,7 @@ def run_screen(fasta_text, species_choice, source_name=None, progress=None):
         # with TypeError on the unary minus. The same _num_pct law the TXT export
         # uses reads the field: a finite number keeps its value, everything else
         # sorts as 0 (last among its class), never a crash.
-        def _sort_id(v):
-            return (float(v) if isinstance(v, (int, float)) and not isinstance(v, bool)
-                    and math.isfinite(v) else 0.0)
+        # flaw 638: the sort's number reader is the module-level _sort_id below
         report["detected"] = sorted(report["detected"],
                                     key=lambda h: (h.get("drug_class", ""), -_sort_id(h.get("identity_pct"))))
         report["partial"] = sorted(report["partial"],
