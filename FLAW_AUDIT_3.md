@@ -1380,3 +1380,9 @@ files" - a lie about the cause (a probe with a real beta-lactam.fsa holding
 exist: file count, skipped counts by reason, and the same re-extract
 advice; the old no-files wording survives only for a genuinely fileless
 dir. Companion test proves a real-length allele still loads. 2 tests.
+
+## flaw 610 [TXT TAILS + HIGHEST CALL + BY-CLASS FALLBACK READ VALUE NOT SHAPE]
+- found (live probe): _write_txt's "Highest-identity call" line, the partial-hits tail, the low-confidence tail and the by-class non-dict fallback read allele/identity/coverage raw, so a bytes allele printed b'blaOXA-48' into the highest call, b'beta-lactam' into by_class, "b'blaCTX-M-15' (b'88.1'% id, ['55.0']% cov)" into the partial tail and "{'n': 'dfrA14'} (None% id, b'61.0'% cov)" into the low-confidence tail. The flaw 604/605 badge law never reached these four TXT sites.
+- fix: the _num_pct/_fmt_pct number laws hoisted out of the detected block to function level (the tails can now use them even when no call was detected); _fmt_pct's non-numeric fallback now reads _badge_text instead of str(); the highest-identity allele, both tails' allele/identity/coverage and the by-class fallback all read through _badge_text.
+- verified (post-fix probe): "Highest-identity call: blaOXA-48 at 97.5% identity", "  beta-lactam", "  blaCTX-M-15 (88.1% id, 55.0% cov)" - junk list NONE.
+- tests: test_txt_tails_read_value_not_shape added; a dict allele reads its keys per the flaw 601 law. Exports 95/95 PASS (was 94), engine 254/254 ALL PASS.
