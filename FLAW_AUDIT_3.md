@@ -1501,3 +1501,16 @@ test `test_point_scan_tolerates_corrupt_pf_bookkeeping` corrupts all four
 attrs with None/'x'/5/[]/0.5 on the real rpoB H195N fixture and asserts the
 corruption changes NOTHING about the biology: the same H195N row fires,
 mapped genes still report. Engine suite 264 ALL PASS; exports 103 PASS.
+
+## flaw 625 [T]
+load_truth_records read examples/truth.json with plain json.load, whose
+default object_pairs_hook silently keeps only the LAST copy of a duplicated
+key: a hand-edited or badly re-fetched truth.json with the same sample listed
+twice read as a normal file, the earlier copy vanished from the record
+cross-check, and main() then failed with "truth.json is missing records for
+X" about a key the file plainly contains, twice. Patch: load_truth_records
+now reads through _no_duplicate_keys, so a duplicate key anywhere in the
+file (top level or nested) is a loud, clear SystemExit naming the key; a
+valid file parses exactly as before. Regression test
+`test_truth_json_duplicate_keys_fail_loud` covers both duplicates and the
+untouched-parse. Engine suite 265 ALL PASS; exports 103 PASS.

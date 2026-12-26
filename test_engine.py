@@ -5810,5 +5810,29 @@ def test_point_scan_tolerates_corrupt_pf_bookkeeping():
                     % (mapped,))
 
 
+
+def test_truth_json_duplicate_keys_fail_loud():
+    """flaw 625: json.load's default hook silently kept only the LAST copy of
+    a duplicated key, so a hand-edited truth.json with the same sample listed
+    twice read as a normal file, the earlier copy vanished from the record
+    cross-check, and main() then failed with "truth.json is missing records
+    for X" about a key the file plainly contains - twice. load_truth_records
+    now reads through _no_duplicate_keys: a duplicate key (top level or
+    nested) is a loud, clear SystemExit naming the key; a valid file parses
+    exactly as before."""
+    import json as json_mod
+    import benchmark
+    for text, dup_key in (('{"S1": {"record": "a"}, "S1": {"record": "b"}}', 'S1'),
+                          ('{"S1": {"record": "a"}, "S2": {"record": "b", "record": "c"}}', 'record')):
+        try:
+            json_mod.loads(text, object_pairs_hook=benchmark._no_duplicate_keys)
+            raise AssertionError("a duplicate key must fail loud, got a clean parse")
+        except SystemExit as e:
+            assert dup_key in str(e), (dup_key, str(e))
+    out = json_mod.loads('{"S1": {"record": "a"}, "S2": {"record": "b"}}',
+                         object_pairs_hook=benchmark._no_duplicate_keys)
+    assert out == {"S1": {"record": "a"}, "S2": {"record": "b"}}, out
+
+
 if __name__ == '__main__':
     _run_engine_tests()

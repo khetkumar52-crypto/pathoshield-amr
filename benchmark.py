@@ -84,6 +84,26 @@ def check_truth_shape():
             isinstance(v, str) and v.strip() for v in alias_vals), \
             f"ALIASES[{alias_key!r}] must be a list of non-empty strings"
 
+def _no_duplicate_keys(pairs):
+    """flaw 625: json.load's default hook silently keeps only the LAST copy
+    of a duplicated key, so a hand-edited or badly re-fetched truth.json with
+    the same sample listed twice read as a normal file, the earlier copy
+    vanished from the record cross-check, and main() then failed with
+    "truth.json is missing records for X" about a key the file plainly
+    contains - twice. A duplicate key is now a loud, clear failure naming
+    the key instead of a silent rewrite followed by a confusing error."""
+    seen, out = set(), {}
+    for key, value in pairs:
+        if key in seen:
+            raise SystemExit(f"examples/truth.json lists {key!r} twice; a "
+                             "duplicated sample key silently dropped one copy "
+                             "from the record cross-check. Remove the "
+                             "duplicate and rerun the benchmark.")
+        seen.add(key)
+        out[key] = value
+    return out
+
+
 def load_truth_records():
     """examples/truth.json carries the NCBI record identity per sample; the harness
     checks every TRUTH key exists there so record data is never duplicated here."""
@@ -93,7 +113,7 @@ def load_truth_records():
         return {}
     try:
         with open(tp, encoding="utf-8") as fh:
-            return json.load(fh)
+            return json.load(fh, object_pairs_hook=_no_duplicate_keys)
     except json.JSONDecodeError as xe:
         raise SystemExit(f"examples/truth.json is not valid JSON at line {xe.lineno}: "
                          f"{xe.msg}. Fix or delete the file (it is re-fetched with the "
