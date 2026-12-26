@@ -1769,6 +1769,27 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_txt_byclass_and_csv_pmids_read_value_not_shape():
+    """flaw 616: the TXT by-class line and the CSV Evidence column read the
+    badge law - a bytes drug_class/genes name decodes in the summary line
+    (never b'ZZZ':) and a bytes pmids field decodes in the CSV (never the
+    repr in the machine-readable column)."""
+    row = {"gene": "v_gene", "allele": "v_allele", "drug_class": b"ZZZ",
+           "pmids": b"12345678"}
+    rep = {"detected": [row], "mutations": [row], "by_class": [row],
+           "partial": [row], "low_confidence": [row]}
+    with tempfile.TemporaryDirectory() as td:
+        cp, tp = os.path.join(td, "r.csv"), os.path.join(td, "r.txt")
+        app._write_csv(rep, rep, cp)
+        app._write_txt(rep, rep, tp)
+        txt, csv_text = open(tp).read(), open(cp).read()
+    for junk in ("b'", "['", '{"'):
+        assert junk not in txt, junk
+        assert junk not in csv_text, junk
+    assert "ZZZ: " in txt or "ZZZ:" in txt
+    assert "12345678" in csv_text
+
+
 def test_nonfinite_floats_read_missing_never_nan_text():
     """flaw 615: a non-finite float (nan, inf) reads as MISSING in every HTML
     cell, never as the literal text 'nan'/'inf' in a gene, allele, chip,

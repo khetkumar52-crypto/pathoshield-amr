@@ -1417,3 +1417,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: _badge_text (engine) now reads a non-finite float as missing ('', the None read; flaw 577's law for numbers, flaw 447's law for JSON, one law everywhere), with `import math` added; _mut_num (app) reads a non-finite float as '?' like None. The CSV/TXT number cells keep flaw 447's documented 'nan' (a number that prints as nan is honest in a spreadsheet).
 - verified (post-fix probe): all-nan/inf report renders - >nan<, >inf<, >None<, junk all NONE; the mutations line reads 'mapped ?% id, ?% cov' exactly as a None percentage does.
 - tests: test_nonfinite_floats_read_missing_never_nan_text added. Exports 100/100 PASS (was 99), engine 254/254 ALL PASS.
+
+## flaw 616 [TXT BY-CLASS LINE + CSV PMIDS READ VALUE NOT SHAPE]
+- found (all-field fuzzer over the CSV and TXT exports, bytes/None/list/dict/nan/-7/""/10^21 in every field): two survivors. (1) The TXT by-class summary line read drug_class and its gene names through the flaw 545 _text reader, so a bytes class printed as the literal line "  b'ZZZ':" in the summary a human reads (list/dict names printed ['AAA']: and {'K':). (2) The CSV Evidence column's _csv_pmids decoded containers (flaw 590/596) but let a bytes field fall through to str(), so the machine-readable pmids column carried b'ZZZ' while the HTML side rendered the same row clean.
+- fix: the TXT by-class line reads _badge_text (bytes decode, containers join) for the class and every gene name; _csv_pmids decodes bytes first.
+- verified (post-fix probe): all-bytes rows across all five sections - CSV junk NONE, TXT junk NONE; the by-class line reads "ZZZ: GG", the Evidence cell reads 12345678.
+- tests: test_txt_byclass_and_csv_pmids_read_value_not_shape added. Exports 101/101 PASS (was 100), engine 254/254 ALL PASS.

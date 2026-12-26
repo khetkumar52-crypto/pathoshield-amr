@@ -571,6 +571,10 @@ def _csv_pmids(pmids):
     # like the HTML law joins them; the unordered ones sort by text first,
     # lists/tuples keep their (meaningful) input order. Scalars read as
     # their text (flaw 513).
+    # flaw 616: a bytes-wrapped pmids field decodes like the HTML law decodes
+    # it, never the b'...' repr in the machine-readable Evidence column
+    if isinstance(pmids, (bytes, bytearray)):
+        pmids = pmids.decode("utf-8", "replace")
     if isinstance(pmids, (list, tuple)):
         return "; ".join(str(p_) for p_ in pmids)
     if isinstance(pmids, (dict, set, frozenset)):
@@ -840,8 +844,10 @@ def _write_txt(report, meta, path):
     _bc = report.get("by_class", [])
     for c in (_bc if isinstance(_bc, (list, tuple)) else []):
         if isinstance(c, dict):
-            L.append("  %s: %s" % (_text(c.get("drug_class", "")) or "unknown class",
-                                    ", ".join(_text(g) for g in c.get("genes", []) or [])))
+            # flaw 616: the by-class line reads the badge law like every other
+            # text it prints - a bytes class/genes name decodes, never b'x'
+            L.append("  %s: %s" % (_badge_text(c.get("drug_class", "")) or "unknown class",
+                                    ", ".join(_badge_text(g) for g in c.get("genes", []) or [])))
         else:
             L.append("  %s" % _badge_text(c))
     if muts:
