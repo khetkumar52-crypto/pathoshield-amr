@@ -1461,3 +1461,27 @@ flaw-620 test - exactly the "a test added later silently never ran" failure the
 runner's own docstring claims to have fixed. Patch: the runner block moved to
 the end of test_engine.py, after every test def; discovery now sees the whole
 module. Suite count 255 -> 262, all green.
+
+## flaw 622 [W]
+detect_point_mutations crashed on a database whose mutation_tables lost its
+dict shape (None, a string, a number, a list: a damaged cache or hand-rebuilt
+reference). The crash was AttributeError on .get at the first mapped species,
+AFTER the databases had already loaded: the flaw 549 guard covers
+species_tables but mutation_tables was read raw at both _usable_mut_rows call
+sites. Live-probed with a real pointfinder fixture (rpoB H195N fires, then
+corruption of mutation_tables crashes). Patch: a mut_view dict-shaped mirror
+of the tables, built once at the scan's entry under the flaw 549 law; a lost
+shape reads as no mutation rows for any species, so mapped genes still report,
+zero rows vote, the scan completes with zeroed point stats. Regression test
+`test_detect_point_mutations_reads_the_mutation_tables_shape_law` covers
+None/'x'/5/list/float with a real mapping fixture.
+
+## flaw 623 [T]
+The flaw 621 fix moved the test runner below every test def, but any test
+APPENDED after it was still silently skipped: flaw 622's own regression test
+never ran (263 defs, 262 ran) because the runner executes during module load.
+Patch: the runner is now a function `_run_engine_tests()` with a never-ran
+tripwire - any test_* function discovery did not run means a test was defined
+after the runner executes, and that fails the suite LOUDLY with the skipped
+names (exit 1), never silently. The call line stays the last line of the file.
+Suite count 262 -> 263, all green.

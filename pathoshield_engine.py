@@ -2834,6 +2834,17 @@ def detect_point_mutations(genome_index, refdb):
     # of "'X' object has no attribute 'items'" ending the point scan
     if not isinstance(_species_view, dict):
         _species_view = {}
+    # flaw 622: the mutation-tables mirror of the flaw 620 family-index law.
+    # A database whose mutation_tables lost its dict shape (None, a string, a
+    # number, a list: a damaged cache or hand-rebuilt reference) crashed the
+    # WHOLE point scan with AttributeError on .get the moment one species
+    # actually mapped a wild-type gene, after the databases had already
+    # loaded. The flaw 549 law reads a shape the tables no longer carry as no
+    # mutation rows for any species: mapped genes still report, zero rows
+    # vote, the scan completes with zeroed point stats.
+    mut_view = (refdb.mutation_tables
+                if isinstance(getattr(refdb, "mutation_tables", None), dict)
+                else {})
     for sp, wts in _species_view.items():
         if not isinstance(wts, dict):
             continue
@@ -2995,7 +3006,7 @@ def detect_point_mutations(genome_index, refdb):
                                      'contig': st['contig'],
                                      'start': int(st['start']), 'end': int(st['end'])})
             mapped_gene_keys.add((sp, root_gene))
-            muts = _usable_mut_rows(refdb.mutation_tables.get(sp, []))
+            muts = _usable_mut_rows(mut_view.get(sp, []))
             needed_starts = {promo + (m['codon'] - 1) * 3 for m in muts
                              if m.get('wt_key', m['gene']) == gene and m['codon'] > 0
                              and m.get('type', 'AA') == 'AA'}
@@ -3043,7 +3054,7 @@ def detect_point_mutations(genome_index, refdb):
                 _reg_hi = _g1
                 # walk the wild-type against seg, but only track the codon starts
                 # the species' mutation table actually asks about (not every base)
-                muts = _usable_mut_rows(refdb.mutation_tables.get(sp, []))
+                muts = _usable_mut_rows(mut_view.get(sp, []))
                 needed_starts = {promo + (m["codon"] - 1) * 3 for m in muts
                                  if m.get("wt_key", m["gene"]) == gene and m["codon"] > 0
                                  and m.get("type", "AA") == "AA"}

@@ -5684,9 +5684,54 @@ def test_detect_alleles_reads_the_family_index_shape_law():
         assert stats["families_total"] == 0, "no families indexed must read 0, got %r" % (stats["families_total"],)
 
 
-if __name__ == '__main__':
-    print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
-    'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
+def test_detect_point_mutations_reads_the_mutation_tables_shape_law():
+    """flaw 622: a database whose mutation_tables lost its dict shape (None, a
+    string, a number, a list: a damaged cache or hand-rebuilt reference)
+    crashed the WHOLE point scan with AttributeError on .get the moment one
+    species actually mapped a wild-type gene, after the databases had already
+    loaded. The flaw 549 law reads a shape the tables no longer carry as no
+    mutation rows for any species: mapped genes still report, zero rows vote,
+    the scan completes with zeroed point stats."""
+    import pathoshield_engine as pe
+    import random
+    random.seed(431)
+    wt = ''.join((random.choice('ACGT') for _ in range(600)))
+    p195 = 194 * 3
+    wt = wt[:p195] + 'CAT' + wt[p195 + 3:]
+    genome = wt[:p195] + 'AAT' + wt[p195 + 3:]
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp8')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'rpoB.fsa'), 'w') as fh:
+            fh.write('>rpoB_wt\n' + wt + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\nAA\tH\t195\t#rpoB_1_LR027516.1\tN\tRifampicin\tres\t1\tx\t\n')
+        rdb = pe.ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir, pointfinder_species=['testsp8'])
+        gi = pe.GenomeIndex([('g1', genome)])
+        for bad in (None, 'x', 5, [], 0.5):
+            rdb.mutation_tables = bad
+            muts, mapped, stats = pe.detect_point_mutations(gi, rdb)
+            assert isinstance(muts, list), "no mutation rows may read as zero rows, got %r" % (type(muts).__name__,)
+            assert muts == [], "a broken mutation table must vote on nothing, got %r" % (muts,)
+            assert mapped, "the mapped wild-type gene must still report, got %r" % (mapped,)
+
+
+def _run_engine_tests():
+    '''Structural discovery: every test_* function defined in this module runs,
+    in definition order. The old runner named tests in a hand-maintained tuple:
+    any test added later silently never ran - 25 of 67 were skipped, including
+    a regression test that FAILS. Discovery is structural; the flaw 621 fix
+    moved the runner below every test def, and flaw 623 adds a tripwire: a
+    test_* function the runner did not run means a test was defined after
+    this runner executes (any future append below the call line), and that
+    fails the suite loudly with the skipped names, never silently.'''
     import types
     ran, failed = ([], [])
     for name, obj in list(globals().items()):
@@ -5698,8 +5743,19 @@ if __name__ == '__main__':
             except Exception as e:
                 failed.append((name, repr(e)))
                 print(f'  FAIL {name}: {e!r}')
+    defined = set(n for n, o in globals().items()
+                  if n.startswith('test_') and isinstance(o, types.FunctionType))
+    missed = sorted(defined - set(ran))
+    if missed:
+        print(f'{len(missed)} TESTS NEVER RAN (defined after the runner executes): '
+              + ', '.join(missed))
+        raise SystemExit(1)
     print(f'RAN {len(ran)} tests')
     if failed:
         print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
         raise SystemExit(1)
     print('ALL PASS')
+
+
+if __name__ == '__main__':
+    _run_engine_tests()
