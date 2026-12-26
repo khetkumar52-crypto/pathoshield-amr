@@ -2690,7 +2690,16 @@ def _usable_mut_rows(raw_rows):
         # None. A copy keeps the caller's table untouched.
         m = dict(m)
         for key in ("acc", "class", "phenotype", "mechanism", "pmids", "notes", "ref_nuc"):
-            if not isinstance(m.get(key), str):
+            val = m.get(key)
+            # flaw 602: a bytes-wrapped metadata field carries its REAL content
+            # (an accession, a class, a PMID list) - the flaw 595 law decodes it
+            # as text instead of blanking it to "", which lost the accession
+            # (gene_ref fell back to the synthetic {root_gene}_wt) and the
+            # class/evidence/notes along with it. Containers still read "" (the
+            # flaw 573 law: no readable single text, no invented join).
+            if isinstance(val, (bytes, bytearray)):
+                m[key] = val.decode("utf-8", "replace")
+            elif not isinstance(val, str):
                 m[key] = ""
         res_nucs = m.get("res_nucs")
         m["res_nucs"] = [t for t in res_nucs

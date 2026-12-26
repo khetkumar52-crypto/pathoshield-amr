@@ -5504,6 +5504,34 @@ def test_is_critical_and_interpret_tails_read_shape_not_repr():
     assert line["genes"] == ["blaKPC"], line
 
 
+
+def test_usable_mut_rows_decodes_bytes_metadata_never_blanks():
+    """flaw 602: the flaw 578 metadata normalization blanked a bytes-wrapped
+    field to "" instead of decoding it, so a species-table row carrying its
+    real accession as bytes lost it: gene_ref fell back to the synthetic
+    "{root_gene}_wt" and the class/evidence/notes read empty. The flaw 595
+    law decodes bytes as text; containers stay "" (the flaw 573 law - no
+    readable single text, no invented join) and missing fields still read
+    ""."""
+    import pathoshield_engine as pe
+    rows = pe._usable_mut_rows([
+        {"codon": 83, "wt_key": "gyrA", "gene": "gyrA", "acc": b"AF123456",
+         "class": b"Quinolone", "phenotype": "Ciprofloxacin R",
+         "mechanism": b"target", "pmids": b"12345678", "notes": b"gyrA S83L",
+         "ref_nuc": "ATC"},
+        {"codon": 87, "wt_key": "gyrA", "gene": "gyrA", "acc": ["AF999999"],
+         "class": "Quinolone", "phenotype": "Ciprofloxacin R"},
+        {"codon": 91, "wt_key": "gyrA", "gene": "gyrA"}])
+    real = rows[0]
+    assert real["acc"] == "AF123456", real
+    assert real["class"] == "Quinolone", real
+    assert real["mechanism"] == "target", real
+    assert real["pmids"] == "12345678", real
+    assert real["notes"] == "gyrA S83L", real
+    assert rows[1]["acc"] == "" and rows[1]["class"] == "Quinolone", rows[1]
+    assert rows[2]["acc"] == "" and rows[2]["class"] == "", rows[2]
+
+
 if __name__ == '__main__':
     print(f'PathoShield {PATHOSHIELD_VERSION} engine tests')
     'Run EVERY test_* function defined in this module, in definition order.\n    The old runner named tests in a hand-maintained tuple: any test added\n    later silently never ran - 25 of 67 were skipped, including a regression\n    test that FAILS (its fixture lacked a field the readout reads) and the\n    multi-copy readout tests. Discovery here is structural: a test defined in\n    this file runs in this file, and a failing test fails the exit code.'
