@@ -143,8 +143,14 @@ def _cite_html(text):
     Splitting FIRST, then escaping each part, keeps the replace from landing
     inside an escaped entity: _esc('x "y" z; tail') ends '&quot; ', whose '; '
     the old single replace mangled into a broken '&quot' plus a stray middot."""
-    if not isinstance(text, str):
-        text = str(text) if text is not None else ""
+    # flaw 618: the citations row reads the badge law (the flaw 601 law, the
+    # flaw 616/617 law for the TXT): a bytes list decodes and a container
+    # joins its parts with "; " so the middot split still renders each one -
+    # never str()'s b'x' / ['x'] repr junk in the page's citations row
+    if isinstance(text, (list, tuple)):
+        text = "; ".join(_badge_text(part) for part in text)
+    else:
+        text = _badge_text(text)
     return " &middot; ".join(_esc(part) for part in text.split("; "))
 
 def _db_complete_at(root, target):

@@ -1429,3 +1429,9 @@ dir. Companion test proves a real-length allele still loads. 2 tests.
 - fix: every meta line reads the badge law (_badge_text, the flaw 601 law): bytes decode, containers join, None falls back to the line's default ("pasted sequence" / "CGE ResFinder + PointFinder").
 - verified (post-fix probe): all-bytes meta across the four lines - TXT junk NONE; the lines read "Input: ZZZ", "Generated: GEN", "Point-mutation scan: T1", "Screened against DB".
 - tests: test_txt_meta_lines_read_value_not_shape added. Exports 102/102 PASS (was 101).
+
+## flaw 618 [CITATIONS ROW READS THE BADGE LAW]
+- found (shape fuzzer over _cite_html): the HTML citations row read str() for a non-string, so a bytes list escaped into the page as b&#x27;CIT&#x27; and a proper citation list escaped as ['C1'] - repr junk in the page, the exact str() hole flaws 601/616/617 closed everywhere else.
+- fix: _cite_html reads the badge law (the flaw 601 law): bytes decode, a list/tuple joins its parts with "; " so the middot split still renders each citation, None stays empty.
+- verified (post-fix probe): b'CIT' -> CIT, ['ref1','ref2'] -> ref1 middot ref2, None -> "", no b' or [' anywhere.
+- tests: test_cite_html_reads_value_not_shape added. Exports 103/103 PASS (was 102).

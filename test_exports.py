@@ -1769,6 +1769,17 @@ def test_txt_tails_read_value_not_shape():
     assert "Partial hits (not calls): 1" in txt
 
 
+def test_cite_html_reads_value_not_shape():
+    """flaw 618: the citations row reads the badge law - a bytes list decodes
+    and a container joins its parts with "; ", never str()'s repr junk."""
+    assert app._cite_html(b'CIT') == "CIT"
+    assert app._cite_html(['ref1', 'ref2']) == "ref1 &middot; ref2"
+    assert app._cite_html(None) == ""
+    assert app._cite_html(5) == "5"
+    assert "b'" not in app._cite_html(b'CIT')
+    assert "['" not in app._cite_html(['r'])
+
+
 def test_txt_meta_lines_read_value_not_shape():
     """flaw 617: the TXT meta lines (Input/Generated/Point-mutation scan/
     Screened against) read the badge law - a bytes meta value decodes in
