@@ -3237,6 +3237,27 @@ def detect_point_mutations(genome_index, refdb):
                             _nstate, _ngap = _wt_span_alignment_state(
                                 blocks, wt_pos, del_len, seq)
                             if _nstate == "deleted":
+                                # flaw 652: flaw 578's law reads a missing or
+                                # wrong-shape res_nucs as [] ("no listed
+                                # alternative, so the row cannot fire a call
+                                # and reads wild-type"), but this firing branch
+                                # indexed res_nucs[0] to build its change label
+                                # WITHOUT that gate: a NUC del row whose
+                                # res_nucs is empty (a damaged or hand-rebuilt
+                                # species table) fired on its deletion span and
+                                # raised IndexError on the empty list, killing
+                                # the WHOLE point scan after the databases
+                                # loaded - the exact shape flaw 578 tolerates
+                                # everywhere else. An empty res_nucs is the
+                                # law's own empty read: the deletion may sit
+                                # there, but the row names no alternative, so
+                                # it cannot fire - the site reads wild-type
+                                # (the flaw 579 convention for its AA twin)
+                                # and the scan moves on. A listed alternative
+                                # keeps the exact previous fire.
+                                if not m["res_nucs"]:
+                                    nucs_read_wildtype += 1
+                                    continue
                                 _te_p, _ts_n = _ngap
                                 if mapped["strand"] == "-":
                                     _bs = _reg_hi - _ts_n

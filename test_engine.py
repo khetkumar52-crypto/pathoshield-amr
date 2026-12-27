@@ -3732,6 +3732,44 @@ def test_write_fasta_skips_records_whose_name_is_not_one_line():
     write_fasta(p4, [("chr1 partial", "ATGC"), ("chr2", "GGTT")])
     assert read_fasta(p4) == [("chr1", "ATGC"), ("chr2", "GGTT")]
 
+def test_pointfinder_nuc_del_row_with_empty_res_nucs_never_fires():
+    """flaw 652 regression: flaw 578's law reads a missing or wrong-shape
+    res_nucs as [] ("no listed alternative, so the row cannot fire a call
+    and reads wild-type"), but the NUC deletion branch indexed
+    m["res_nucs"][0] to build its change label WITHOUT that gate: a NUC del
+    row whose res_nucs is empty (a damaged or hand-rebuilt species table)
+    fired on its deletion span and raised IndexError on the empty list,
+    killing the WHOLE point scan after the databases loaded - the exact
+    shape flaw 578 tolerates everywhere else. An empty res_nucs is the
+    law's own empty read: the row names no alternative, so it cannot fire
+    and the site reads wild-type; a listed alternative keeps the exact
+    previous fire."""
+    import copy, random
+    db = ReferenceDB('refdb', 'pfdb',
+                     pointfinder_species=('mycobacterium_tuberculosis',))
+    tam = copy.deepcopy(db.mutation_tables['mycobacterium_tuberculosis'])
+    assert any((m.get('del_len') and m['gene'] == 'rpoB'
+                and m['codon'] == 1275) for m in tam), 'anchor row missing'
+    for m in tam:
+        if m.get('del_len') and m['gene'] == 'rpoB' and m['codon'] == 1275:
+            m['res_nucs'] = []
+    db.mutation_tables = {'mycobacterium_tuberculosis': tam}
+    wt = db.species_tables['mycobacterium_tuberculosis']['rpoB']
+    random.seed(652)
+    junk = ''.join((random.choice('ACGT') for _ in range(900)))
+    res, _mapped, stats = detect_point_mutations(
+        GenomeIndex([('c1', junk + wt[:1274] + wt[1280:] + junk)]), db)
+    assert not [m for m in res if m['gene'] == 'rpoB' and m['codon'] == 1275], res
+    # the deletion DID sit at 1275: the row made no call and read wild-type
+    assert stats['nucs_read_wildtype'] >= 1, stats
+    # a listed alternative keeps the exact previous fire
+    db2 = ReferenceDB('refdb', 'pfdb',
+                      pointfinder_species=('mycobacterium_tuberculosis',))
+    res2, _m2, _stats2 = detect_point_mutations(
+        GenomeIndex([('c1', junk + wt[:1274] + wt[1280:] + junk)]), db2)
+    dels = [m for m in res2 if m['gene'] == 'rpoB' and m['codon'] == 1275]
+    assert len(dels) == 1 and dels[0]['change'] == 'CGGCAC1275del', dels
+
 def test_codon_key_gates_non_finite_numeric_strings():
     """flaw 649: _codon_key parsed a numeric-string codon through float()
     with no non-finite gate, so a codon cell "nan", "inf" or "1e400" keyed

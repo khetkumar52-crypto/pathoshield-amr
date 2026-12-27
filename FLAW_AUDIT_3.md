@@ -2083,3 +2083,29 @@ ID convention yields ("chr1").
 
 Tests: test_write_fasta_skips_records_whose_name_is_not_one_line (targeted PASS after
 adding write_fasta to the test import line).
+## flaw 652 — the NUC deletion branch indexed res_nucs[0] with no empty gate
+
+Found: Sun Dec 27, 12:58-1:01 PM PKT (hunted read-only while the 651 suite ran; live
+repro proved it). flaw 578's law reads a missing or wrong-shape res_nucs as []
+("no listed alternative, so the row cannot fire a call and reads wild-type"), but
+the NUC deletion branch indexed m["res_nucs"][0] to build its change label WITHOUT
+that gate: a NUC del row whose res_nucs is empty (a damaged or hand-rebuilt species
+table) fired on its deletion span and raised IndexError on the empty list, killing
+the WHOLE point scan after the databases loaded - the exact shape flaw 578
+tolerates everywhere else (and flaw 579's AA twin reads an empty res_list as
+wild-type). Live repro: the MTB rpoB 1275 del row with res_nucs=[] raised
+IndexError from detect_point_mutations on the pre-patch engine.
+
+Fix: the deleted branch reads an empty res_nucs as the 578 law's own empty read -
+the deletion may sit there, but the row names no alternative, so it cannot fire:
+the site reads wild-type (nucs_read_wildtype, the flaw 579 convention) and the scan
+moves on. A listed alternative keeps the exact previous fire (the real CGGCAC1275del
+row still fires verbatim). The other res_nucs reads were already safe: the ins branch
+and the substitution readout use membership (`in m["res_nucs"]`), which is False on
+an empty list.
+
+Probes post-patch: the tampered row makes no call, the deletion's site counts
+wild-type; the real row unchanged (CGGCAC1275del, the flaw 481 shape).
+
+Tests: test_pointfinder_nuc_del_row_with_empty_res_nucs_never_fires (targeted PASS 2,
+with the flaw 481 fire regression beside it).
