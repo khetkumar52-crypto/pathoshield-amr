@@ -6468,6 +6468,44 @@ def test_detect_point_mutations_reads_the_mutation_tables_shape_law():
             assert mapped, "the mapped wild-type gene must still report, got %r" % (mapped,)
 
 
+_RAN_TESTS = None
+
+
+def _unran_test_names():
+    """Test_* function names defined in this module that the runner did NOT run,
+    or None when no runner has run yet (the module was imported, not executed)."""
+    ran = globals().get("_RAN_TESTS")
+    if ran is None:
+        return None
+    import types
+    return sorted(n for n, o in globals().items()
+                  if n.startswith('test_') and isinstance(o, types.FunctionType)
+                  and n not in ran)
+
+
+def _fail_on_unran_tests():
+    """flaw 704: the flaw 623 tripwire lived INSIDE _run_engine_tests, where both
+    of its scans read globals() during the same call - so a test defined AFTER
+    the runner call (any append below the call line, the natural place to add a
+    test) was invisible to both and the tripwire could never fire. Verified on a
+    synthetic module of this file's exact shape: a test_b appended below the
+    call left the tripwire silent and the process at exit 0 with 1 of 2 tests
+    run. This check instead runs from atexit, AFTER every module-level def in
+    the file has executed, so an appended test is visible. It prints the
+    skipped names and forces exit 1 with os._exit, because an exception raised
+    inside an atexit callback is swallowed by Python's "Exception ignored" and
+    leaves the exit code at 0 (verified)."""
+    late = _unran_test_names()
+    if not late:
+        return
+    import sys, os
+    print(f'{len(late)} TESTS NEVER RAN (defined after the runner executes): '
+          + ', '.join(late))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
+
+
 def _run_engine_tests():
     '''Structural discovery: every test_* function defined in this module runs,
     in definition order. The old runner named tests in a hand-maintained tuple:
@@ -6476,7 +6514,11 @@ def _run_engine_tests():
     moved the runner below every test def, and flaw 623 adds a tripwire: a
     test_* function the runner did not run means a test was defined after
     this runner executes (any future append below the call line), and that
-    fails the suite loudly with the skipped names, never silently.'''
+    fails the suite loudly with the skipped names, never silently. Flaw 704:
+    that in-call tripwire could never fire - both of its scans ran inside this
+    same call, so a test appended below the call was invisible to both; the
+    real check is _fail_on_unran_tests(), registered with atexit in the
+    __main__ block so it runs after every def in the file has executed.'''
     import types
     ran, failed = ([], [])
     for name, obj in list(globals().items()):
@@ -6488,13 +6530,12 @@ def _run_engine_tests():
             except Exception as e:
                 failed.append((name, repr(e)))
                 print(f'  FAIL {name}: {e!r}')
-    defined = set(n for n, o in globals().items()
-                  if n.startswith('test_') and isinstance(o, types.FunctionType))
-    missed = sorted(defined - set(ran))
-    if missed:
-        print(f'{len(missed)} TESTS NEVER RAN (defined after the runner executes): '
-              + ', '.join(missed))
-        raise SystemExit(1)
+    # flaw 704: the flaw 623 tripwire compared two globals() scans taken inside
+    # this same call, so a test defined after the call could never be seen and
+    # the tripwire was dead code. What actually ran is recorded in _RAN_TESTS
+    # and _fail_on_unran_tests() runs from atexit, after every def in this file
+    # has executed, where an appended test finally shows up.
+    globals()['_RAN_TESTS'] = set(ran)
     print(f'RAN {len(ran)} tests')
     if failed:
         print(f'{len(failed)} FAILED: ' + ', '.join((n for n, _ in failed)))
@@ -7716,6 +7757,40 @@ def test_required_mutation_token_reads_its_internal_whitespace():
     assert _required_satisfied("", set())
 
 
+def test_runner_tripwire_sees_a_test_defined_after_the_call():
+    """flaw 704: the flaw 623 tripwire compared two globals() scans taken
+    inside _run_engine_tests' single call, so a test appended below the
+    runner call - the natural place to add one - was invisible to both and
+    the tripwire could never fire (verified on a synthetic module of this
+    file's shape: 1 of 2 tests ran, exit 0, no complaint). The real tripwire
+    reads _RAN_TESTS from atexit, after every def in the file has executed.
+    This test drives the scanner directly: a recorded ran-set missing one
+    defined test names exactly that test, a complete ran-set names none,
+    and an imported module (no runner ran) skips the comparison instead of
+    inventing a failure."""
+    import types as _t
+    g = globals()
+    names = {n for n, o in g.items()
+             if n.startswith('test_') and isinstance(o, _t.FunctionType)}
+    assert names, 'no test functions discovered in this module'
+    old = g.get('_RAN_TESTS')
+    victim = sorted(names)[0]
+    g['_RAN_TESTS'] = names - {victim}
+    assert _unran_test_names() == [victim], _unran_test_names()
+    g['_RAN_TESTS'] = set(names)
+    assert _unran_test_names() == []
+    g['_RAN_TESTS'] = None
+    assert _unran_test_names() is None
+    if old is None:
+        g.pop('_RAN_TESTS', None)
+    else:
+        g['_RAN_TESTS'] = old
+
+
 
 if __name__ == '__main__':
     _run_engine_tests()
+    # flaw 704: the tripwire runs at interpreter exit, after any test appended
+    # below this line has executed its def - the only moment it is visible.
+    import atexit
+    atexit.register(_fail_on_unran_tests)

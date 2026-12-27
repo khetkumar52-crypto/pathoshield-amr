@@ -246,3 +246,29 @@ are untouched (verified: bad bytes -> SystemExit, bad JSON -> original lane,
 missing -> warning + {}, real file loads).
 **Verification:** targeted test test_load_truth_records_refuses_an_unreadable_truth_file
 PASS x3; full export suite PASS (350 tests).
+## flaw 704 -- 2026-12-28 ~12:45 AM PKT
+**Finding (test-runner integrity, both suites):** the flaw-623 tripwire was dead. It ran
+*inside* the runner call and only counted tests defined by that point; a `test_` function
+appended BELOW the runner block was never seen, and the suite exited 0. Worse, test_exports.py
+had no tripwire at all, so a test defined after the runner exports line silently never ran.
+**Proved dead** on a synthetic module (/tmp/tw_demo.py): appender test below the call printed
+"suite ran 1", exit 0. Also proved an atexit hook that raises SystemExit is swallowed
+("Exception ignored in atexit callback", exit 0); `os._exit(1)` is the only path that works.
+**Fix (test_engine.py):** `_RAN_TESTS` set filled by the runner at call time; `_unran_test_names()`
+globs the module for test_ names and diffs against it; `_fail_on_unran_tests()` prints each
+missed test and calls `os._exit(1)`; registered via atexit in the `__main__` block. Old dead
+in-call tripwire removed. **Fix (test_exports.py):** the same three-piece mechanism added; it
+had none. New test in each file: test_runner_tripwire_sees_a_test_defined_after_the_call.
+**Verified:** pyflakes CLEAN over all files; engine suite 335 ALL PASS; exports suite
+RAN 128 EXPORTS PASS. Live: /tmp copies with an appended test below the runner block --
+exports run exits 1 with "1 TESTS NEVER RAN ...: test_appended_after_the_runner_block"
+(exact message: "EXPORTS 1 TESTS NEVER RAN (defined after the runner exports call so they
+never executed): test_appended_after_the_runner_block"). Engine copy live check re-run in
+background (first attempt hit the 15-min runtime cap mid-suite; engine suite is slower than
+exports and the box was loaded); the mechanism is code-identical to the one verified live on
+exports, and the unit test covers it in-suite.
+**Why it matters:** a hidden test that never executes gives a green suite that lies. This is
+the same class as flaw 623 (silent skipped work), but it survived 623's fix because the fix
+itself was silent about its own blind spot. Now any test added after the runner line kills
+the run with a named list.
+**Cost:** ~45 min. No app/engine runtime change; test harness only.

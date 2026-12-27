@@ -2573,6 +2573,72 @@ def _find_snippet(html, needle):
 
 
 
+_RAN_TESTS = None
+
+
+def _unran_test_names():
+    """Test_* function names defined in this module that the runner did NOT run,
+    or None when no runner has run yet (the module was imported, not executed)."""
+    ran = globals().get("_RAN_TESTS")
+    if ran is None:
+        return None
+    import types
+    return sorted(n for n, o in globals().items()
+                  if n.startswith("test_") and isinstance(o, types.FunctionType)
+                  and n not in ran)
+
+
+def _fail_on_unran_tests():
+    """flaw 704: this file's runner had NO tripwire at all, and its sibling
+    test_engine.py's flaw 623 tripwire compared two globals() scans taken
+    inside the runner's single call, so a test appended below the runner
+    call - the natural place to add one - was invisible to both and never
+    ran while the suite still printed PASS (verified on a synthetic module
+    of test_engine.py's shape: 1 of 2 tests ran, exit 0, no complaint).
+    This check runs from atexit, AFTER every module-level def in the file
+    has executed, so an appended test is visible. It prints the skipped
+    names and forces exit 1 with os._exit, because an exception raised
+    inside an atexit callback is swallowed by Python's "Exception ignored"
+    and leaves the exit code at 0 (verified)."""
+    late = _unran_test_names()
+    if not late:
+        return
+    import sys, os
+    print(f"{len(late)} TESTS NEVER RAN (defined after the runner executes): "
+          + ", ".join(late))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
+
+
+def test_runner_tripwire_sees_a_test_defined_after_the_call():
+    """flaw 704: this file's runner had NO tripwire, so a test appended below
+    the runner block - the natural place to add one - silently never ran
+    while the suite still printed EXPORTS PASS. The tripwire reads
+    _RAN_TESTS from atexit, after every def in the file has executed. This
+    test drives the scanner directly: a recorded ran-set missing one defined
+    test names exactly that test, a complete ran-set names none, and an
+    imported module (no runner ran) skips the comparison instead of
+    inventing a failure."""
+    import types as _t
+    g = globals()
+    names = {n for n, o in g.items()
+             if n.startswith("test_") and isinstance(o, _t.FunctionType)}
+    assert names, "no test functions discovered in this module"
+    old = g.get("_RAN_TESTS")
+    victim = sorted(names)[0]
+    g["_RAN_TESTS"] = names - {victim}
+    assert _unran_test_names() == [victim], _unran_test_names()
+    g["_RAN_TESTS"] = set(names)
+    assert _unran_test_names() == []
+    g["_RAN_TESTS"] = None
+    assert _unran_test_names() is None
+    if old is None:
+        g.pop("_RAN_TESTS", None)
+    else:
+        g["_RAN_TESTS"] = old
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later
@@ -2589,6 +2655,12 @@ if __name__ == "__main__":
             except Exception as e:  # surface the failure, never swallow it
                 failed.append((name, e))
                 print(f"  FAIL {name}: {e}")
+    # flaw 704: the runner can only see tests defined above it, so what ran is
+    # recorded here and the never-ran check fires from atexit, after any test
+    # appended below this block has executed its def
+    globals()["_RAN_TESTS"] = set(ran)
+    import atexit
+    atexit.register(_fail_on_unran_tests)
     print(f"RAN {len(ran)} export tests")
     if failed:
         print(f"{len(failed)} FAILED: " + ", ".join(n for n, _ in failed))
