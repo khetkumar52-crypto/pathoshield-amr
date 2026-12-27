@@ -2260,3 +2260,463 @@ Tests: test_phenotype_names_carbapenem_reads_through_invisible_chars
 - Patch: _pos_int translates through _ZW_TRANSLATE before the isdigit gate, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660), Required mutation cells (661), the dedupe key (662), the by-class key (663) and the codon key (664) follow; junk cells ('abc'), '0', non-string and every previously accepted unicode-digit cell keep their exact prior read, and the signed promoter path keeps its sign.
 - Regression: test_pos_int_reads_through_invisible_chars (zw reads 83, signed -zw reads -120, junk/zero/non-string controls).
 - Targeted PASS 1.
+
+
+## flaw 666 -- found Sun Dec 27 9:01 PM PKT
+**Law:** invisible characters defeat the PointFinder row loader's ref/res codon checks both ways.
+**Before:** a copy-pasted zero-width char riding inside a Ref_codon or Res_codon cell
+('S\u200b', 'F\u200b', 'A\u200b', 'i\u200bns', 'd\u200bel') failed the clean-letter
+checks (`in _AA_LETTERS` / `in _NUC_BASES`, the `ins`/`del` markers, the Ref_nuc `-`
+fallback) and the whole published resistance row was skipped as unusable --
+`pf_rows_skipped` swallowed it, the resistance call never existed.
+**Patch:** all six ref/res cell reads in the PointFinder row loop translate through
+`_ZW_TRANSLATE` before their checks and split: the AA branch's Ref_codon, the AA ins
+token read, the NUC branch's Ref_nuc + Ref_codon fallback + Res_codon tokens, the NUC
+`ins` and `del` marker checks, and the standard AA res-token read. Display fields keep
+the first spelling (flaw 519 law); the loaded row keeps its clean shape.
+**Probes (fixture tables):** ref 'S\u200b' AA sub loads with ref_aa 'S'; res
+'F\u200b' loads with res_list ['F']; 'i\u200bns' AA ins loads with ins_aas ['F'];
+ref 'A\u200b' NUC sub loads with ref_nuc 'A'; '-' + 'i\u200bns' NUC ins loads;
+'-' + 'd\u200bel' del row loads with del_len 3; clean control unchanged.
+0 rows skipped for all seven.
+**Test:** `test_pointfinder_ref_res_codon_cells_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 667 -- found Sun Dec 27 9:04 PM PKT
+**Law:** invisible characters defeat the PointFinder gene and accession tokens.
+**Before:** a copy-pasted zero-width char riding inside the Gene_accession cell
+('gyrA\u200b_1_NC_000913') keyed the row's gene 'gyrA\u200b', which never matched
+the wild-type table key, so the row loaded but landed in mutation_rows_without_wt
+and the published resistance call never fired. The same char inside a genes.txt
+whitelist line ('gyrA\u200b') excluded the one gene whose .fsa existed.
+**Patch:** all four Gene_accession reads in the PointFinder row loop translate
+through `_ZW_TRANSLATE` before the gene derivation and the allele-resolved
+accession match; the genes.txt whitelist lines translate before the '#' split;
+the wild-type gene key derived from the .fsa filename translates too (the file
+path itself is untouched).
+**Probes (fixture table):** accession 'gyrA\u200b_1_NC_000913' + genes.txt line
+'gyrA\u200b' + gyrA.fsa header 'gyrA_1_NC_000913': both rows (the ZW one and the
+clean control) key to gene 'gyrA', pf_rows_without_wt == 0, 0 rows skipped.
+**Test:** `test_pointfinder_gene_and_accession_tokens_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 668 -- found Sun Dec 27 9:06 PM PKT
+**Law:** invisible characters ride through the shared badge/interpret text reader.
+**Before:** flaw 656 fixed the carbapenem match and flaws 657-667 fixed the gene
+gates and table readers, but the shared tail _badge_text (flaw 601's law: badge
+gates and interpret tails read a field's VALUE) still handed every downstream
+reader the raw spelling: _drug_names('Ertapenem\u200b') kept the invisible char
+in the extracted drug name, so the report's drug list, the by-class grouping and
+any other reader off this tail saw the noise.
+**Patch:** one translate at the shared tail's final return:
+`return str(value).translate(_ZW_TRANSLATE)`. Every container branch recurses
+back into _badge_text, so each leaf is cleaned; the visible text is identical
+(zero-width chars render as nothing), so display stays honest.
+**Probes:** _badge_text('Ertapenem\u200b') == 'Ertapenem';
+_badge_text('imi\u200bpenem') == 'imipenem';
+_badge_text(['Ertapenem\u200b', 'Imipenem']) == 'Ertapenem Imipenem';
+_drug_names('Ertapenem\u200b, Imipenem') == ['Ertapenem', 'Imipenem'];
+_drug_names(['Meropenem\u200b']) == ['Meropenem'];
+phenotype_names_carbapenem('meropenem\u200b') still True (656's law).
+**Test:** `test_badge_text_reads_through_invisible_chars` TARGETED PASS 1.
+
+
+## flaw 669 -- found Sun Dec 27 9:07 PM PKT
+**Law:** invisible characters defeat the TypeGene cell check.
+**Before:** a copy-pasted zero-width char riding inside the TypeGene cell
+('AA\u200b' or 'NUC\u200b') failed the `type_ not in ("AA", "NUC")` check and
+the whole published resistance row was skipped as unusable --
+`pf_rows_skipped` swallowed it, the resistance call never existed.
+**Patch:** the TypeGene read translates through `_ZW_TRANSLATE` before the
+type check. REAL junk ('AAB') stays rejected; only the invisible-char shapes
+read through.
+**Probes (fixture table):** 'AA\u200b' AA row loads as type 'AA';
+'NUC\u200b' NUC row loads as type 'NUC' with ref_nuc 'A' / res_nucs ['T'];
+'AAB' junk row still skipped; clean control unchanged. 3 loads, 1 skip.
+**Test:** `test_pointfinder_typegene_reads_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 670 -- found Sun Dec 27 9:09 PM PKT
+**Law:** invisible characters ride in the FASTA header name path.
+**Before:** flaw 658 cleaned the sequence lines, but the header name kept its
+invisible char: a zero-width char inside a contig header ('contig_1\u200b')
+keyed the uniqueness set as a DIFFERENT name, so the same contig escaped its
+duplicate rename, and a ZW inside a reference allele header
+('gyrA_1_NC_000913\u200b') missed the allele-resolved accession match, so the
+mutation read against the wrong allele's wild type.
+**Patch:** the header base name translates through `_ZW_TRANSLATE` right after
+the id parse (the description still rides along untouched; the visible text is
+identical either way).
+**Probes:** '>contig_1' + '>contig_1\u200b' dedupe to ('contig_1',
+'contig_1.2') instead of two distinct names; a reference header
+'>gyrA_1_NC_000913\u200b' returns the clean name; a description header keeps
+'contig_9'.
+**Test:** `test_read_fasta_header_names_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 671 -- found Sun Dec 27 9:10 PM PKT
+**Law:** invisible characters ride in the DB tables' COLUMN HEADERS.
+**Before:** flaw 658 cleaned the sequences and flaw 659 the allele headers,
+but the column headers kept theirs: one pasted zero-width char inside a
+ResFinder header ('Gene_accession no.\u200b') or a PointFinder header
+('TypeGene\u200b') failed the expected-columns check and the WHOLE database
+refused to build with the honest-but-wrong "looks wrong or replaced" error -
+a copy-pasted header char broke every report for that species.
+**Patch:** both tables' columns translate through `_ZW_TRANSLATE` right at
+load (ResFinder: after read_csv; PointFinder: inside the '#' strip
+comprehension).
+**Probes:** a ResFinder table whose accession header carries a ZW builds the
+full DB; a PointFinder table whose TypeGene header carries a ZW loads its AA
+row normally.
+**Test:** `test_table_column_headers_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 672 -- found Sun Dec 27 9:11 PM PKT
+**Law:** invisible characters ride before the '#' comment-marker read.
+**Before:** flaw 667 translated the four Gene_accession reads that build gene
+keys, but the '#' comment-marker read ABOVE them kept its invisible char: a
+zero-width char riding before the marker inside the Gene_accession cell
+('\u200b# Indels') missed the startswith check, so the comment row fell
+through to the type check and counted as a skipped resistance row (the
+flaw 493 law says a comment must not inflate pf_rows_skipped).
+**Patch:** the marker read translates through `_ZW_TRANSLATE` before the
+startswith check, one line above flaw 667's sites.
+**Probes (fixture table):** a ZW'd '# Indels' comment row skips exactly like
+the clean one (no count, no phantom row); a ZW'd allele-structured
+'#rrs_1_CP054014.1' row still falls through to the real-row path and loads;
+the clean AA control loads. 2 loads, 0 skipped.
+**Test:** `test_pointfinder_comment_marker_reads_through_invisible_chars`
+TARGETED PASS 1 (after two test-fixture fixes: the marker belongs in the
+Gene_accession column like the shipped tables write it, and the
+allele-structured row needed real TypeGene/Ref_codon/Codon_pos fields).
+
+
+## flaw 673 -- found Sun Dec 27 9:16 PM PKT
+**Law:** invisible characters ride in the promoter filename check.
+**Before:** flaw 667 translated the gene key read below it, but the
+"promoter" filename check above it kept its invisible char: a zero-width
+char riding inside the filename ('katG_promoter\u200b.fsa') missed the
+check, so the file loaded as a normal gene WT record and skipped the
+promoter branch entirely.
+**Patch:** the filename check translates through `_ZW_TRANSLATE` before the
+"promoter" substring test.
+**Probes (fixture):** a promoter-named file whose filename carries a ZW does
+NOT load as a gene WT record; the species' gene count stays 0 (a bug would
+make it 1).
+**Test:** `test_promoter_filename_reads_through_invisible_chars` TARGETED
+PASS 1 (after two test fixes: the wrong attribute name, then the honest
+observable - `pf_gene_counts` stays 0 when the file routes to the promoter
+branch).
+
+
+## flaw 674 -- found Sun Dec 27 9:18 PM PKT
+**Law:** invisible characters ride in the promoter stem parse.
+**Before:** flaw 673 translated the promoter filename check, but the stem
+parse just below it kept its invisible char: a zero-width char riding inside
+the stem ('katG_promoter_size-36bp\u200b') missed the mut_genes match AND
+the size regex, so the whole promoter wild-type file was skipped and every
+row that referenced it died in pf_rows_without_wt.
+**Patch:** the stem parses through `_ZW_TRANSLATE` right after fn[:-4].
+**Probes (fixture):** a promoter file whose stem carries a ZW loads and
+verifies its frame; the row referencing the gene finds its wild type (the
+gene stays out of pf_rows_without_wt); the mutation row loads normally.
+**Test:** `test_promoter_stem_reads_through_invisible_chars` TARGETED PASS 1.
+
+
+## flaw 675 -- found Sun Dec 27 9:20 PM PKT
+**Law:** invisible characters ride in the ResFinder class filenames and the
+include_classes entries.
+**Before:** a zero-width char riding inside a class filename
+('aminoglycoside\u200b.fsa') or inside a caller's include_classes entry
+missed the known-set match, so the whole database refused with the
+honest-but-wrong "Unknown ResFinder class(es)" error.
+**Patch:** both sides translate through `_ZW_TRANSLATE`: the known set reads
+the filenames translated, and the include_classes entries translate as they
+strip.
+**Probes (fixture):** a class file whose filename carries a ZW loads under
+the clean include_classes name; a ZW'd include_classes entry matches a clean
+filename; no ValueError.
+**Test:** `test_resfinder_class_names_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 676 -- found Sun Dec 27 9:21 PM PKT
+**Law:** invisible characters ride in the requested PointFinder species
+names AND in the species directory names.
+**Before:** a zero-width char riding inside a requested species name
+('testsp\u200b') missed the directory join, so the table was counted in
+pf_tables_missing and never loaded. Translating the requested name alone
+(676) still left the reverse case broken: when the DIRECTORY's own name
+carries the ZW, the literal on-disk name never matches the translated
+request, because the direct join compares raw filesystem names.
+**Patch:** two sides. The requested species names translate as they strip
+(676); when the direct join misses, the walk falls back to listing the real
+entries and matching their translated names, so a ZW'd directory loads under
+its clean name (676-B). Missing tables are still reported honestly.
+**Probes (fixture):** a ZW'd species directory loads under the clean
+requested name; a clean directory loads under a ZW'd requested name; a
+genuinely absent species still lands in pf_tables_missing.
+**Test:** `test_species_names_read_through_invisible_chars` TARGETED PASS 1
+(after fixture fixes: the hollow-refdb guard needs a class .fsa, and the
+first fixture-fix patch missed its anchor and was rewritten).
+
+
+## flaw 677 -- found Sun Dec 27 9:22 PM PKT
+**Law:** invisible characters ride in the description cells (Class,
+Phenotype, PMID, Mechanism, Notes).
+**Before:** a zero-width char riding inside any description cell
+('Isoniazid\u200b' in the Class column) made that row's description key
+junk: the drug-class mapping missed the class, the phenotype/mechanism/pmids
+fields carried the invisible char into the report, and on the ResFinder side
+the allele's phenotype entry keyed junk.
+**Patch:** all 49 cell reads translate through `_ZW_TRANSLATE`: the 5
+PointFinder sites x 5 cells (class, phenotype, pmids, mechanism, notes) and
+the 4 ResFinder-side cells (class, phenotype, mechanism, pmids).
+**Probes (fixture):** every ZW'd description cell on both sides reads clean:
+class, phenotype, mechanism, notes on the PointFinder row; class,
+phenotype, mechanism, pmids on the ResFinder allele's phenotype entry.
+**Test:** `test_description_cells_read_through_invisible_chars` TARGETED
+PASS 1.
+
+
+## flaw 678 -- found Sun Dec 27 9:24 PM PKT
+**Law:** invisible characters ride in the last raw row cells: the Codon_pos
+text the negative-codon reclassify reads, the Res_codon read on the AA
+branch, and the 'Required mutation' cells.
+**Before:** a zero-width char before '-5' missed the startswith('-') check,
+so a published negative-codon row stayed an AA row and was skipped (the
+exact regression the reclassify was written to prevent); 'S\u200b' in a
+Res_codon cell carried the junk into res_aa on the AA branch; a ZW in a
+'Required mutation' cell junked the required-mutation field.
+**Patch:** all 8 remaining raw reads translate through `_ZW_TRANSLATE`
+(1 Codon_pos reclassify read, 2 Res_codon reads, 5 'Required mutation'
+reads).
+**Probes (fixture):** a ZW'd negative-codon AA row reclassifies to NUC and
+loads with codon -5; the AA row's res_aa and required read clean; both rows
+load (2 in the table, 1 AA + 1 NUC).
+**Test:** `test_remaining_row_cells_read_through_invisible_chars` TARGETED
+PASS 1.
+
+
+## flaw 679 -- found Sun Dec 27 9:25 PM PKT
+**Law:** invisible characters ride in the OR-shaped ResFinder cell reads
+(Notes and Required_gene).
+**Before:** flaw 677 covered the str()-shaped description cells, but these
+two OR-shaped reads ((row.get(...) or "").strip()) kept their invisible
+chars: a zero-width char in a Notes cell or a Required_gene cell stored the
+junk into the phenotype entry, and the required-gene gate compared against a
+name nobody else holds.
+**Patch:** both OR-form reads translate through `_ZW_TRANSLATE` after the
+strip.
+**Probes (fixture):** a ZW'd Required_gene cell stores 'gyrA' clean; a
+ZW'd Notes cell stores 'note' clean; the allele loads under its clean key.
+**Test:** `test_resfinder_orform_cells_read_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 680 -- found Sun Dec 27 9:28 PM PKT
+**Law:** invisible characters ride in the class name read from the filename
+at the ResFinder allele walk.
+**Before:** flaw 675 translated the known-set and the include_classes
+entries, but the read in between kept its invisible char: a zero-width char
+riding inside the filename ('aminoglycoside\u200b.fsa') left the class key
+junk. With a restricted load the file was SKIPPED (the junk key missed the
+translated include list) and its alleles vanished from the panel; on a full
+load the junk class keyed every allele it held, so the report's class row
+was junk.
+**Patch:** the walk's class name reads through `_ZW_TRANSLATE` right after
+fn[:-4].
+**Probes (fixture):** a restricted load still finds the ZW'd filename's
+allele and keys its class clean; a full load reads the class set clean.
+**Test:** `test_resfinder_class_filename_at_walk_reads_through_invisible_chars`
+TARGETED PASS 1.
+
+
+## flaw 681 -- found Sun Dec 27 9:29 PM PKT
+**Law:** a matcher that must see BOTH zero-width shapes (deleted and spaced)
+needs the raw text, not the renderer that deletes it.
+**Before:** flaw 668 taught `_badge_text` to translate the invisible chars on
+its final return. phenotype_names_carbapenem's dual-shape withdrawal read
+derived both shapes FROM `_badge_text`, so the noise was deleted BEFORE the
+spaced shape could be derived: "does\u200bnot confer resistance" read as
+"doesnot" in both shapes, the negation went unread, and a row that had
+withdrawn its own claim earned the CRITICAL banner again. A REGRESSION of
+the exact shape flaw 656 fixed, introduced by 668.
+**Patch:** a new `_plain_text` (the shape read of _badge_text without the
+invisible-char law) feeds all three notes reads in the function: the
+withdrawal pair (deleted and spaced shapes kept intact) and the flaw 626
+class-assert read.
+**Test:** the flaw 656 regression test, the flaw 655 badge test and the flaw
+668 badge-text law all TARGETED PASS 1.
+
+
+## flaw 682 -- found Sun Dec 27 9:32 PM PKT
+**Law:** the call value reads through the invisible-char law like every other
+externally-read cell.
+**Before:** interpret()'s three call-bucket reads compared h.get("call")
+byte-for-byte. A consumer row whose call carried paste noise
+('detected\u200b', ' partial ') matched no bucket: its real resistance call
+landed in the low-confidence bucket and vanished from detected/partial - the
+exact shape flaw 627 fixed for unreadable shapes (None, "", 0, a list), one
+corruption one step earlier.
+**Patch:** a new `_call_of` reads the call: a str call strips and deletes
+the invisible chars before the bucket comparison; every other shape keeps
+the flaw 627 law (an unreadable call reads as no assertion). All three
+bucket reads (detected, partial, low) go through it.
+**Test:** `test_interpret_call_value_reads_through_invisible_chars`
+TARGETED PASS 1 (ZW'd detected lands in detected, spaced partial lands in
+partial, int 0 keeps the low bucket); the flaw 504 regression test still
+passes.
+
+
+## flaw 683 -- found Sun Dec 27 9:36 PM PKT
+**Law:** the all.fsa exclusion check reads through the invisible-char law
+like every other filename read.
+**Before:** the allele-walk's exclusion compared the raw filename against
+"all.fsa", so a zero-width char riding inside the combined-file name
+('all\u200b.fsa') missed the exclusion: the combined file loaded as a real
+class named 'all' and its duplicate alleles inflated the duplicate-skip
+counter while a junk class reached the report's class list.
+**Patch:** the exclusion compares the translated filename
+(f.translate(_ZW_TRANSLATE) != "all.fsa").
+**Test:** `test_resfinder_allfsa_exclusion_reads_through_invisible_chars`
+TARGETED PASS 1 (classes == ['aminoglycoside'] only, one allele, no dup
+count from the corrupted combined file); the flaw 680 walk test still
+passes.
+
+
+## flaw 684 -- found Sun Dec 27 9:38 PM PKT
+**Law:** the extension and exclusion gates on FILENAMES read through the
+invisible-char law, and the stem derivation translates BEFORE slicing.
+**Before:** three shapes. (A) a zero-width char riding AFTER the extension
+('aminoglycoside.fsa\u200b') made the class invisible to the known-set, so
+a clean include_classes entry refused with "Unknown ResFinder class(es)";
+(B) one riding inside the combined-file name ('all\u200b.fsa') passed the
+known-set's raw exclusion while the allele walk (flaw 683) excluded it, a
+known class that loads zero alleles; (C) on the PointFinder side a
+corrupted gene filename ('gyrA.fsa\u200b') made the whole wild-type file
+invisible, so every mutation row referencing it died in
+pf_rows_without_wt. The stem sites sliced the RAW name (fn[:-4]) then
+translated, so a trailing ZW shifted the slice and left a trailing dot on
+the class/gene/stem name ('aminoglycoside.'), which never matched the
+clean phenotype keys.
+**Patch:** all extension/exclusion checks read the translated name
+(known-set, the allele walk, the PointFinder gene-file gate), and the
+three stem sites (cls/gene/stem) translate the full name BEFORE the [:-4]
+slice.
+**Test:** `test_resfinder_extension_gates_read_through_invisible_chars`
+TARGETED PASS 1 (a trailing-ZW class loads under its clean name, a junk
+'all' class refuses as unknown, a corrupted PointFinder gene file loads
+its wild type with zero rows without wild types); the flaw 680 walk test,
+the flaw 683 test and the flaw 674 promoter test still pass.
+
+
+## flaw 685 -- found Sun Dec 27 9:43 PM PKT
+**Law:** the '>' and ';' line-type checks in read_fasta read through the
+invisible-char law, and the header id parse strips invisible chars BEFORE
+the [1:] slice.
+**Before:** a zero-width char riding BEFORE the header marker
+('\u200b>gyrA_1_X1') made the line fail both checks, so the header text
+fell into the sequence-assembly path: the previous record's sequence
+absorbed the '>' and the header's name and the new record never started
+(two records merged into one corrupted sequence). And even when the line
+was recognized, the id parse sliced the raw line, so a leading ZW
+survived the slice and rode along in the name ('>gyrA_1_X1') - the same
+indented-header shape the whitespace guard already covered.
+**Patch:** the line-type checks read the translated line (line_t), and the
+header id parse translates the raw line before the strip/[1:].
+**Test:** `test_fasta_header_line_reads_through_invisible_chars` TARGETED
+PASS 1 (two records, names and sequences exact; a corrupted ';' comment
+line joins nothing).
+
+
+## flaw 686 -- found Sun Dec 27 9:44 PM PKT
+**Law:** the FASTQ-detection check reads through the invisible-char law
+(the same law the ';'/'>' line checks follow since flaw 685).
+**Before:** a zero-width char riding before the '@' ('\u200b@read1')
+missed the check, so a FASTQ file read as garbage FASTA - one corrupted
+record - instead of the honest "this looks like FASTQ" error.
+**Patch:** the '@' check reads the translated text
+(raw.translate(_ZW_TRANSLATE).lstrip().startswith("@")).
+**Test:** `test_fastq_detection_reads_through_invisible_chars` TARGETED
+PASS 1 (the corrupted FASTQ still refuses honestly); the flaw 685 test
+still passes.
+
+
+## flaw 687 -- found Sun Dec 27 9:55 PM PKT
+**Law:** the promoter-stem machinery reads BOTH spellings end to end, and a
+row's gene derives from its full accession when that accession IS a
+promoter stem.
+**Before:** two shapes. (A) the promoter-length regex
+'-promoter-size-(\d+)bp$' matched only the hyphen spelling, so an
+underscore-spelled stem ('katG_promoter_size-36bp') computed promo_len = 0
+at the scan and both post-load verifications: every promoter row read the
+wrong base (the promoter offset vanished). (B) the row's gene derivation
+split the accession at its FIRST underscore, so an underscore-spelled
+promoter accession derived gene 'katG' and the row could never match the
+stem the loader keys the wild type under - the whole promoter wild type
+stayed unloaded and every row died in pf_rows_without_wt. The hyphen
+spelling survived (B) only because it carries no underscore.
+**Patch:** the three length-regex sites accept '[-_]promoter[-_]size-Nbp$',
+and a new module-level helper _gene_from_accession keeps the FULL
+accession as the gene whenever the accession itself is a promoter stem
+(all four derivation sites swap to it).
+**Test:** `test_promoter_length_regex_reads_both_spellings` TARGETED PASS 1
+(the underscore-spelled table's wild type loads, zero rows without wild
+types, zero bogus ref mismatches); the flaw 674 stem test and the flaw 666
+codon-cells test still pass.
+
+
+## flaw 688 -- found Sun Dec 27 9:56 PM PKT
+**Law:** the table header reads strip stray whitespace before the
+expected-columns check (the same law the row cells follow since flaw
+493-B).
+**Before:** a table re-exported from Excel pads its headers (' Class',
+' TypeGene'); an unpadded read failed the expected-columns check and
+refused the WHOLE database (ResFinder) or the WHOLE species table
+(PointFinder) with the honest-but-wrong "missing the column(s)" error.
+**Patch:** both header reads strip: the ResFinder headers
+(str(c).strip().translate(...)) and the PointFinder headers
+(c.lstrip("#").strip().translate(...), the '#' comment strip stays).
+**Test:** `test_table_headers_strip_stray_spaces` TARGETED PASS 1 (a
+padded-header ResFinder table loads and its class cell reads clean; a
+padded-header PointFinder table loads its row); the flaw 671 header test
+and the flaw 687 promoter test still pass.
+
+
+## flaw 689 -- found Sun Dec 27 10:03 PM PKT
+**Law:** the alignment reads through the soft-mask case law end to end (the
+same law the seed paths follow since flaw 472).
+**Before:** the contig side is uppercased by the index and the seeds by
+allele_kmers, but _align_stats compared the reference string AS GIVEN, so
+a lowercase (soft-masked) reference .fsa seeded fine, found its locus, and
+then mismatched every base against the uppercase sample - identity
+collapsed to zero and every gene in that file never called (the ResFinder
+allele path and the point scan's wild-type alignment share the reader).
+**Patch:** _align_stats uppercases both arguments before the aligner sees
+them (one normalization at the single reader every alignment path shares).
+**Test:** `test_soft_masked_reference_aligns_through_case_law` TARGETED
+PASS 1 (a lowercase reference allele fires detected/partial against an
+uppercase genome); the flaw 472 soft-mask index test and the flaw 496
+companion-gate end-to-end still pass.
+
+
+## flaw 690 -- found Sun Dec 27 10:08 PM PKT
+**Law:** the request-list entries decode BYTES as text first (the same law
+the badge readers follow since flaw 595).
+**Before:** a bytes species name (b'testsp') and a bytes class entry
+(b'aminoglycoside') named real tables, but the drop-non-str rule silently
+dropped them: the species counted in pf_tables_missing and its table never
+loaded; the restricted class load refused with "Unknown ResFinder
+class(es)".
+**Patch:** both readers (the PointFinder species list and the ResFinder
+include_classes list) decode bytes entries as text before the str filter.
+**Test:** `test_list_entries_decode_bytes_as_text` TARGETED PASS 1 (a
+bytes class loads its allele; a bytes species loads its table with the
+missing-list empty); the flaw 676 species test and the flaw 675 class test
+still pass.
