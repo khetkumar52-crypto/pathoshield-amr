@@ -203,3 +203,25 @@ directory lane -> "ERROR k12_control: ... is not a regular file", return 1,
 run completes; missing lane -> SKIP row, return 0.
 **Test:** `test_main_survives_a_directory_sitting_at_the_example_path`
 (test_exports.py) -- both lanes. PASS x3; full export suite PASS.
+
+## flaw 702 -- 2026-12-28 ~12:15 AM PKT
+**Where:** the CI lint lane (.github/workflows/ci.yml runs pyflakes over all
+six Python files) and six real findings it flags; main's CI has been RED on
+every recent flaw commit (696/697 through 701, gh run list).
+**Findings and fixes:**
+1. pathoshield_engine.py: the dead `_rec_invisible` flag (set False 3x and
+   True 1x, read never; records touched by invisible chars are already
+   counted via `_rec_removed += _n_inv`, exactly as flaw 658's comment says)
+   -- removed all four assignments; behavior unchanged, notes counts intact.
+2. test_engine.py:6361: dead first `gi = pe.GenomeIndex(...)` construction
+   never read (gi2/gi3 carry the test) -- removed.
+3. test_engine.py:6903: a vestigial junk line
+   `pfdb_dir = os.path.join(pfdb_dir, '') if False else None` referencing
+   pfdb_dir before it exists (dead at runtime since `if False`, but an
+   undefined name pyflakes must flag) -- removed.
+4. test_engine.py:7044: `r = ReferenceDB(...)` where the construction IS the
+   assertion (no error on a ZW'd filename) -- binding dropped, call kept.
+5. test_engine.py:7049: same shape for `r2` -- binding dropped, call kept.
+6. test_engine.py:7334: `import tempfile` never used in that test -- removed.
+**Verification:** pyflakes CLEAN over all six files; full engine suite 334
+ALL PASS; full export suite PASS. Next push turns CI green again.

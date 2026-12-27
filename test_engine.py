@@ -6358,7 +6358,6 @@ def test_index_total_bp_reads_no_readable_size_as_none():
     and a real int/float passes through, so the gate never crashes on an
     index that passed the flaw 536 lookup+contigs guard."""
     import pathoshield_engine as pe
-    gi = pe.GenomeIndex([("c1", "ACGT" * 20)])
     class _NoAttr(object):
         pass
     for bad in (None, "x", [], {}, _NoAttr()):
@@ -6900,7 +6899,6 @@ def test_table_column_headers_read_through_invisible_chars():
     ZW = '\u200b'
     with tempfile.TemporaryDirectory() as tmp:
         refdb_dir = os.path.join(tmp, 'refdb')
-        pfdb_dir = os.path.join(pfdb_dir, '') if False else None
         pfdb_dir = os.path.join(tmp, 'pfdb')
         sp_dir = os.path.join(pfdb_dir, 'testsp')
         os.makedirs(sp_dir)
@@ -7041,13 +7039,13 @@ def test_resfinder_class_names_read_through_invisible_chars():
         with open(os.path.join(refdb_dir, 'aminoglycoside' + ZW + '.fsa'), 'w') as fh:
             fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
         # no error: the ZW'd filename matches the clean include_classes name
-        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                        include_classes=['aminoglycoside'])
+        ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                    include_classes=['aminoglycoside'])
         # and the reverse: a ZW'd include_classes entry matches the clean file
         with open(os.path.join(refdb_dir, 'macrolide.fsa'), 'w') as fh:
             fh.write('>ermA_1_X1\n' + 'ACGT' * 60 + '\n')
-        r2 = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
-                         include_classes=['macrolide' + ZW])
+        ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                    include_classes=['macrolide' + ZW])
 
 
 
@@ -7331,7 +7329,6 @@ def test_fasta_header_line_reads_through_invisible_chars():
     record's sequence absorbed the '>' and the header's name and the new
     record never started (two records merged into one corrupted sequence).
     Now the header starts cleanly and the id parses without the marker."""
-    import tempfile
     ZW = '\u200b'
     seq_a = 'ACGT' * 60
     seq_g = 'TTGC' * 60

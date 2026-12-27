@@ -482,7 +482,6 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     _rec_unknown = False
     _records_unknown = 0
     _n_invisible = 0                      # flaw 658 invisible-char deletion counters
-    _rec_invisible = False
     _orphan_bp_dropped = 0                # flaw 501: DNA-like orphan bp dropped silently
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
@@ -520,7 +519,6 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                     if _rec_removed:
                         _records_affected += 1
                 _rec_removed = 0
-                _rec_invisible = False
             # parse the ORIGINAL header line: the whitespace-stripped copy has
             # the id and its free-text description glued together, so
             # ">contig_1 Escherichia coli plasmid" used to become the contig
@@ -574,7 +572,6 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             _n_inv = len(line) - len(line.translate(_ZW_TRANSLATE))
             if _n_inv:
                 line = line.translate(_ZW_TRANSLATE)
-                _rec_invisible = True
             if notes is not None:
                 _ws = len(raw_line) - len(line) - _n_inv
                 _gone = len(line) - len(line.translate(_STRIP_TABLE))
@@ -624,7 +621,6 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             if _rec_unknown:
                 _records_unknown += 1
             _rec_unknown = False
-            _rec_invisible = False
     _orphan_bp_dropped += _reject_lost_orphan(orphan)
     if notes is not None:
         notes["gap_chars_removed"] = _n_gaps
