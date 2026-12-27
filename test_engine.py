@@ -57,7 +57,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int, _usable_mut_rows
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -6736,6 +6736,882 @@ def test_pointfinder_superscript_codon_pos_row_is_skipped_not_crash():
     assert r.pf_rows_without_wt['testsp'] == 1, r.pf_rows_without_wt
 
 
+def test_pointfinder_ref_res_codon_cells_read_through_invisible_chars():
+    """flaw 666 end-to-end: the invisible-char law now covers the ref/res
+    codon cells of every PointFinder row shape. A copy-pasted zero-width
+    char inside 'S', 'F', 'A', 'ins' or 'del' used to fail the clean-letter
+    checks and the whole published resistance row was skipped as unusable.
+    Now every shape loads exactly as its clean spelling would."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        ZW = '\u200b'
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_nuc\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\t\tS' + ZW + '\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('AA\t\tS\t88\tgyrA_1_NC_000913\tF' + ZW + '\tQuinolone\tres\t2\tx\t\n')
+            fh.write('AA\t\ti' + ZW + 'ns\t1\tgyrA_1_NC_000913\tF\tQuinolone\tres\t3\tx\t\n')
+            fh.write('NUC\tA' + ZW + '\t\t101\tgyrA_1_NC_000913\tT\tMacrolide\tres\t4\tx\t\n')
+            fh.write('NUC\t-\ti' + ZW + 'ns\t102\tgyrA_1_NC_000913\tA\tMacrolide\tres\t5\tx\t\n')
+            fh.write('NUC\t-\td' + ZW + 'el\t103\tgyrA_1_NC_000913\tACG\tMacrolide\tres\t6\tx\t\n')
+            fh.write('AA\t\tS\t89\tgyrA_1_NC_000913\tF\tQuinolone\tres\t7\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 7, muts
+    assert r.pf_rows_skipped == 0, r.pf_rows_skipped
+    # every row keeps its clean spelling: the ZW never rides into the fields
+    assert muts[0]['ref_aa'] == 'S' and muts[0]['res_list'] == ['F'], muts[0]
+    assert muts[1]['res_list'] == ['F'], muts[1]
+    assert muts[2]['type'] == 'AA' and muts[2]['ins_aas'] == ['F'], muts[2]
+    assert muts[3]['ref_nuc'] == 'A' and muts[3]['res_nucs'] == ['T'], muts[3]
+    assert muts[4]['type'] == 'NUC' and muts[4]['ins'] is True and muts[4]['res_nucs'] == ['A'], muts[4]
+    assert muts[5]['type'] == 'NUC' and muts[5]['del_len'] == 3, muts[5]
+    assert muts[6]['ref_aa'] == 'S', muts[6]
+
+def test_pointfinder_gene_and_accession_tokens_read_through_invisible_chars():
+    """flaw 667 end-to-end: the invisible-char law now covers the gene and
+    accession tokens of a PointFinder table. A copy-pasted zero-width char
+    inside the Gene_accession cell ('gyrA\u200b_1_NC_000913') or inside a
+    genes.txt whitelist line ('gyrA\u200b') used to key the gene wrong: the
+    row loaded but its gene never matched the wild type, so the published
+    resistance call never fired (mutation_rows_without_wt). Now every token
+    reads through the law."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        ZW = '\u200b'
+        with open(os.path.join(sp_dir, 'genes.txt'), 'w') as fh:
+            fh.write('gyrA' + ZW + '\n')      # whitelist line carries a ZW
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA_1_NC_000913\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA' + ZW + '_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('AA\tS\t89\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 2, muts
+    assert r.pf_rows_skipped == 0, r.pf_rows_skipped
+    # both rows key to the CLEAN gene and both find their wild type
+    assert all(m['gene'] == 'gyrA' for m in muts), muts
+    assert r.pf_rows_without_wt['testsp'] == 0, r.pf_rows_without_wt
+
+
+
+def test_badge_text_reads_through_invisible_chars():
+    """flaw 668 end-to-end: _badge_text is the shared reader for the badge
+    gates and the interpret tails (flaw 601's law). A zero-width char riding
+    inside a value ('Ertapenem\u200b') used to ride straight through the
+    tail into every downstream reader: _drug_names kept the invisible char
+    in the extracted drug name, so the report's drug list and any other
+    reader off this tail saw the noise. One translate at the shared tail
+    cleans the whole family; the visible text is identical either way."""
+    assert _badge_text("Ertapenem\u200b") == "Ertapenem"
+    assert _badge_text("imi\u200bpenem") == "imipenem"
+    assert _badge_text(["Ertapenem\u200b", "Imipenem"]) == "Ertapenem Imipenem"
+    assert _badge_text(None) == ""
+    assert _badge_text("") == ""
+    # the drug-name reader off the same tail now yields the clean names
+    assert _drug_names("Ertapenem\u200b, Imipenem") == ["Ertapenem", "Imipenem"]
+    assert _drug_names(["Meropenem\u200b"]) == ["Meropenem"]
+    # and the carbapenem match (flaw 656's law) still reads through cleanly
+    assert phenotype_names_carbapenem("meropenem\u200b", None) is True
+
+
+
+def test_pointfinder_typegene_reads_through_invisible_chars():
+    """flaw 669 end-to-end: the invisible-char law covers the TypeGene cell.
+    A copy-pasted zero-width char inside 'AA' or 'NUC' used to fail the type
+    check and the whole published resistance row was skipped as unusable.
+    Now the row loads exactly as its clean spelling would, while REAL junk
+    ('AAB') stays rejected."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        ZW = '\u200b'
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA' + ZW + '\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+            fh.write('NUC' + ZW + '\tA\t101\tgyrA_1_NC_000913\tT\tMacrolide\tres\t2\tx\t\n')
+            fh.write('AAB\tS\t99\tgyrA_1_NC_000913\tF\tQuinolone\tres\t3\tx\t\n')   # real junk stays rejected
+            fh.write('AA\tS\t89\tgyrA_1_NC_000913\tF\tQuinolone\tres\t4\tx\t\n')   # clean control
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 3, muts
+    assert r.pf_rows_skipped == 1, r.pf_rows_skipped
+    assert [m['type'] for m in muts] == ['AA', 'NUC', 'AA'], muts
+    assert muts[1]['ref_nuc'] == 'A' and muts[1]['res_nucs'] == ['T'], muts[1]
+
+
+
+def test_read_fasta_header_names_read_through_invisible_chars():
+    """flaw 670 end-to-end: the invisible-char law covers the FASTA header
+    name path (the sequence path has been covered since flaw 658). A
+    zero-width char inside a contig header used to key the uniqueness set as
+    a DIFFERENT name, so the same contig escaped its duplicate rename, and a
+    ZW inside a reference allele header missed the allele-resolved match so
+    a mutation read against the wrong allele's wild type."""
+    text = ">contig_1\nACGT\n>contig_1\u200b\nACGT\n"
+    contigs = read_fasta(text, is_path=False)
+    assert [(n, s) for n, s in contigs] == [("contig_1", "ACGT"), ("contig_1.2", "ACGT")], contigs
+    # a reference allele header keeps its clean name
+    ref = read_fasta(">gyrA_1_NC_000913\u200b\nACGTACGT\n", is_path=False)
+    assert ref[0][0] == "gyrA_1_NC_000913", ref
+    # the visible description still rides along untouched
+    desc = read_fasta(">contig_9 Escherichia coli plasmid\nACGT\n", is_path=False)
+    assert desc[0][0] == "contig_9", desc
+
+
+
+def test_table_column_headers_read_through_invisible_chars():
+    """flaw 671 end-to-end: the invisible-char law covers the DB tables'
+    COLUMN HEADERS. One pasted zero-width char inside a header used to fail
+    the expected-columns check and the WHOLE database refused to build with
+    the honest-but-wrong 'looks wrong or replaced' error. Now the header
+    names read clean and the tables load normally."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(pfdb_dir, '') if False else None
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        # ResFinder side: a ZW riding inside the accession header
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.' + ZW + '\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # PointFinder side: a ZW riding inside the TypeGene header
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene' + ZW + '\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 1 and muts[0]['type'] == 'AA', muts
+
+
+
+def test_pointfinder_comment_marker_reads_through_invisible_chars():
+    """flaw 672 end-to-end: the invisible-char law covers the '#' comment
+    marker read. A zero-width char riding before the '#' inside the
+    Gene_accession cell ('\u200b# Indels') used to miss the startswith
+    check, so the comment row fell through to the type check and counted as
+    a skipped resistance row. Now the marker reads clean: a ZW'd comment row
+    skips exactly like the clean one (no count, no phantom), an
+    allele-structured '#' row still falls through to the real-row path, and
+    the clean control loads."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('\t\t\t' + ZW + '# Indels\t\t\t\t\t\t\n')
+            fh.write('\t\t\t# Indels\t\t\t\t\t\t\n')
+            fh.write('AA\tS\t91\t' + ZW + '#rrs_1_CP054014.1\tF\tQuinolone\tres\t2\tx\t\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 2, muts
+    assert r.pf_rows_skipped == 0, r.pf_rows_skipped
+    assert [m['gene'] for m in muts].count('gyrA') == 1, muts
+
+
+
+def test_promoter_filename_reads_through_invisible_chars():
+    """flaw 673 end-to-end: the invisible-char law covers the promoter
+    filename check. A zero-width char riding inside the filename
+    ('promoter\u200b.fsa') used to miss the "promoter" check, so the file
+    loaded as a normal gene WT record and skipped the promoter branch
+    entirely. Now the filename reads through the law and files route the
+    same way their clean spelling would."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # a promoter-named file whose name carries a ZW routes to the
+        # promoter branch: it is NOT loaded as a gene WT record
+        with open(os.path.join(sp_dir, 'katG_promoter' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>katG_promoter\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    # the file routed to the promoter branch: it did NOT load as a gene WT
+    # record, so the species' gene count stays zero (a bug would make it 1)
+    assert r.pf_gene_counts.get('testsp') == 0, r.pf_gene_counts
+
+
+
+def test_promoter_stem_reads_through_invisible_chars():
+    """flaw 674 end-to-end: the invisible-char law covers the promoter stem
+    parse. A zero-width char riding inside the promoter filename's stem
+    ('katG_promoter_size-36bp\u200b') used to miss the mut_genes match and
+    the size regex, so the whole promoter wild-type file was skipped and
+    every row referencing it died in pf_rows_without_wt. Now the stem reads
+    clean, the file verifies its frame, and the row finds its wild type."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        promo = 'A' * 36 + 'ACGT' * 10
+        with open(os.path.join(sp_dir, 'katG_promoter_size-36bp' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>katG_promoter_size-36bp\n' + promo + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tkatG_promoter_size-36bp\tT\tIsoniazid\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 1, muts
+    assert 'katG_promoter_size-36bp' not in r.pf_rows_without_wt, r.pf_rows_without_wt
+
+
+
+def test_resfinder_class_names_read_through_invisible_chars():
+    """flaw 675 end-to-end: the invisible-char law covers the ResFinder
+    class filenames and the include_classes entries. A zero-width char
+    riding inside a class filename or inside a caller's include_classes
+    entry used to miss the known-set match and the whole database refused
+    with the honest-but-wrong 'Unknown ResFinder class(es)' error. Now both
+    sides read clean and the class loads."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        # the class FILE carries the ZW inside its name
+        with open(os.path.join(refdb_dir, 'aminoglycoside' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # no error: the ZW'd filename matches the clean include_classes name
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        include_classes=['aminoglycoside'])
+        # and the reverse: a ZW'd include_classes entry matches the clean file
+        with open(os.path.join(refdb_dir, 'macrolide.fsa'), 'w') as fh:
+            fh.write('>ermA_1_X1\n' + 'ACGT' * 60 + '\n')
+        r2 = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                         include_classes=['macrolide' + ZW])
+
+
+
+def test_species_names_read_through_invisible_chars():
+    """flaw 676 end-to-end: the invisible-char law covers the requested
+    PointFinder species names. A zero-width char riding inside a species
+    name ('testsp\u200b') used to miss the directory lookup, so the table
+    was counted in pf_tables_missing and never loaded. Now the name reads
+    clean and the table loads; a clean name matches a ZW'd directory too."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # the species DIRECTORY carries the ZW inside its name
+        sp_dir = os.path.join(pfdb_dir, 'testsp' + ZW)
+        os.makedirs(sp_dir)
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tA\t5\tkatG\tS\tIsoniazid\tres\t1\tx\t\n')
+        # no error: the clean species name matches the ZW'd directory
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+        assert 'testsp' in r.mutation_tables, r.pf_tables_missing
+        # and the reverse: a ZW'd species name matches the clean directory
+        r2 = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                         pointfinder_species=['testsp' + ZW])
+        assert 'testsp' in r2.mutation_tables, r2.pf_tables_missing
+
+
+
+def test_description_cells_read_through_invisible_chars():
+    """flaw 677 end-to-end: the invisible-char law covers the description
+    cells (Class, Phenotype, PMID, Mechanism, Notes). A zero-width char
+    riding inside a Class cell ('Isoniazid\u200b') used to make the row's
+    class key junk, so the drug-class mapping missed it and the row landed
+    under a class nobody asked for. Now every description cell reads clean
+    on both the ResFinder and the PointFinder sides."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1' + ZW + '\tAminoglycoside' + ZW + '\tres' + ZW + '\tx' + ZW + '\t1' + ZW + '\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tA\t5\tkatG\tS\tIsoniazid' + ZW + '\tres' + ZW + '\t1' + ZW + '\tmech' + ZW + '\tnote' + ZW + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+        muts = r.mutation_tables['testsp']
+        assert muts[0]['class'] == 'Isoniazid', repr(muts[0]['class'])
+        assert muts[0]['phenotype'] == 'res', repr(muts[0]['phenotype'])
+        assert muts[0]['mechanism'] == 'mech', repr(muts[0]['mechanism'])
+        assert muts[0]['notes'] == 'note', repr(muts[0]['notes'])
+        # the ResFinder side: the ZW'd class cell still keys the allele's
+        # class cleanly (the allele loads and its class reads clean)
+        assert 'aadD_1_X1' in r.phenotypes, sorted(r.phenotypes)
+        assert r.phenotypes['aadD_1_X1']['class'] == 'Aminoglycoside', repr(r.phenotypes['aadD_1_X1']['class'])
+        assert r.phenotypes['aadD_1_X1']['phenotype'] == 'res', repr(r.phenotypes['aadD_1_X1']['phenotype'])
+        assert r.phenotypes['aadD_1_X1']['mechanism'] == 'x', repr(r.phenotypes['aadD_1_X1']['mechanism'])
+        assert r.phenotypes['aadD_1_X1']['pmids'] == '1', repr(r.phenotypes['aadD_1_X1']['pmids'])
+
+
+
+def test_remaining_row_cells_read_through_invisible_chars():
+    """flaw 678 end-to-end: the invisible-char law covers the last row
+    cells that still read raw: the Codon_pos text the negative-codon
+    reclassify reads (a ZW before '-5' used to miss the startswith('-')
+    check, so the row stayed an AA row and was skipped), the Res_codon
+    read on the AA branch ('S\u200b' carried the junk into res_aa), and
+    the 'Required mutation' cells. All read clean now."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tRequired mutation\tNotes\n')
+            fh.write('AA\tA\t\t5\tkatG\tS' + ZW + '\tIsoniazid\tres\t1\tx\tS' + ZW + '\t\n')
+            fh.write('AA\t\tA\t' + ZW + '-5\tkatG\tT\tIsoniazid\tres\t1\tx\t\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+        muts = r.mutation_tables['testsp']
+        assert len(muts) == 2, muts
+        aa = [m for m in muts if m.get('type') == 'AA']
+        nuc = [m for m in muts if m.get('type') == 'NUC']
+        assert len(aa) == 1 and len(nuc) == 1, muts
+        assert aa[0]['res_aa'] == 'S', repr(aa[0]['res_aa'])
+        assert aa[0]['required'] == 'S', repr(aa[0]['required'])
+        assert nuc[0]['codon'] == -5, nuc[0]
+
+
+
+def test_resfinder_orform_cells_read_through_invisible_chars():
+    """flaw 679 end-to-end: the invisible-char law covers the OR-shaped
+    ResFinder cell reads (Notes and Required_gene). A zero-width char riding
+    inside either cell ('gyrA\u200b', 'note\u200b') used to store the junk
+    into the phenotype entry; the required-gene gate then compared against a
+    name nobody else holds. Now both read clean."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\tRequired_gene\n')
+            fh.write('aadD_1_X1' + ZW + '\tAminoglycoside\tres\tx\t1\tnote' + ZW + '\tgyrA' + ZW + '\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir)
+        assert 'aadD_1_X1' in r.phenotypes, sorted(r.phenotypes)
+        assert r.phenotypes['aadD_1_X1']['required'] == 'gyrA', repr(r.phenotypes['aadD_1_X1']['required'])
+        assert r.phenotypes['aadD_1_X1']['notes'] == 'note', repr(r.phenotypes['aadD_1_X1']['notes'])
+
+
+
+def test_resfinder_class_filename_at_walk_reads_through_invisible_chars():
+    """flaw 680 end-to-end: the invisible-char law covers the class name read
+    from the filename at the allele walk. A zero-width char riding inside the
+    filename ('aminoglycoside\u200b.fsa') used to keep the class key junk:
+    with a restricted load the file was skipped (the junk key missed the
+    translated include list) and its alleles vanished; on a full load the
+    junk class keyed every allele it held. Now the class reads clean on both
+    paths."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1\tAminoglycoside\tres\tx\t1\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # restricted load: the ZW'd filename still matches the clean class
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        include_classes=['aminoglycoside'])
+        assert len(r.alleles) == 1, r.alleles
+        assert r.alleles[0]['cls'] == 'aminoglycoside', r.alleles[0]['cls']
+        # full load: the class set reads clean too
+        r2 = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir)
+        assert r2.classes == ['aminoglycoside'], r2.classes
+        assert r2.alleles[0]['cls'] == 'aminoglycoside', r2.alleles[0]['cls']
+
+
+
+def test_interpret_call_value_reads_through_invisible_chars():
+    """flaw 682 end-to-end: the call value reads through the invisible-char
+    law like every other externally-read cell. A consumer row whose call
+    carries paste noise ('detected\u200b', ' partial ') matched no bucket
+    and its real resistance call showed as low-confidence - the row vanished
+    from detected/partial. An unreadable shape (0) keeps the flaw 627 law
+    and still lands in low-confidence."""
+    det = {'gene': 'x', 'allele': 'x_1', 'call': 'detected\u200b', 'drug_class': 'Tetracycline'}
+    par = {'gene': 'y', 'allele': 'y_1', 'call': ' partial ', 'drug_class': 'Macrolide'}
+    low = {'gene': 'z', 'allele': 'z_1', 'call': 0}
+    out = interpret([det, par, low], [])
+    assert [h.get('allele') for h in out['detected']] == ['x_1'], out
+    assert [h.get('allele') for h in out['partial']] == ['y_1'], out
+    assert [h.get('allele') for h in out['low_confidence']] == ['z_1'], out
+
+
+
+def test_resfinder_allfsa_exclusion_reads_through_invisible_chars():
+    """flaw 683 end-to-end: the all.fsa exclusion reads through the
+    invisible-char law. A zero-width char riding inside the combined-file
+    name ('all\u200b.fsa') missed the exclusion, so the combined file loaded
+    as a real class named 'all' and its duplicate alleles inflated the
+    duplicate-skip counter while a junk class reached the class list."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1\tAminoglycoside\tres\tx\t1\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # the combined file, corrupted: its records duplicate the real ones
+        with open(os.path.join(refdb_dir, 'all' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir)
+        assert r.classes == ['aminoglycoside'], r.classes
+        assert len(r.alleles) == 1, len(r.alleles)
+
+
+
+def test_resfinder_extension_gates_read_through_invisible_chars():
+    """flaw 684 end-to-end: the extension and exclusion checks on filenames
+    read through the invisible-char law. A zero-width char riding AFTER the
+    extension made a real class invisible to the known-set (a clean
+    include_classes entry then refused with 'Unknown ResFinder class(es)');
+    one riding inside the combined-file name let a junk 'all' class through
+    the known-set exclusion while the allele walk excluded it; and on the
+    PointFinder side a corrupted gene filename made the whole wild-type file
+    invisible so every row referencing it died in pf_rows_without_wt."""
+    import tempfile
+    ZW = '\u200b'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1\tAminoglycoside\tres\tx\t1\n')
+        # a ZW riding AFTER the extension: the class must still be known
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa' + ZW), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        include_classes=['aminoglycoside'])
+        assert len(r.alleles) == 1, len(r.alleles)
+        # a junk 'all' class with a ZW inside the name: excluded from known
+        with open(os.path.join(refdb_dir, 'all' + ZW + '.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        try:
+            ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        include_classes=['all'])
+            raised = False
+        except ValueError as e:
+            raised = 'Unknown ResFinder class' in str(e)
+        assert raised, 'the junk all class must refuse as unknown'
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa' + ZW), 'w') as fh:
+            fh.write('>gyrA\n' + 'A' + 'ACGT' * 20 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tgyrA_1_X1\tT\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    assert r.pf_gene_counts.get('testsp', 0) >= 1, r.pf_gene_counts
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 1, muts
+    # the WT loaded under the clean gene name, so the row did NOT die
+    assert muts[0]['gene'] in r.species_tables['testsp'], r.species_tables
+    assert r.pf_rows_without_wt.get('testsp', 0) == 0, r.pf_rows_without_wt
+
+
+
+def test_fasta_header_line_reads_through_invisible_chars():
+    """flaw 685 end-to-end: the '>' and ';' line-type checks read through
+    the invisible-char law. A zero-width char riding before the header
+    marker ('\u200b>gyrA_1_X1') used to make the line fail both checks, so
+    the header text fell into the sequence-assembly path: the previous
+    record's sequence absorbed the '>' and the header's name and the new
+    record never started (two records merged into one corrupted sequence).
+    Now the header starts cleanly and the id parses without the marker."""
+    import tempfile
+    ZW = '\u200b'
+    seq_a = 'ACGT' * 60
+    seq_g = 'TTGC' * 60
+    text = '>A1\n' + seq_a + '\n' + ZW + '>gyrA_1_X1\n' + seq_g + '\n'
+    contigs = read_fasta(text, is_path=False)
+    names = [c[0] for c in contigs]
+    assert names == ['A1', 'gyrA_1_X1'], names
+    assert contigs[0][1] == seq_a, contigs[0][1][-30:]
+    assert contigs[1][1] == seq_g, contigs[1][1][-30:]
+    # the ';' shape: a corrupted comment line must not join a sequence
+    text2 = '>A1\n' + seq_a + '\n' + ZW + ';comment line\nACGT\n'
+    contigs2 = read_fasta(text2, is_path=False)
+    assert len(contigs2) == 1 and contigs2[0][0] == 'A1', contigs2
+    assert contigs2[0][1] == seq_a + 'ACGT', contigs2[0][1][-30:]
+
+
+
+def test_fastq_detection_reads_through_invisible_chars():
+    """flaw 686 end-to-end: the FASTQ-detection check reads through the
+    invisible-char law. A zero-width char riding before the '@'
+    ('\u200b@read1') used to miss the check, so a FASTQ file read as
+    garbage FASTA (one corrupted record) instead of the honest "this looks
+    like FASTQ" error."""
+    ZW = '\u200b'
+    fq = ZW + '@read1\nACGTACGT\n+\nIIIIIIII\n'
+    try:
+        read_fasta(fq, is_path=False)
+        raised = False
+    except ValueError as e:
+        raised = 'FASTQ' in str(e)
+    assert raised, 'the corrupted FASTQ must still refuse honestly'
+
+
+
+def test_promoter_length_regex_reads_both_spellings():
+    """flaw 687 end-to-end: the promoter-length regex reads both the hyphen
+    and the underscore spelling. A table that keys its rows to the
+    underscore-spelled stem ('katG_promoter_size-36bp') used to compute
+    promo_len = 0 at the post-load verification (and the scan), so the
+    rows' reference bases verified (and would have scanned) at codon-1
+    positions with the promoter offset gone - the verification flagged a
+    bogus table-vs-reference contradiction. Now both spellings place the
+    rows at their real promoter-relative bases."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        # underscore-spelled stem; the promoter's first base differs from
+        # the codon-1 base so a promo_len of 0 would flag a bogus mismatch
+        promo = 'T' * 36 + 'AGCT' * 10
+        with open(os.path.join(sp_dir, 'katG_promoter_size-36bp.fsa'), 'w') as fh:
+            fh.write('>katG_promoter_size-36bp\n' + promo + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tkatG_promoter_size-36bp\tT\tIsoniazid\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    assert 'katG_promoter_size-36bp' in r.species_tables['testsp'], r.species_tables
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 1, muts
+    assert r.pf_nuc_ref_mismatch == [], r.pf_nuc_ref_mismatch
+    assert r.pf_rows_without_wt.get('testsp', 0) == 0, r.pf_rows_without_wt
+
+
+
+def test_table_headers_strip_stray_spaces():
+    """flaw 688 end-to-end: the table header reads strip stray whitespace
+    before the expected-columns check. A table re-exported from Excel pads
+    its headers (' Class', ' TypeGene'); an unpadded read failed the check
+    and refused the whole database with the honest-but-wrong "missing the
+    column(s)" error."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        os.makedirs(refdb_dir)
+        os.makedirs(pfdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\t Class\t Phenotype\t Mechanism of resistance\t PMID\n')
+            fh.write('aadD_1_X1\tres\tres\tx\t1\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir)
+        assert r.phenotypes['aadD_1_X1']['class'] == 'res', r.phenotypes
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA\n' + 'A' + 'ACGT' * 20 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write(' TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tgyrA_1_X1\tT\tQuinolone\tres\t1\tx\t\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert len(muts) == 1, muts
+
+
+
+def test_soft_masked_reference_aligns_through_case_law():
+    """flaw 689 end-to-end: the alignment reads through the soft-mask case
+    law. A lowercase (soft-masked) reference allele seeded fine (the seed
+    paths uppercased, flaw 472) but the ALIGNMENT compared the reference
+    string as given, so every base mismatched the uppercase sample,
+    identity collapsed and the gene never called. Now the alignment
+    normalizes case like the seeds do."""
+    import tempfile, random
+    random.seed(689)
+    seq = ''.join((random.choice('ACGT') for _ in range(660)))
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, 'refdb')
+        os.makedirs(rd)
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('narA_1_x1\tIonophores\tNarasin\tEfflux pump\t12345\n')
+        with open(os.path.join(rd, 'ionophores.fsa'), 'w') as fh:
+            fh.write('>narA_1_x1\n' + seq.lower() + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        flank = ''.join((random.choice('ACGT') for _ in range(200)))
+        gi = GenomeIndex([('c1', flank + seq + flank)])
+        hits, stats = detect_alleles(gi, r)
+        assert any(h['call'] in ('detected', 'partial') for h in hits), (hits, stats)
+
+
+
+def test_list_entries_decode_bytes_as_text():
+    """flaw 690 end-to-end: the request-list entries decode bytes as text
+    (the same law the badge readers follow since flaw 595). A bytes species
+    name (b'testsp') and a bytes class entry (b'aminoglycoside') named real
+    tables, but the drop-non-str rule silently dropped them: the species
+    counted as missing and the restricted class load refused as unknown."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('aadD_1_X1\tAminoglycoside\tres\tx\t1\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        include_classes=[b'aminoglycoside'])
+        assert len(r.alleles) == 1, len(r.alleles)
+        with open(os.path.join(sp_dir, 'gyrA.fsa'), 'w') as fh:
+            fh.write('>gyrA\n' + 'A' + 'ACGT' * 20 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tRef_nuc\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('NUC\tA\tA\t1\tgyrA_1_X1\tT\tQuinolone\tres\t1\tx\t\n')
+        r2 = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                         pointfinder_species=[b'testsp'])
+    assert 'testsp' not in r2.pf_tables_missing, r2.pf_tables_missing
+    assert r2.pf_gene_counts.get('testsp', 0) >= 1, r2.pf_gene_counts
+
+
+
+
+
+
+def test_dedupe_union_folds_read_through_invisible_chars():
+    # flaw 691: the union fields' case-fold keys (phenotype/drug_class/
+    # mechanism, pmids, notes, species_ref) deleted the invisible chars
+    # before the lowercase, the same law the dedupe key follows (flaw 662):
+    # a table spelling its class "Quinolone\u200b" while another says
+    # "quinolone" is the SAME value, and .lower() alone left the noise in
+    # the fold so both spellings exported and the row read
+    # "Quinolone, Quinolone" with one invisible copy. The stored token is
+    # the cleaned spelling too (the flaw 668 display law: the visible text
+    # is identical, so nothing is lost).
+    rows = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "Quinolone",
+         "phenotype": "Ciprofloxacin", "mechanism": "target mutation",
+         "notes": "note one", "species_ref": "E. coli", "pmids": "12345678"},
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "quinolone\u200b",
+         "phenotype": "ciprofloxacin\u200b", "mechanism": "target mutation\u200b",
+         "notes": "note two\u200b", "species_ref": "e. coli\u200b",
+         "pmids": "12345678\u200b"},
+    ]
+    out = dedupe_mutations(rows)
+    assert len(out) == 1, f"merge failed: {len(out)} rows"
+    m = out[0]
+    assert m["drug_class"] == "Quinolone", repr(m["drug_class"])
+    assert m["phenotype"] == "Ciprofloxacin", repr(m["phenotype"])
+    assert m["mechanism"] == "target mutation", repr(m["mechanism"])
+    assert m["notes"] == "note one | note two", repr(m["notes"])
+    assert m["species_ref"] == "E. coli", repr(m["species_ref"])
+    assert m["pmids"] == "12345678", repr(m["pmids"])
+
+    # sanity: a genuinely different second class still unions
+    rows2 = [
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "Quinolone"},
+        {"gene": "gyrA", "codon": 83, "change": "S83L", "drug_class": "Aminoglycoside"},
+    ]
+    out2 = dedupe_mutations(rows2)
+    assert len(out2) == 1
+    assert out2[0]["drug_class"] == "Quinolone, Aminoglycoside"
+
+
+def test_usable_mut_rows_items_read_through_invisible_chars():
+    """flaw 694: every string item the usable-mutation-row reader keeps
+    translates through the invisible-char law (the same family as flaws
+    655/656/657/659/660/661): a hand-rebuilt table whose res token spells
+    "del\u200b" or whose res_nuc carries one zero-width char never matched
+    the clean comparison downstream, so the row's own claim went unread and
+    the codon read wild-type - a real resistance call lost, the same loss
+    shape flaw 669 closed for the TypeGene cell. The loader already
+    translates the shipped tables' cells at their source; this cleans the
+    consumer rows the 578/579 laws let through."""
+    rows = [{
+        "codon": 83, "gene": "gyrA",
+        "acc": "gyrA_1_X1\u200b", "class": "Quinolone\u200b",
+        "phenotype": "Ciprofloxacin\u200b", "mechanism": "target\u200b",
+        "pmids": "12345678\u200b", "notes": "note\u200b",
+        "ref_nuc": "A\u200b", "ref_aa": "S\u200b",
+        "res_list": ["del\u200b"],
+        "res_nucs": ["A\u200b"], "del_alts": ["AT\u200b"],
+        "ins_aas": ["GH\u200b"],
+    }]
+    out = _usable_mut_rows(rows)
+    assert len(out) == 1
+    m = out[0]
+    assert m["res_list"] == ["del"], repr(m["res_list"])
+    assert m["res_nucs"] == ["A"], repr(m["res_nucs"])
+    assert m["del_alts"] == ["AT"], repr(m["del_alts"])
+    assert m["ins_aas"] == ["GH"], repr(m["ins_aas"])
+    assert m["ref_aa"] == "S", repr(m["ref_aa"])
+    assert m["ref_nuc"] == "A", repr(m["ref_nuc"])
+    assert m["acc"] == "gyrA_1_X1", repr(m["acc"])
+    assert m["class"] == "Quinolone", repr(m["class"])
+    assert m["phenotype"] == "Ciprofloxacin", repr(m["phenotype"])
+    assert m["notes"] == "note", repr(m["notes"])
+    # shapes the earlier laws keep: containers read as empty/None, bytes decode
+    rows2 = [{"codon": 83, "gene": "gyrA", "res_list": 5,
+              "acc": b"gyrA_1_X1", "ins_aas": None}]
+    out2 = _usable_mut_rows(rows2)
+    assert out2[0]["res_list"] == []
+    assert out2[0]["acc"] == "gyrA_1_X1"
+    assert out2[0]["ins_aas"] is None
+
+
+def test_usable_mut_rows_matching_fields_read_through_invisible_chars():
+    """flaw 695: the three MATCHING fields (gene, wt_key, type) read through
+    the invisible-char law too (the same family flaws 655/669 opened and
+    flaw 694 widened): the scan compares m.get("wt_key", m["gene"]) against
+    the clean wild-type key and m.get("type", "AA") against "AA"/"NUC" at a
+    dozen sites, so a hand-rebuilt row whose type spells "AA\u200b" or whose
+    gene/wt_key carries one zero-width char never matched - the row's own
+    claim was never read and the codon read wild-type, a real resistance
+    call lost."""
+    rows = [{
+        "codon": 83, "gene": "gyrA\u200b", "wt_key": "gyrA\u200b",
+        "type": "AA\u200b", "acc": "gyrA_1_X1",
+        "res_list": ["L"], "ref_aa": "S",
+    }]
+    out = _usable_mut_rows(rows)
+    m = out[0]
+    assert m["gene"] == "gyrA", repr(m["gene"])
+    assert m["wt_key"] == "gyrA", repr(m["wt_key"])
+    assert m["type"] == "AA", repr(m["type"])
+    # a clean row is untouched
+    clean = _usable_mut_rows([{"codon": 83, "gene": "gyrA", "type": "NUC",
+                               "wt_key": "gyrA", "res_nucs": ["A"]}])[0]
+    assert clean["gene"] == "gyrA" and clean["type"] == "NUC"
+
+
 if __name__ == '__main__':
     _run_engine_tests()
-

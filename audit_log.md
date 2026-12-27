@@ -1,0 +1,85 @@
+## flaw 691 (Sun Dec 27, 2026 ~10:14 PM PKT) - the union fields' case-folds read through the invisible-char law
+WHERE: dedupe_mutations' four union lanes in pathoshield_engine.py - the comma unions
+(phenotype/drug_class/mechanism, the flaw 423/510/519 rebuild), the PMIDs union
+(flaw 468's rebuild lane), the notes union (flaw 468) and the species_ref union
+(flaw 646). Each builds a membership map keyed by t.lower() (pmids: exact q).
+LAW: flaw 662 put the invisible-char law into the dedupe KEY (gene/change) but the
+union VALUES' case-fold still carried the noise: a table spelling its class
+"Quinolone\u200b" while another says "quinolone" is the same value, and .lower()
+alone left U+200B in the fold, so the membership check keyed them apart and the
+merged export read "Quinolone, Quinolone" with one invisible copy - same story for
+a phenotype drug, a mechanism, a note, a PMID and a species ref (the exact shapes
+the 519/468/646 laws exist to merge). FIX: every fold key in all four lanes
+translates through _ZW_TRANSLATE before the lower/exact compare, and the stored
+token is the cleaned spelling too (the flaw 668 display law: invisible chars render
+as nothing, so the visible text is identical and nothing is lost; first-seen raw
+casing still wins via setdefault). TEST: test_dedupe_union_folds_read_through_invisible_chars
+(two same-key rows whose drug_class/phenotype/mechanism/notes/species_ref/pmids all
+carry the invisible variant: one merged row, every cell clean; sanity: a genuinely
+different second class still unions). TARGETED PASS x3.
+## flaw 692 (Sun Dec 27, 2026 ~10:21 PM PKT) - the upload probe's FASTA/FASTQ detection reads through the invisible-char law
+WHERE: app.py read_upload's paste-vs-FASTA probe (the legacy ';' filter, the
+probe.startswith(">") and probe.startswith("@") checks).
+LAW: read_fasta's own line-type checks read the translated line (flaw 685's
+header law, flaw 686's FASTQ '@' law), but the UPLOAD path's probe joined the
+raw lines and checked them untranslated: a zero-width char riding BEFORE the
+'>' header ('\u200b>chr1') made the probe see a non-FASTA file, and
+read_upload refused an upload whose paste-path twin parses fine - the same
+file accepted or refused depending on the door it came in through. FIX: the
+probe string translates through _ZW_TRANSLATE (imported from the engine)
+before the startswith checks; the text itself is untouched (read_fasta cleans
+it at its own readers, so the parse is unchanged). TEST:
+test_read_upload_probe_reads_through_invisible_chars (the ZW-prefixed header
+upload now parses; the ZW-prefixed FASTQ still reads as FASTQ; a clean file
+still parses). TARGETED PASS x3.
+## flaw 693 (Sun Dec 27, 2026 ~10:24 PM PKT) - the machinery note's two codon counts read through the flaw 603 law
+WHERE: app.py render_results, the mapped-genes machinery note that renders when the
+point scan ran and mapped genes exist but no resistance point mutation fired - the
+two codon-count reads (_stops / codons_read_stop, codons_read_other).
+LAW: flaw 603 gave the machinery note's counts the _mach_count law (a container
+count reads as the site's fallback, a whole float its int, a bool not a number),
+covering the mutation_calls / alignment counts; these TWO codon counts read the
+raw .get() values, so a container count rendered "['12'] codon read(s)", a bytes
+count "b'18'" and a bool "True codon read(s)" - the exact shape leak flaw 603
+closed one note over. FIX: both counts read through _mach_count(..., 0); an
+unreadable count reads as 0, and a 0 stop count skips its sentence entirely (a 0
+count means no reads happened), the same honest render a real 0 already got.
+TEST: test_render_results_codon_counts_read_the_mach_count_law (the corrupted
+container/bool counts render no shape junk and no fabricated sentences; a real
+12/4 pair still renders). TARGETED PASS x3.
+## flaw 694 (Sun Dec 27, 2026 ~10:28 PM PKT) - the usable-mutation-row reader's string items read through the invisible-char law
+WHERE: _usable_mut_rows in pathoshield_engine.py - the consumer-row boundary the
+578/579 laws built: the metadata loop (acc/class/phenotype/mechanism/pmids/
+notes/ref_nuc), the res_list / res_nucs / del_alts / ins_aas item filters and
+ref_aa.
+LAW: the 578/579 laws read those fields' SHAPES (bytes decode, containers empty,
+missing empty) but their STRING items kept the raw spelling: a hand-rebuilt table
+whose res token spells "del\u200b" or whose res_nuc/ref_aa carries one zero-width
+char never matched the clean comparison downstream (the del branch's
+str(x).strip().lower() and the base/AA letter checks), so the row's own claim
+went unread and the codon read wild-type - a real resistance call lost, the same
+loss shape flaw 669 closed for the TypeGene cell. The loader already translates
+the shipped tables' cells at their source; this cleans the consumer rows those
+laws let through. FIX: every string the reader keeps translates through
+_ZW_TRANSLATE (metadata str items, res_list/res_nucs/del_alts/ins_aas items,
+ref_aa); the container and bytes laws are unchanged. TEST:
+test_usable_mut_rows_items_read_through_invisible_chars (every kept field clean;
+a container res_list still reads [], a bytes acc still decodes, a None ins_aas
+still reads None). TARGETED PASS x3.
+## flaw 695 (Sun Dec 27, 2026 ~10:37 PM PKT) - the usable-row reader's three MATCHING fields read through the invisible-char law
+WHERE: _usable_mut_rows in pathoshield_engine.py - the row's gene, wt_key and
+type fields, the three values the scan MATCHES against clean loader keys.
+LAW: flaw 694 cleaned the reader's metadata and token-list items, but the three
+MATCHING fields kept the raw spelling: the scan compares m.get("wt_key",
+m["gene"]) against the clean wild-type key and m.get("type", "AA") against
+"AA"/"NUC" at a dozen sites (1636/1638, 1735/1736, 1825/1826, 3080,
+3415-3420, 3463-3468, 3487, 3490, 3502), so a hand-rebuilt row whose type
+spells "AA\u200b" or whose gene/wt_key carries one zero-width char never
+matched - the row's own claim was never read and the codon read wild-type, a
+real resistance call lost (the same loss shape flaw 669 closed for the TypeGene
+cell). The loader already translates the shipped tables' cells at their source;
+this cleans the consumer rows the 578/579 laws let through. FIX: gene, wt_key
+and type translate through _ZW_TRANSLATE in the reader, alongside the fields
+flaw 694 already cleans. TEST:
+test_usable_mut_rows_matching_fields_read_through_invisible_chars (a ZW gene/
+wt_key/type all clean; a clean row untouched). TARGETED PASS x3.

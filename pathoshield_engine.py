@@ -462,7 +462,12 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             raw = path_or_text
     if raw.startswith("\ufeff"):
         raw = raw.lstrip("\ufeff")        # Windows/Excel BOM before the first header
-    if raw.lstrip().startswith("@"):
+    # flaw 686: the FASTQ-detection check reads through the invisible-char
+    # law (the same law the ';'/'>' line checks follow since flaw 685): a
+    # zero-width char riding before the '@' ('\u200b@read1') missed the
+    # check, so a FASTQ file read as garbage FASTA - one corrupted record -
+    # instead of the honest "this looks like FASTQ" error.
+    if raw.translate(_ZW_TRANSLATE).lstrip().startswith("@"):
         raise ValueError("This looks like FASTQ (reads with quality scores), not FASTA. "
                          "PathoShield needs an assembled genome or plasmid: a FASTA file "
                          "with '>' header lines.")
@@ -482,9 +487,17 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
         if not line:
             continue
-        if line.startswith(";"):
+        # flaw 685: the line-type checks read through the invisible-char law
+        # (the same law the header names have followed since flaw 670): a
+        # zero-width char riding BEFORE the header marker ('\u200b>gyrA')
+        # made the line fail BOTH checks, so the header text fell into the
+        # sequence-assembly path: the previous record's sequence absorbed the
+        # '>' and the header's name, and the new record never started (two
+        # records merged into one corrupted sequence).
+        line_t = line.translate(_ZW_TRANSLATE)
+        if line_t.startswith(";"):
             continue                          # old-style FASTA comment lines
-        if line.startswith(">"):
+        if line_t.startswith(">"):
             # flush the previous record first; only a record that actually has a
             # sequence commits its name, so an empty record never burns the
             # clean base name for the record that follows it
@@ -511,8 +524,21 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             # the line first so the id is parsed from after the >.
             _orphan_bp_dropped += _reject_lost_orphan(orphan)
             orphan = []
-            hdr = raw_line.strip()[1:].split()
-            base = hdr[0] if hdr else f"contig_{len(contigs) + 1}"
+            # flaw 685: the header id is parsed from the line with the
+            # invisible chars stripped FIRST: a zero-width char before the
+            # '>' used to survive the [1:] slice and ride along in the name
+            # ('>gyrA_1_X1'), the same indented-header shape the comment
+            # below already guards for whitespace.
+            hdr = raw_line.translate(_ZW_TRANSLATE).strip()[1:].split()
+            # flaw 670: the contig/reference HEADER name reads through the
+            # invisible-char law (the same law the sequence lines have
+            # followed since flaw 658): 'contig_1\u200b' used to key the
+            # uniqueness set as a DIFFERENT name, so the same contig escaped
+            # its duplicate rename, and a ZW inside a reference allele header
+            # ('gyrA_1_NC_000913\u200b') missed the allele-resolved
+            # accession match so the mutation read against the wrong
+            # allele's wild type.
+            base = (hdr[0] if hdr else f"contig_{len(contigs) + 1}").translate(_ZW_TRANSLATE)
             if base in used_names:
                 # O(1) amortized duplicate naming: the old while-loop scanned
                 # from 2 for every duplicate, quadratic across a file of
@@ -663,6 +689,23 @@ def write_fasta(path, records, width=70):
 # -----------------------------------------------------------------------------
 # Reference database loading
 # -----------------------------------------------------------------------------
+def _gene_from_accession(acc):
+    """flaw 687: the row's gene derives from its Gene_accession. A normal
+    allele accession splits at the first underscore (gyrA_1_X1 -> gyrA); an
+    accession that IS a promoter stem ('katG_promoter_size-36bp', hyphen or
+    underscore spelling) keeps the full spelling, so the row can match the
+    stem the loader keys the promoter wild type under. The hyphen spelling
+    survived the old split because it carries no underscore; the underscore
+    spelling derived gene 'katG' and every promoter row died in
+    pf_rows_without_wt with its wild type unloaded."""
+    _acc = acc.lstrip("#") if isinstance(acc, str) else ""
+    if not _acc:
+        return ""
+    if re.search(r"[-_]promoter[-_]size-\d+bp$", _acc):
+        return _acc
+    return _acc.split("_")[0]
+
+
 class ReferenceDB:
     """ResFinder alleles (+ phenotypes) and PointFinder wild-type/mutation data.
 
@@ -816,10 +859,37 @@ class ReferenceDB:
             # species-list law drops junk species, and a string is stripped
             # first so an Excel-re-exported padded name (" beta-lactam ")
             # still matches the real class file.
-            include_classes = [c.strip() for c in include_classes
-                               if isinstance(c, str)]
-            known = {f[:-4] for f in os.listdir(refdb_dir)
-                     if f.endswith(".fsa") and f != "all.fsa"}
+            # flaw 675: the class FILENAMES and the include_classes names
+            # read through the invisible-char law too (the same family as
+            # flaw 671's table headers): a zero-width char riding inside a
+            # class filename ('aminoglycoside\u200b') or inside the caller's
+            # include_classes entry used to miss the known-set match and the
+            # whole database refused with the honest-but-wrong
+            # "Unknown ResFinder class(es)" error.
+            # flaw 690: same law here: a bytes class entry (b'aminoglycoside')
+            # decodes as text instead of silently dropping out of the list.
+            _inc_classes = []
+            for c in include_classes:
+                if isinstance(c, (bytes, bytearray)):
+                    c = c.decode("utf-8", "replace")
+                if isinstance(c, str):
+                    _inc_classes.append(c.strip().translate(_ZW_TRANSLATE))
+            include_classes = _inc_classes
+            # flaw 684: the extension and exclusion checks read through the
+            # invisible-char law like every other filename read: a zero-width
+            # char riding AFTER the extension ('aminoglycoside.fsa\u200b')
+            # made the class invisible to the known-set (a clean
+            # include_classes entry then refused with 'Unknown ResFinder
+            # class(es)'), and one riding inside the combined-file name
+            # ('all\u200b.fsa') let the junk class through the exclusion
+            # while the allele walk (flaw 683) excluded it - a known class
+            # that loads zero alleles. Both checks now read the translated
+            # name.
+            known = set()
+            for f in os.listdir(refdb_dir):
+                ft = f.translate(_ZW_TRANSLATE)
+                if ft.endswith(".fsa") and ft != "all.fsa":
+                    known.add(ft[:-4])
             unknown = sorted(set(include_classes) - known)
             if unknown:
                 raise ValueError(
@@ -835,6 +905,18 @@ class ReferenceDB:
         # would then claim the column is missing
         pheno = pd.read_csv(pheno_path, sep="\t", dtype=str, keep_default_na=False,
                             encoding="utf-8-sig")
+        # flaw 671: the table COLUMN HEADERS read through the invisible-char
+        # law too (flaw 658 cleaned the sequences, flaw 659 the allele
+        # headers). Left in, one zero-width char inside a pasted header
+        # ('Gene_accession no.\u200b') failed the expected_cols check and the
+        # WHOLE database refused to build with the honest-but-wrong
+        # "looks wrong or replaced" error.
+        # flaw 688: the header read strips whitespace too (the same law the
+        # row cells follow since flaw 493-B): a table re-exported from Excel
+        # pads its headers (' Class'), and an unpadded read failed the
+        # expected-columns check and refused the WHOLE database with the
+        # honest-but-wrong "missing the column(s)" error.
+        pheno.columns = [str(c).strip().translate(_ZW_TRANSLATE) for c in pheno.columns]
         expected_cols = {"Gene_accession no.", "Class", "Phenotype",
                          "Mechanism of resistance", "PMID"}
         missing_cols = expected_cols - set(pheno.columns)
@@ -865,29 +947,49 @@ class ReferenceDB:
             if acc_key in self.phenotypes:
                 n_pheno_rows_dup_key += 1   # a duplicate key silently overwrote itself
             self.phenotypes[acc_key] = {
-                "class": row["Class"].strip(),
-                "phenotype": row["Phenotype"].strip(),
-                "mechanism": row["Mechanism of resistance"].strip(),
-                "pmids": row["PMID"].strip(),
+                "class": row["Class"].strip().translate(_ZW_TRANSLATE),
+                "phenotype": row["Phenotype"].strip().translate(_ZW_TRANSLATE),
+                "mechanism": row["Mechanism of resistance"].strip().translate(_ZW_TRANSLATE),
+                "pmids": row["PMID"].strip().translate(_ZW_TRANSLATE),
                 # Notes is not in expected_cols on purpose: a rebuilt table may
                 # omit it, and the negation check below degrades to "no notes"
-                "notes": (row.get("Notes", "") or "").strip(),
+                "notes": (row.get("Notes", "") or "").strip().translate(_ZW_TRANSLATE),
                 # Required_gene (flaw 471): a phenotype row can condition its
                 # resistance claim on a companion gene (the shipped mef(C)/
                 # mph(G) rows require each other; the NarA/NarB rows say it in
                 # their own Notes). Not in expected_cols on purpose, same as
                 # Notes: a rebuilt table may omit the column, and the gate in
                 # detect_alleles then degrades to "no requirement".
-                "required": (row.get("Required_gene", "") or "").strip(),
+                # flaw 679: the OR-form reads translate too (flaw 677
+                # covered the str()-shaped cells; these two OR-shaped reads
+                # were missed): a zero-width char in a Notes cell or a
+                # Required_gene cell on the ResFinder side stored the junk
+                # into the phenotype entry.
+                "required": (row.get("Required_gene", "") or "").strip().translate(_ZW_TRANSLATE),
             }
-        fsa_files = sorted(f for f in os.listdir(refdb_dir) if f.endswith(".fsa")
-                           and f != "all.fsa")
+        # flaw 683: the all.fsa EXCLUSION check reads through the
+        # invisible-char law too: a zero-width char riding inside the
+        # combined-file name ('all\u200b.fsa') missed the exclusion, so the
+        # combined file loaded as a real class named 'all' and its duplicate
+        # alleles inflated the duplicate-skip counter while a junk class
+        # reached the report's class list.
+        fsa_files = sorted(f for f in os.listdir(refdb_dir)
+                           if f.translate(_ZW_TRANSLATE).endswith(".fsa")
+                           and f.translate(_ZW_TRANSLATE) != "all.fsa")
         seen_names = set()
         classes = set()
         n_skipped_short = n_skipped_nheavy = n_skipped_dupe = 0
         n_alleles_without_phenotype = 0
         for fn in fsa_files:
-            cls = fn[:-4]
+            # flaw 680: the class name read from the FILENAME at the walk
+            # reads through the invisible-char law (flaw 675 translated the
+            # known-set and the include_classes entries; this read in between
+            # was missed): a zero-width char riding inside the filename
+            # ('aminoglycoside\u200b.fsa') kept the class key junk. With a
+            # restricted load the file was SKIPPED (the junk key missed the
+            # translated include list), and on a full load the junk class
+            # keyed every allele it held, so the report's class row was junk.
+            cls = fn.translate(_ZW_TRANSLATE)[:-4]
             # `is not None` not truthiness: an EMPTY include_classes means
             # "load zero classes" (fail-closed). A truthiness check made []
             # silently load the whole database instead.
@@ -981,8 +1083,23 @@ class ReferenceDB:
         # db build. A non-string names no species, so it drops out here the
         # same way the flaw 574 cache key and the flaw 542 container guard
         # drop junk before it.
-        self.pf_species_requested = [s for s in self.pf_species_requested
-                                     if isinstance(s, str)]
+        # flaw 676: the species NAMES read through the invisible-char law
+        # too (the same family as flaw 675's class names): a zero-width char
+        # riding inside a requested species name ('testsp\u200b') used to
+        # miss the directory lookup, so the table was counted in
+        # pf_tables_missing and never loaded.
+        # flaw 690: the list entries decode BYTES as text first (the same
+        # law the badge readers follow since flaw 595): a bytes species name
+        # (b'testsp', a value that came back from a binary read) names a
+        # real species, but the old drop-non-str rule silently dropped it
+        # and the table counted as missing.
+        _req_species = []
+        for s in self.pf_species_requested:
+            if isinstance(s, (bytes, bytearray)):
+                s = s.decode("utf-8", "replace")
+            if isinstance(s, str):
+                _req_species.append(s.strip().translate(_ZW_TRANSLATE))
+        self.pf_species_requested = _req_species
         self.pf_tables_missing = []
         self.pf_rows_skipped = 0
         self.pf_multi_record_genes = 0
@@ -1008,29 +1125,52 @@ class ReferenceDB:
         for sp in self.pf_species_requested:
             sp_dir = os.path.join(pfdb_dir, sp)
             if not os.path.isdir(sp_dir):
-                self.pf_tables_missing.append(sp)
-                continue
+                # flaw 676-B: the DIRECTORY's own name carries the invisible
+                # char. Translating the requested name alone (flaw 676) still
+                # misses it, because the direct join matches the literal
+                # on-disk name: walk the real entries and match the
+                # translated names instead.
+                matches = [e for e in os.listdir(pfdb_dir)
+                           if os.path.isdir(os.path.join(pfdb_dir, e))
+                           and e.translate(_ZW_TRANSLATE) == sp]
+                if not matches:
+                    self.pf_tables_missing.append(sp)
+                    continue
+                sp_dir = os.path.join(pfdb_dir, matches[0])
             wts = {}
             wt_records = {}   # gene -> ALL records of its .fsa, header first
             genes_txt = os.path.join(sp_dir, "genes.txt")
             gene_whitelist = None
             if os.path.exists(genes_txt):
                 with open(genes_txt, encoding="utf-8", errors="replace") as fh:
-                    gene_whitelist = {ln.strip().split("#")[0].strip()
+                    # flaw 667: the whitelist lines read through the
+                    # invisible-char law too ('gyrA\u200b' excluded the one
+                    # gene whose .fsa existed)
+                    gene_whitelist = {ln.strip().translate(_ZW_TRANSLATE).split("#")[0].strip()
                                       for ln in fh
-                                      if ln.strip() and ln.strip().split("#")[0].strip()}
+                                      if ln.strip() and ln.strip().translate(_ZW_TRANSLATE).split("#")[0].strip()}
             promoter_files = []
             for fn in os.listdir(sp_dir):
-                if not fn.endswith(".fsa"):
+                # flaw 684: the extension gate reads through the
+                # invisible-char law: a zero-width char riding after the
+                # extension ('gyrA.fsa\u200b') made the whole gene file
+                # invisible, its wild-type record never loaded and every
+                # mutation row referencing it died in pf_rows_without_wt.
+                if not fn.translate(_ZW_TRANSLATE).endswith(".fsa"):
                     continue
-                if "promoter" in fn:
+                # flaw 673: the promoter FILENAME check reads through the
+                # invisible-char law too (flaw 667 translated the gene key
+                # below it, this check above it was missed): 'promoter\u200b'
+                # used to miss the check, so the file loaded as a normal gene
+                # WT record and skipped the promoter frame verification.
+                if "promoter" in fn.translate(_ZW_TRANSLATE):
                     # promoter WT files (the MTB katG/pncA/ethA/ahpC/embA set)
                     # are handled after the mutation table is parsed: they load
                     # only when phenotype rows reference them and the file's
                     # codon frame verifies against those rows' reference aas
                     promoter_files.append(fn)
                     continue
-                gene = fn[:-4]
+                gene = fn.translate(_ZW_TRANSLATE)[:-4]
                 if gene_whitelist and gene not in gene_whitelist:
                     continue
                 recs = read_fasta(os.path.join(sp_dir, fn), is_path=True)
@@ -1045,7 +1185,14 @@ class ReferenceDB:
                 # utf-8-sig, same BOM reason as the ResFinder table above
                 pf = pd.read_csv(pheno_file, sep="\t", dtype=str, keep_default_na=False,
                                  encoding="utf-8-sig")
-                pf.columns = [c.lstrip("#") for c in pf.columns]
+                # flaw 671: same law as the ResFinder table above - the
+                # PointFinder table's headers read through the invisible-char
+                # law, so one pasted zero-width char ('TypeGene\u200b') no
+                # longer kills the whole species' database build.
+                # flaw 688: same law here: the '#' comment strip stays and
+                # the header read now strips stray whitespace before the
+                # expected-columns check.
+                pf.columns = [c.lstrip("#").strip().translate(_ZW_TRANSLATE) for c in pf.columns]
                 expected_pf_cols = {"TypeGene", "Ref_codon", "Codon_pos", "Gene_accession",
                                     "Res_codon", "Class", "Phenotype", "PMID",
                                     "Mechanism of resistance"}
@@ -1070,7 +1217,13 @@ class ReferenceDB:
                     # inflate pf_rows_skipped (that counter means real
                     # resistance rows the table carries but the loader could
                     # not use).
-                    acc_cell = str(row.get("Gene_accession", "")).strip()
+                    # flaw 672: the '#' comment-marker read goes through
+                    # the invisible-char law too (flaw 667 translated the
+                    # four gene/accession reads below, this one above them
+                    # was missed): a zero-width char riding BEFORE the '#'
+                    # ('\u200b# Indels') used to miss the startswith check,
+                    # so the comment row loaded as a DATA row.
+                    acc_cell = str(row.get("Gene_accession", "")).strip().translate(_ZW_TRANSLATE)
                     if acc_cell.startswith("#"):
                         # flaw 493, refined (flaw 493-B): a '#' row is a
                         # table comment ONLY when it carries no allele
@@ -1097,7 +1250,11 @@ class ReferenceDB:
                     # Excel carries stray spaces ("AA ", " S"), and comparing the
                     # raw cell silently dropped the whole row as pf_rows_skipped,
                     # losing a real resistance call
-                    type_ = str(row.get("TypeGene", "AA")).strip()
+                    # flaw 669: the TypeGene cell reads through the
+                    # invisible-char law too: 'AA\u200b' failed the type
+                    # check and the whole published row was skipped as
+                    # unusable.
+                    type_ = str(row.get("TypeGene", "AA")).strip().translate(_ZW_TRANSLATE)
                     if type_ not in ("AA", "NUC"):
                         self.pf_rows_skipped += 1
                         continue
@@ -1113,7 +1270,7 @@ class ReferenceDB:
                     # negative-codon row reads in the NUC path whatever the
                     # TypeGene label says (a nucleotide insertion still fails
                     # the clean-single-base check and stays skipped).
-                    pos_text = str(row.get("Codon_pos", "")).strip()
+                    pos_text = str(row.get("Codon_pos", "")).strip().translate(_ZW_TRANSLATE)
                     if pos_text.startswith("-"):
                         type_ = "NUC"
                     # flaw 644: the position cell is read ONCE through the
@@ -1122,7 +1279,19 @@ class ReferenceDB:
                     # accepted cells int() then crashed on.
                     pos_val = _pos_int(pos_text)
                     if type_ == "AA":
-                        _ref_codon = str(row.get("Ref_codon", "")).strip()
+                        # flaw 666: the ref/res codon cells of a PointFinder
+                        # row read through the invisible-char law (the same
+                        # one the gene cells (flaw 655), drug names (flaw
+                        # 656), Required_gene cells (flaw 657), DB headers
+                        # (flaw 659), the phenotype keys (flaw 660), the
+                        # Required mutation cells (flaw 661), the dedupe key
+                        # (flaw 662), the by-class key (flaw 663), the codon
+                        # key (flaw 664) and the position reader (flaw 665)
+                        # follow): one invisible char riding inside
+                        # 'T\u200b' failed the clean-letter checks and the
+                        # whole published resistance row was skipped as
+                        # unusable.
+                        _ref_codon = str(row.get("Ref_codon", "")).strip().translate(_ZW_TRANSLATE)
                         if _ref_codon.lower() == "ins":
                             # flaw 482: the published protein-INSERTION rows
                             # (campylobacter porA 139 ins ND/D ertapenem,
@@ -1137,28 +1306,28 @@ class ReferenceDB:
                             # letters) as an insertion row; anything dirtier
                             # stays skipped and counted.
                             ins_toks = [a.strip().upper() for a in
-                                        str(row.get("Res_codon", "")).split(",") if a.strip()]
+                                        str(row.get("Res_codon", "")).translate(_ZW_TRANSLATE).split(",") if a.strip()]
                             if (ins_toks
                                     and all(t and all(c in _AA_LETTERS for c in t)
                                             for t in ins_toks)
                                     and pos_val is not None and pos_val != 0):
-                                acc = str(row.get("Gene_accession", "")).strip()
-                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                acc = str(row.get("Gene_accession", "")).strip().translate(_ZW_TRANSLATE)
+                                gene = _gene_from_accession(acc)
                                 muts.append({
                                     "gene": gene,
                                     "acc": acc,
                                     "type": "AA",
                                     "codon": pos_val,
                                     "ref_aa": "ins",
-                                    "res_aa": str(row["Res_codon"]).strip().upper(),
+                                    "res_aa": str(row["Res_codon"]).strip().translate(_ZW_TRANSLATE).upper(),
                                     "res_list": [],
                                     "ins_aas": ins_toks,
-                                    "class": str(row.get("Class", "")).strip(),
-                                    "phenotype": str(row["Phenotype"]).strip(),
-                                    "pmids": str(row.get("PMID", "")).strip(),
-                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
-                                    "notes": str(row.get("Notes", "")).strip(),
-                                    "required": str(row.get("Required mutation", "")).strip(),
+                                    "class": str(row.get("Class", "")).strip().translate(_ZW_TRANSLATE),
+                                    "phenotype": str(row["Phenotype"]).strip().translate(_ZW_TRANSLATE),
+                                    "pmids": str(row.get("PMID", "")).strip().translate(_ZW_TRANSLATE),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip().translate(_ZW_TRANSLATE),
+                                    "notes": str(row.get("Notes", "")).strip().translate(_ZW_TRANSLATE),
+                                    "required": str(row.get("Required mutation", "")).strip().translate(_ZW_TRANSLATE),
                                 })
                                 continue
                             self.pf_rows_skipped += 1
@@ -1199,13 +1368,13 @@ class ReferenceDB:
                         # insertions ('ins') stay skipped and counted.
                         # (Promoter-relative NEGATIVE positions now also load:
                         # they are the NUC path's own shape, see above.)
-                        ref_nuc = str(row.get("Ref_nuc", "")).strip().upper()
+                        ref_nuc = str(row.get("Ref_nuc", "")).strip().translate(_ZW_TRANSLATE).upper()
                         if not ref_nuc:
                             # some shipped rows (mtrC/macAB promoters) carry the
                             # reference base only in Ref_codon
-                            ref_nuc = str(row.get("Ref_codon", "")).strip().upper()
+                            ref_nuc = str(row.get("Ref_codon", "")).strip().translate(_ZW_TRANSLATE).upper()
                         res_nucs = [a.strip().upper() for a in
-                                    str(row.get("Res_codon", "")).split(",") if a.strip()]
+                                    str(row.get("Res_codon", "")).translate(_ZW_TRANSLATE).split(",") if a.strip()]
                         # a leading '-' is a promoter-relative position (the
                         # ahpC/embA rows sit upstream of the gene start); it
                         # loads with its sign so the frame-shifted readout can
@@ -1222,12 +1391,12 @@ class ReferenceDB:
                         # insertion row with the alternative tokens kept;
                         # unknown-length 'N' tokens and anything dirtier stay
                         # skipped and counted.
-                        if str(row.get("Ref_codon", "")).strip().lower() == "ins":
+                        if str(row.get("Ref_codon", "")).strip().translate(_ZW_TRANSLATE).lower() == "ins":
                             if (pos_val is not None and pos_val != 0 and res_nucs
                                     and all(t and all(b in _NUC_BASES for b in t)
                                             for t in res_nucs)):
-                                acc = str(row.get("Gene_accession", "")).strip()
-                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                acc = str(row.get("Gene_accession", "")).strip().translate(_ZW_TRANSLATE)
+                                gene = _gene_from_accession(acc)
                                 muts.append({
                                     "gene": gene,
                                     "acc": acc,
@@ -1236,12 +1405,12 @@ class ReferenceDB:
                                     "ref_nuc": "-",
                                     "res_nucs": res_nucs,
                                     "ins": True,
-                                    "class": str(row.get("Class", "")).strip(),
-                                    "phenotype": str(row["Phenotype"]).strip(),
-                                    "pmids": str(row.get("PMID", "")).strip(),
-                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
-                                    "notes": str(row.get("Notes", "")).strip(),
-                                    "required": str(row.get("Required mutation", "")).strip(),
+                                    "class": str(row.get("Class", "")).strip().translate(_ZW_TRANSLATE),
+                                    "phenotype": str(row["Phenotype"]).strip().translate(_ZW_TRANSLATE),
+                                    "pmids": str(row.get("PMID", "")).strip().translate(_ZW_TRANSLATE),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip().translate(_ZW_TRANSLATE),
+                                    "notes": str(row.get("Notes", "")).strip().translate(_ZW_TRANSLATE),
+                                    "required": str(row.get("Required mutation", "")).strip().translate(_ZW_TRANSLATE),
                                 })
                                 continue
                             self.pf_rows_skipped += 1
@@ -1272,11 +1441,11 @@ class ReferenceDB:
                                                     and all(t and all(b in _NUC_BASES for b in t)
                                                             for t in res_nucs)) else []
                             del_seq = del_alts[0] if del_alts else ""
-                            if (str(row.get("Ref_codon", "")).strip().lower() == "del"
+                            if (str(row.get("Ref_codon", "")).strip().translate(_ZW_TRANSLATE).lower() == "del"
                                     and del_seq
                                     and pos_val is not None and pos_val != 0):
-                                acc = str(row.get("Gene_accession", "")).strip()
-                                gene = acc.lstrip("#").split("_")[0] if acc else ""
+                                acc = str(row.get("Gene_accession", "")).strip().translate(_ZW_TRANSLATE)
+                                gene = _gene_from_accession(acc)
                                 muts.append({
                                     "gene": gene,
                                     "acc": acc,
@@ -1286,12 +1455,12 @@ class ReferenceDB:
                                     "res_nucs": [del_seq],
                                     "del_len": len(del_seq) if len(del_alts) == 1 else None,
                                     "del_alts": del_alts if len(del_alts) > 1 else None,
-                                    "class": str(row.get("Class", "")).strip(),
-                                    "phenotype": str(row["Phenotype"]).strip(),
-                                    "pmids": str(row.get("PMID", "")).strip(),
-                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
-                                    "notes": str(row.get("Notes", "")).strip(),
-                                    "required": str(row.get("Required mutation", "")).strip(),
+                                    "class": str(row.get("Class", "")).strip().translate(_ZW_TRANSLATE),
+                                    "phenotype": str(row["Phenotype"]).strip().translate(_ZW_TRANSLATE),
+                                    "pmids": str(row.get("PMID", "")).strip().translate(_ZW_TRANSLATE),
+                                    "mechanism": str(row.get("Mechanism of resistance", "")).strip().translate(_ZW_TRANSLATE),
+                                    "notes": str(row.get("Notes", "")).strip().translate(_ZW_TRANSLATE),
+                                    "required": str(row.get("Required mutation", "")).strip().translate(_ZW_TRANSLATE),
                                 })
                                 continue
                             self.pf_rows_skipped += 1
@@ -1312,7 +1481,7 @@ class ReferenceDB:
                                 or any(b not in _NUC_BASES for b in res_nucs)):
                             self.pf_rows_skipped += 1
                             continue
-                    acc = str(row.get("Gene_accession", "")).strip()
+                    acc = str(row.get("Gene_accession", "")).strip().translate(_ZW_TRANSLATE)
                     # a leading '#' marks an EXTENDED-annotation row in the
                     # shipped tables (mycobacterium_tuberculosis rpoB 445 adds
                     # N,Q as resistance aas; inhA 78, kasA 269/312, embB 1082
@@ -1326,7 +1495,7 @@ class ReferenceDB:
                     # provenance in gene_ref; duplicate rows at the same
                     # (gene, codon, change) merge in dedupe_mutations, which
                     # unions phenotype, PMIDs and drug class.
-                    gene = acc.lstrip("#").split("_")[0] if acc else ""
+                    gene = _gene_from_accession(acc)
                     # sign-preserving first integer: a range like "3-5" must not
                     # become 35, and a NEGATIVE position must not lose its sign.
                     # PointFinder promoter rows carry gene-relative positions such
@@ -1342,12 +1511,12 @@ class ReferenceDB:
                             "codon": pos_val,
                             "ref_nuc": ref_nuc,
                             "res_nucs": res_nucs,
-                            "class": str(row.get("Class", "")).strip(),
-                            "phenotype": str(row["Phenotype"]).strip(),
-                            "pmids": str(row.get("PMID", "")).strip(),
-                            "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
-                            "notes": str(row.get("Notes", "")).strip(),
-                            "required": str(row.get("Required mutation", "")).strip(),
+                            "class": str(row.get("Class", "")).strip().translate(_ZW_TRANSLATE),
+                            "phenotype": str(row["Phenotype"]).strip().translate(_ZW_TRANSLATE),
+                            "pmids": str(row.get("PMID", "")).strip().translate(_ZW_TRANSLATE),
+                            "mechanism": str(row.get("Mechanism of resistance", "")).strip().translate(_ZW_TRANSLATE),
+                            "notes": str(row.get("Notes", "")).strip().translate(_ZW_TRANSLATE),
+                            "required": str(row.get("Required mutation", "")).strip().translate(_ZW_TRANSLATE),
                         })
                         continue
                     # flaw 503: the old position parse salvaged the FIRST digit
@@ -1373,7 +1542,7 @@ class ReferenceDB:
                     # be a clean aa letter ('*' keeps its nonsense-row shape,
                     # flaw 483's sibling); anything dirtier is skipped and
                     # counted like the other dirty shapes.
-                    _res_toks = [a.strip().upper() for a in row["Res_codon"].split(",") if a.strip()]
+                    _res_toks = [a.strip().upper() for a in row["Res_codon"].translate(_ZW_TRANSLATE).split(",") if a.strip()]
                     if (not _res_toks
                             or any(t != "*" and any(c not in _AA_LETTERS for c in t)
                                    for t in _res_toks)):
@@ -1385,14 +1554,14 @@ class ReferenceDB:
                         "type": "AA",
                         "codon": pos_val,
                         "ref_aa": ref_aa_u,
-                        "res_aa": str(row["Res_codon"]).strip().upper(),
+                        "res_aa": str(row["Res_codon"]).strip().translate(_ZW_TRANSLATE).upper(),
                         "res_list": _res_toks,
-                        "class": str(row.get("Class", "")).strip(),
-                        "phenotype": str(row["Phenotype"]).strip(),
-                        "pmids": str(row.get("PMID", "")).strip(),
-                        "mechanism": str(row.get("Mechanism of resistance", "")).strip(),
-                        "notes": str(row.get("Notes", "")).strip(),
-                        "required": str(row.get("Required mutation", "")).strip(),
+                        "class": str(row.get("Class", "")).strip().translate(_ZW_TRANSLATE),
+                        "phenotype": str(row["Phenotype"]).strip().translate(_ZW_TRANSLATE),
+                        "pmids": str(row.get("PMID", "")).strip().translate(_ZW_TRANSLATE),
+                        "mechanism": str(row.get("Mechanism of resistance", "")).strip().translate(_ZW_TRANSLATE),
+                        "notes": str(row.get("Notes", "")).strip().translate(_ZW_TRANSLATE),
+                        "required": str(row.get("Required mutation", "")).strip().translate(_ZW_TRANSLATE),
                     })
             # allele-resolved wild types: a gene's WT file can carry one
             # record PER ALLELE (the shipped campylobacter gyrA.fsa holds
@@ -1443,7 +1612,14 @@ class ReferenceDB:
             # pf_rows_without_wt.
             mut_genes = {m["gene"] for m in muts}
             for fn in promoter_files:
-                stem = fn[:-4]
+                # flaw 674: the promoter stem parses through the
+                # invisible-char law (flaw 673 translated the filename check
+                # above, this parse below it was missed): a zero-width char
+                # riding inside the stem ('katG_promoter_size-36bp\u200b')
+                # missed the mut_genes match and the size regex, so the whole
+                # promoter wild-type file was skipped and every row that
+                # referenced it died in pf_rows_without_wt.
+                stem = fn.translate(_ZW_TRANSLATE)[:-4]
                 if stem not in mut_genes:
                     continue
                 if gene_whitelist and stem not in gene_whitelist:
@@ -1562,7 +1738,10 @@ class ReferenceDB:
                 rows_g = nuc_by_key.get(gene)
                 if not rows_g:
                     continue
-                m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+                # flaw 687: the length regex reads BOTH spellings (hyphen and
+                # underscore): an underscore-spelled stem used to compute
+                # promo_len = 0 and every row read the wrong base.
+                m_promo = re.search(r"[-_]promoter[-_]size-(\d+)bp$", gene)
                 promo_len = int(m_promo.group(1)) if m_promo else 0
                 for m in rows_g:
                     codon = m["codon"]
@@ -1649,7 +1828,10 @@ class ReferenceDB:
                 rows_g = aa_by_key.get(gene)
                 if not rows_g:
                     continue
-                m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+                # flaw 687: the length regex reads BOTH spellings (hyphen and
+                # underscore): an underscore-spelled stem used to compute
+                # promo_len = 0 and every row read the wrong base.
+                m_promo = re.search(r"[-_]promoter[-_]size-(\d+)bp$", gene)
                 promo_len = int(m_promo.group(1)) if m_promo else 0
                 for m in rows_g:
                     codon = m["codon"]
@@ -1991,6 +2173,15 @@ def _align_stats(allele, region, min_block_bp=1):
     # "sequence has zero length" ValueError
     if not isinstance(allele, str) or not isinstance(region, str) or not allele or not region:
         return 0.0, 0.0, 0, 0, 0, 0
+    # flaw 689: the alignment reads through the soft-mask law end to end
+    # (the same law the seed paths follow since flaw 472): the contig side is
+    # uppercased by the index and the seeds by allele_kmers, but the
+    # alignment compared the reference string AS GIVEN, so a lowercase
+    # (soft-masked) reference .fsa seeded fine, found its locus, and then
+    # mismatched every base against the uppercase sample - identity
+    # collapsed to zero and every gene in that file never called.
+    allele = allele.upper()
+    region = region.upper()
     # flaw 557: a min_block_bp that is not a real positive int (None, a
     # string, a list, a float, a bool) crashed the block loop with a
     # TypeError on the `<` comparison, or silently filtered on a float
@@ -2902,6 +3093,19 @@ def _usable_mut_rows(raw_rows):
         # cannot fire a call and reads wild-type), del_alts as the loader's
         # None. A copy keeps the caller's table untouched.
         m = dict(m)
+        # flaw 695: the three MATCHING fields read through the invisible-char
+        # law too (the same family flaws 655/669 opened and flaw 694 widened):
+        # the scan compares m.get("wt_key", m["gene"]) against the clean
+        # wild-type key and m.get("type", "AA") against "AA"/"NUC" at a dozen
+        # sites, so a hand-rebuilt row whose type spells "AA\u200b" or whose
+        # gene/wt_key carries one zero-width char never matched - the row's
+        # own claim was never read and the codon read wild-type, a real
+        # resistance call lost. The loader already translates the shipped
+        # tables' cells at their source; this cleans the consumer rows the
+        # 578/579 laws let through.
+        for _mk in ("gene", "wt_key", "type"):
+            if isinstance(m.get(_mk), str):
+                m[_mk] = m[_mk].translate(_ZW_TRANSLATE)
         for key in ("acc", "class", "phenotype", "mechanism", "pmids", "notes", "ref_nuc"):
             val = m.get(key)
             # flaw 602: a bytes-wrapped metadata field carries its REAL content
@@ -2911,15 +3115,32 @@ def _usable_mut_rows(raw_rows):
             # class/evidence/notes along with it. Containers still read "" (the
             # flaw 573 law: no readable single text, no invented join).
             if isinstance(val, (bytes, bytearray)):
-                m[key] = val.decode("utf-8", "replace")
-            elif not isinstance(val, str):
+                m[key] = val.decode("utf-8", "replace").translate(_ZW_TRANSLATE)
+            elif isinstance(val, str):
+                # flaw 694: a str item reads through the invisible-char law
+                # too (the same family as flaws 655/656/657/659/660/661): a
+                # hand-rebuilt table's accession or notes cell carrying one
+                # zero-width char keyed its lookup apart from the clean
+                # spelling downstream.
+                m[key] = val.translate(_ZW_TRANSLATE)
+            else:
                 m[key] = ""
+        # flaw 694: every string ITEM these readers keep translates through
+        # the invisible-char law: a hand-rebuilt table whose res token spells
+        # "del\u200b" or whose res_nuc carries one zero-width char never
+        # matched the clean comparison downstream (the del branch's
+        # str(x).strip().lower() and the base-letter checks), so the row's
+        # own claim went unread and the codon read wild-type - a real
+        # resistance call lost, the same loss shape flaw 669 closed for the
+        # TypeGene cell. The loader already translates the shipped tables'
+        # cells at their source; this cleans the consumer rows the 578/579
+        # laws let through.
         res_nucs = m.get("res_nucs")
-        m["res_nucs"] = [t for t in res_nucs
+        m["res_nucs"] = [t.translate(_ZW_TRANSLATE) for t in res_nucs
                          if isinstance(t, str)] \
             if isinstance(res_nucs, (list, tuple)) else []
         del_alts = m.get("del_alts")
-        m["del_alts"] = ([t for t in del_alts if isinstance(t, str)]
+        m["del_alts"] = ([t.translate(_ZW_TRANSLATE) for t in del_alts if isinstance(t, str)]
                          if isinstance(del_alts, (list, tuple)) else None)
         # flaw 579: the AA readout reads three more fields directly
         # (m["res_list"] in the deleted-codon branch and the swap branches,
@@ -2937,12 +3158,14 @@ def _usable_mut_rows(raw_rows):
         # falsy get-guard skips the insertion sweep). A copy keeps the
         # caller's table untouched.
         res_list = m.get("res_list")
-        m["res_list"] = [t for t in res_list if isinstance(t, str)] \
+        m["res_list"] = [t.translate(_ZW_TRANSLATE) for t in res_list if isinstance(t, str)] \
             if isinstance(res_list, (list, tuple)) else []
-        if not isinstance(m.get("ref_aa"), str):
+        if isinstance(m.get("ref_aa"), str):
+            m["ref_aa"] = m["ref_aa"].translate(_ZW_TRANSLATE)
+        else:
             m["ref_aa"] = ""
         ins_aas = m.get("ins_aas")
-        m["ins_aas"] = [t for t in ins_aas if isinstance(t, str)] \
+        m["ins_aas"] = [t.translate(_ZW_TRANSLATE) for t in ins_aas if isinstance(t, str)] \
             if isinstance(ins_aas, (list, tuple)) else None
         rows.append(m)
     return rows
@@ -3043,7 +3266,10 @@ def detect_point_mutations(genome_index, refdb):
             # promoter pseudo-genes carry gene-relative numbering over a WT
             # with the promoter segment prepended: every codon/base position
             # shifts by the promoter length named in the filename
-            m_promo = re.search(r"-promoter-size-(\d+)bp$", gene)
+            # flaw 687: the length regex reads BOTH spellings (hyphen and
+            # underscore): an underscore-spelled stem used to compute
+            # promo_len = 0 and every row read the wrong base.
+            m_promo = re.search(r"[-_]promoter[-_]size-(\d+)bp$", gene)
             promo = int(m_promo.group(1)) if m_promo else 0
             # a suffixed key (gene@accession) is an ALLELE of the same gene,
             # not a second gene: stats, mapped-gene rows and call rows all
@@ -4025,7 +4251,16 @@ def _badge_text(value, _depth=0):
         items = (sorted(value, key=lambda x: str(x))
                  if isinstance(value, (set, frozenset)) else list(value))
         return " ".join(_badge_text(i, _depth + 1) for i in items)
-    return str(value)
+    # flaw 668: the badge/interpret shared reader reads through the
+    # invisible-char law. flaw 656 fixed the carbapenem match and flaw 657+
+    # the gene gates, but this shared tail (flaw 601's law: badge gates and
+    # interpret tails read a field's VALUE) still handed every downstream
+    # reader the raw spelling: _drug_names('Ertapenem\u200b') kept the
+    # invisible char in the extracted drug name, so the report's drug list,
+    # the by-class grouping and any other reader off this tail saw the noise.
+    # One translate here cleans the whole family; display stays honest (the
+    # visible text is identical, zero-width chars render as nothing).
+    return str(value).translate(_ZW_TRANSLATE)
 
 
 def _drug_names(value, _depth=0):
@@ -4052,6 +4287,29 @@ def _drug_names(value, _depth=0):
             out.extend(_drug_names(key, _depth + 1))
         return out
     return [d.strip() for d in _badge_text(value).split(",") if d.strip()]
+
+
+def _plain_text(value, _depth=0):
+    """flaw 681: the shape read of _badge_text WITHOUT the invisible-char
+    law: a matcher that must see BOTH zero-width shapes (deleted and spaced)
+    needs the raw text, because _badge_text deletes the noise before the
+    spaced shape can be derived."""
+    if value is None:
+        return ""
+    if isinstance(value, float) and not math.isfinite(value):
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", "replace")
+    if _depth > 4:
+        return ""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = (sorted(value, key=lambda x: str(x))
+                 if isinstance(value, (set, frozenset)) else list(value))
+        return ", ".join(t for t in (_plain_text(i, _depth + 1) for i in items) if t)
+    if isinstance(value, dict):
+        return ", ".join(t for t in (_plain_text(k, _depth + 1)
+                                     for k in sorted(value, key=str)) if t)
+    return str(value)
 
 
 def phenotype_names_carbapenem(phenotype, notes=None):
@@ -4095,8 +4353,16 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     _rezw = lambda t: t.translate(
         {ord(c): 0x20 for c in "\u200b\u200c\u200d\u2060\ufeff"})
     if notes:
-        n = _dezw(_badge_text(notes))
-        n_sp = _rezw(_badge_text(notes))
+        # flaw 681: these reads go through the raw text, not _badge_text:
+        # flaw 668 taught _badge_text to delete the invisible chars on its
+        # final return, which deleted the noise BEFORE the dual-shape read
+        # could derive the spaced shape - "does\u200bnot confer resistance"
+        # then read as "doesnot" in both shapes, the negation went unread
+        # and a row that had withdrawn its own claim earned the CRITICAL
+        # banner again (the exact regression flaw 656 fixed, reintroduced).
+        _raw_notes = _plain_text(notes)
+        n = _dezw(_raw_notes)
+        n_sp = _rezw(_raw_notes)
         if (re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n, re.I)
                 or re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n_sp, re.I)):
             return False
@@ -4125,7 +4391,7 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     # Phenotype column never made (see the constants above). Read it as the
     # positive claim it is; a hedged mention stays no evidence.
     if notes:
-        ntxt = _dezw(_badge_text(notes)).lower()
+        ntxt = _dezw(_plain_text(notes)).lower()
         for m in _CARBAPENEM_CLASS_ASSERT.finditer(ntxt):
             before = ntxt[max(0, m.start() - 40):m.start()]
             if _CARBAPENEM_ASSERT_HEDGE.search(before):
@@ -4526,14 +4792,22 @@ def dedupe_mutations(muts, preserve_singletons=False):
                          if sep == ", "
                          else existing.split(sep) if sep else [existing])
                 have_t = {}
+                # flaw 691: the case-fold key deletes the invisible chars
+                # (U+200B U+200C U+200D U+2060 U+FEFF) first, the same law
+                # the dedupe key follows (flaw 662): a table spelling its
+                # class "Quinolone\u200b" while another says "quinolone" is
+                # the SAME value, and .lower() alone left the noise in the
+                # fold so both spellings exported and the row read
+                # "Quinolone, Quinolone" with one invisible copy.
                 for t in parts:
                     if t:
-                        have_t.setdefault(t.lower(), t)
+                        have_t.setdefault(t.translate(_ZW_TRANSLATE).lower(),
+                                          t.translate(_ZW_TRANSLATE))
                 for t in ([x.strip() for x in re.split(r",\s*", incoming)] if sep == ", "
                           else incoming.split(sep) if sep else [incoming]):
                     t = t.strip()
-                    if t and t.lower() not in have_t:
-                        have_t[t.lower()] = t
+                    if t and t.translate(_ZW_TRANSLATE).lower() not in have_t:
+                        have_t[t.translate(_ZW_TRANSLATE).lower()] = t.translate(_ZW_TRANSLATE)
                 # insertion order: the stored value's tokens first, new ones
                 # after, so the merged cell reads the way the first table
                 # spelled it (case-insensitive first-casing-wins via setdefault)
@@ -4553,14 +4827,19 @@ def dedupe_mutations(muts, preserve_singletons=False):
             # PMID twice ("19209951,19209951"), and appending kept that glue in
             # every merged row
             pm_have = {}
+            # flaw 691: the same invisible-char law as the comma unions
+            # above: an invisible char in one table's PMID spelling keyed
+            # it apart from its plain spelling and the same evidence
+            # exported twice.
             for q in re.split(r"[;,\s]+", _merge_cell_text(out[key].get("pmids", ""))):
                 q = q.strip()
                 if q:
-                    pm_have.setdefault(q, q)
+                    pm_have.setdefault(q.translate(_ZW_TRANSLATE),
+                                       q.translate(_ZW_TRANSLATE))
             for q in re.split(r"[;,\s]+", _merge_pmids_text(mu.get("pmids", ""))):
                 q = q.strip()
-                if q and q not in pm_have:
-                    pm_have[q] = q
+                if q and q.translate(_ZW_TRANSLATE) not in pm_have:
+                    pm_have[q.translate(_ZW_TRANSLATE)] = q.translate(_ZW_TRANSLATE)
             out[key]["pmids"] = " ".join(pm_have.values())
             # flaw 468: the notes union checked the INCOMING cell as ONE whole
             # string against the stored tokens, so a notes cell carrying the
@@ -4570,14 +4849,17 @@ def dedupe_mutations(muts, preserve_singletons=False):
             # same tolerant way and rebuild from unique tokens, first-seen
             # casing kept, exactly like the pmids rebuild above.
             have_nt = {}
+            # flaw 691: the notes fold deletes the invisible chars before
+            # the lowercase, the same law the comma unions follow above.
             for t in re.split(r"\s*\|\s*", _merge_cell_text(out[key].get("notes", ""))):
                 t = t.strip()
                 if t:
-                    have_nt.setdefault(t.lower(), t)
+                    have_nt.setdefault(t.translate(_ZW_TRANSLATE).lower(),
+                                       t.translate(_ZW_TRANSLATE))
             for t in re.split(r"\s*\|\s*", _merge_cell_text(mu.get("notes", ""))):
                 t = t.strip()
-                if t and t.lower() not in have_nt:
-                    have_nt[t.lower()] = t
+                if t and t.translate(_ZW_TRANSLATE).lower() not in have_nt:
+                    have_nt[t.translate(_ZW_TRANSLATE).lower()] = t.translate(_ZW_TRANSLATE)
             out[key]["notes"] = " | ".join(have_nt.values())
             sr = _merge_cell_text(mu.get("species_ref", ""))
             # flaw 646: split BOTH cells the same tolerant way the pmids and
@@ -4592,14 +4874,17 @@ def dedupe_mutations(muts, preserve_singletons=False):
             # duplicates. Split on ";" with optional spacing, first-seen
             # casing kept, rebuild the cell with the standard separator.
             have_sr = {}
+            # flaw 691: the species fold deletes the invisible chars before
+            # the lowercase, the same law the comma unions follow above.
             for s in re.split(r";\s*", _merge_cell_text(out[key].get("species_ref", ""))):
                 s = s.strip()
                 if s:
-                    have_sr.setdefault(s.lower(), s)
+                    have_sr.setdefault(s.translate(_ZW_TRANSLATE).lower(),
+                                       s.translate(_ZW_TRANSLATE))
             for s in re.split(r";\s*", sr):
                 s = s.strip()
-                if s and s.lower() not in have_sr:
-                    have_sr[s.lower()] = s
+                if s and s.translate(_ZW_TRANSLATE).lower() not in have_sr:
+                    have_sr[s.translate(_ZW_TRANSLATE).lower()] = s.translate(_ZW_TRANSLATE)
             out[key]["species_ref"] = "; ".join(have_sr.values())
             # locus fields (contig, coords, identity/coverage, strand, gene_ref)
             # describe WHICH copy the row reports: keep the best-evidenced
@@ -4726,6 +5011,20 @@ def _report_coords(row):
     return out
 
 
+def _call_of(h):
+    """flaw 682: the call value reads through the invisible-char law like
+    every other externally-read cell: a consumer row's call spelled with
+    paste noise ('detected\u200b', ' Detected ') matched no bucket and its
+    real resistance call showed as low-confidence - the row vanished from
+    detected/partial, the exact shape flaw 627 fixed for unreadable shapes.
+    A str call strips and deletes the noise; every other shape keeps the
+    flaw 627 law (an unreadable call reads as no assertion)."""
+    c = h.get("call") if isinstance(h, dict) else None
+    if isinstance(c, str):
+        return c.strip().translate(_ZW_TRANSLATE)
+    return c
+
+
 def interpret(hits, mutations):
     """Bucket detector output into detected/partial/low-confidence/critical plus a
     drug-class summary. UI-neutral: no rendering, only report structure.
@@ -4766,8 +5065,8 @@ def interpret(hits, mutations):
     # bucketing step down (fmt_loc's own law). A row with no "call" asserts
     # nothing, so it lands in the low-confidence bucket - the honest
     # "shown so nothing is hidden" place - instead of raising a raw KeyError.
-    detected = [_report_coords(h) for h in hits if h.get("call") == "detected"]
-    partial = [_report_coords(h) for h in hits if h.get("call") == "partial"]
+    detected = [_report_coords(h) for h in hits if _call_of(h) == "detected"]
+    partial = [_report_coords(h) for h in hits if _call_of(h) == "partial"]
     # flaw 627: the low-confidence guard above only caught a MISSING call
     # key (the .get default fired). A row whose call key EXISTS but is an
     # unreadable shape (None, "", 0, a list, bytes - a consumer-supplied row
@@ -4781,7 +5080,7 @@ def interpret(hits, mutations):
     # nor partial, which also keeps an explicit "low-confidence" call where
     # it already landed.
     low = [_report_coords(h) for h in hits
-           if h.get("call") not in ("detected", "partial")]
+           if _call_of(h) not in ("detected", "partial")]
     # the curated gene list is not the only carbapenemase evidence: the
     # allele's own phenotype row naming a carbapenem drug is the bundled
     # database's assertion that the allele confers carbapenem resistance, so
