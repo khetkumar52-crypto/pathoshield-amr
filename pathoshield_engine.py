@@ -1100,7 +1100,6 @@ class ReferenceDB:
                         # ahpC/embA rows sit upstream of the gene start); it
                         # loads with its sign so the frame-shifted readout can
                         # place it inside the promoter segment
-                        digits = pos_text[1:] if pos_text.startswith("-") else pos_text
                         # flaw 482: the published NUC INSERTION rows (MTB
                         # katG/pncA/rpoB/thyA ins rows, the E. coli ampC
                         # promoter ins rows, neisseria 1035 ins GAT/GAC,
