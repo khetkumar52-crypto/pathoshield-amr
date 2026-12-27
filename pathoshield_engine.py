@@ -1006,6 +1006,11 @@ class ReferenceDB:
                     pos_text = str(row.get("Codon_pos", "")).strip()
                     if pos_text.startswith("-"):
                         type_ = "NUC"
+                    # flaw 644: the position cell is read ONCE through the
+                    # strict position reader; every branch below tests pos_val
+                    # instead of the isdigit-gate-then-int pattern, whose gate
+                    # accepted cells int() then crashed on.
+                    pos_val = _pos_int(pos_text)
                     if type_ == "AA":
                         _ref_codon = str(row.get("Ref_codon", "")).strip()
                         if _ref_codon.lower() == "ins":
@@ -1026,14 +1031,14 @@ class ReferenceDB:
                             if (ins_toks
                                     and all(t and all(c in _AA_LETTERS for c in t)
                                             for t in ins_toks)
-                                    and pos_text.isdigit() and int(pos_text) != 0):
+                                    and pos_val is not None and pos_val != 0):
                                 acc = str(row.get("Gene_accession", "")).strip()
                                 gene = acc.lstrip("#").split("_")[0] if acc else ""
                                 muts.append({
                                     "gene": gene,
                                     "acc": acc,
                                     "type": "AA",
-                                    "codon": int(pos_text),
+                                    "codon": pos_val,
                                     "ref_aa": "ins",
                                     "res_aa": str(row["Res_codon"]).strip().upper(),
                                     "res_list": [],
@@ -1109,7 +1114,7 @@ class ReferenceDB:
                         # unknown-length 'N' tokens and anything dirtier stay
                         # skipped and counted.
                         if str(row.get("Ref_codon", "")).strip().lower() == "ins":
-                            if (digits.isdigit() and int(digits) != 0 and res_nucs
+                            if (pos_val is not None and pos_val != 0 and res_nucs
                                     and all(t and all(b in _NUC_BASES for b in t)
                                             for t in res_nucs)):
                                 acc = str(row.get("Gene_accession", "")).strip()
@@ -1118,7 +1123,7 @@ class ReferenceDB:
                                     "gene": gene,
                                     "acc": acc,
                                     "type": "NUC",
-                                    "codon": int(pos_text),
+                                    "codon": pos_val,
                                     "ref_nuc": "-",
                                     "res_nucs": res_nucs,
                                     "ins": True,
@@ -1160,14 +1165,14 @@ class ReferenceDB:
                             del_seq = del_alts[0] if del_alts else ""
                             if (str(row.get("Ref_codon", "")).strip().lower() == "del"
                                     and del_seq
-                                    and digits.isdigit() and int(digits) != 0):
+                                    and pos_val is not None and pos_val != 0):
                                 acc = str(row.get("Gene_accession", "")).strip()
                                 gene = acc.lstrip("#").split("_")[0] if acc else ""
                                 muts.append({
                                     "gene": gene,
                                     "acc": acc,
                                     "type": "NUC",
-                                    "codon": int(pos_text),
+                                    "codon": pos_val,
                                     "ref_nuc": "-",
                                     "res_nucs": [del_seq],
                                     "del_len": len(del_seq) if len(del_alts) == 1 else None,
@@ -1191,8 +1196,8 @@ class ReferenceDB:
                         # duplicate resistance call labeled codon 0 (change
                         # "A0G") beside the real codon-1 call. Rejected and
                         # counted like the other skipped shapes.
-                        if (not digits.isdigit()
-                                or int(digits) == 0
+                        if (pos_val is None
+                                or pos_val == 0
                                 or ref_nuc not in _NUC_BASES
                                 or not res_nucs
                                 or any(b not in _NUC_BASES for b in res_nucs)):
@@ -1225,7 +1230,7 @@ class ReferenceDB:
                             "gene": gene,
                             "acc": acc,
                             "type": "NUC",
-                            "codon": int(pos_text),
+                            "codon": pos_val,
                             "ref_nuc": ref_nuc,
                             "res_nucs": res_nucs,
                             "class": str(row.get("Class", "")).strip(),
@@ -1247,7 +1252,7 @@ class ReferenceDB:
                     # Require a CLEAN integer (the '-' branch above already
                     # reclassified promoter rows to NUC, so no sign survives
                     # here), skip and count anything else like the NUC branch.
-                    if not pos_text.isdigit() or int(pos_text) == 0:
+                    if pos_val is None or pos_val == 0:
                         self.pf_rows_skipped += 1
                         continue
                     # flaw 587: a Res_codon token that is not a clean amino
@@ -1269,7 +1274,7 @@ class ReferenceDB:
                         "gene": gene,
                         "acc": acc,
                         "type": "AA",
-                        "codon": int(pos_text),
+                        "codon": pos_val,
                         "ref_aa": ref_aa_u,
                         "res_aa": str(row["Res_codon"]).strip().upper(),
                         "res_list": _res_toks,
@@ -4130,6 +4135,32 @@ def _merge_pmids_text(v):
     if isinstance(v, (list, tuple)):
         return " ".join(str(x) for x in v)
     return str(v or "")
+
+def _pos_int(text):
+    """flaw 644: read a PointFinder table's Codon_pos cell as a whole number,
+    or None when the cell names no whole number. The loader gated every
+    position read on str.isdigit() and then called int() on the result of the
+    SAME gate - but str.isdigit() is True for Unicode digit characters int()
+    rejects (the superscript digits '²','³','¹','⁰','⁴'-'⁹' and mixed forms
+    like '0²', exactly what a table retyped or copy-pasted out of a paper's
+    PDF carries), so one such cell raised a raw ValueError out of the database
+    build: the screen showed the generic 'reference database failed to
+    prepare' card and pf_rows_skipped never counted the row as the unusable
+    row it is. A non-digit cell, '0', a signed promoter position and every
+    int()-parseable Unicode-digit cell (Arabic-Indic '٣', full-width '１２')
+    keep their exact previous read."""
+    if not isinstance(text, str):
+        return None
+    neg = text.startswith("-")
+    digits = text[1:] if neg else text
+    if not digits.isdigit():
+        return None
+    try:
+        v = int(digits)
+    except ValueError:
+        return None
+    return -v if neg else v
+
 
 def _codon_key(v):
     """flaw 510: the dedupe key and the report sort both treat the codon as a

@@ -1906,3 +1906,39 @@ the order.
 **Tests:** new engine test `test_hit_rank_reads_a_bool_and_a_nonfinite_number_as_the_lowest_tier`
 (True/False/nan/"nan"/inf/"inf" all read (2, 0.0, 0.0); 95.5 and "95.5"
 keep their value; missing coverage reads 0.0).
+  ## flaw 644 [PF-LOADER] Sun Dec 27 ~8:35 AM PKT 1877
+  **Found:** every Codon_pos read in the PointFinder table loader is gated on
+  `str.isdigit()` and then handed to `int()` on the result of the SAME gate -
+  but Python's `str.isdigit()` is True for Unicode digit characters `int()`
+  rejects (the superscript digits '²','³','¹','⁰','⁴'-'⁹' and mixed forms like
+  '0²'; probed: "²".isdigit() is True and int("²") raises ValueError). A
+  rebuilt PointFinder phenotype table carrying ONE such Codon_pos cell - the
+  exact artifact of a table retyped or copy-pasted out of a paper's PDF, where
+  superscripts ride along on footnote-like positions - raised a raw ValueError
+  out of the database build: the screen then showed the generic "reference
+  database failed to prepare" card and NOTHING was screened, while
+  pf_rows_skipped never counted the row as the unusable row it is. The gate
+  was meant to filter dirty cells; for superscript digits it was the crash.
+  Five sites carried the pattern (AA insertion, NUC insertion, del, NUC
+  substitution check, AA substitution check), each followed by a
+  `"codon": int(pos_text)` read.
+  **Fix:** new module-level `_pos_int(text)` reads the cell once: the sign is
+  split off, `digits.isdigit()` gates, the `int()` runs inside a try, and any
+  unparseable cell reads as None (the row is skipped and counted like every
+  other dirty shape). `pos_val` is computed once per row after the negative
+  reclassification and every branch now tests `pos_val is None / == 0` and
+  appends `"codon": pos_val`. Every previously-loadable cell keeps its exact
+  previous value: clean integers, signed promoter positions (-120 keeps its
+  sign, the flaw 489 law), "0" (still rejected by the == 0 guards, not the
+  parser), Arabic-Indic '٣' and full-width '１２' (int() accepts those). The
+  `digits` variable keeps its assignment for the branch comments.
+  **Probed:** ReferenceDB on a tmp PointFinder table carrying 7 superscript
+  rows (one per branch: AA sub, AA sub multi, reclassified NUC, NUC sub, AA
+  ins, NUC ins, del) + one valid row: loads without raising, muts carries only
+  the valid (gyrA, 87) call, pf_rows_skipped == 7, pf_rows_without_wt == 1.
+  **Tests:** test_pos_int_reads_superscript_digits_as_no_position_not_a_crash
+  (helper unit: superscripts None, sign/zero/range/Unicode-digit cases pinned);
+  test_pointfinder_superscript_codon_pos_row_is_skipped_not_crash (end-to-end
+  through ReferenceDB: no crash, 7 skips, only the valid call survives).
+  Suites: test_engine.py RAN 279 ALL PASS (in flight at commit time, polled
+  before push); test_exports.py RAN 122 EXPORTS PASS.

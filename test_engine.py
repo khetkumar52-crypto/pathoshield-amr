@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, _badge_text, _drug_names
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -6067,5 +6067,65 @@ def test_interpret_dedupes_duplicate_mutations():
     assert rep["mutations"][0]["change"] == "S83L"
 
 
+def test_pos_int_reads_superscript_digits_as_no_position_not_a_crash():
+    """flaw 644: str.isdigit() is True for Unicode digit characters int()
+    rejects (superscript digits), so the loader's gate-then-int pattern
+    crashed the database build on exactly the cells the gate was meant to
+    filter. The strict position reader returns None for them and keeps the
+    exact previous read for every previously-loadable cell."""
+    assert _pos_int("83") == 83
+    assert _pos_int("-120") == -120          # sign preserved (flaw 489 law)
+    assert _pos_int("0") == 0                # 0 still reads as a number
+    assert _pos_int("") is None
+    assert _pos_int("3-5") is None           # a range is not a position
+    assert _pos_int("abc") is None
+    assert _pos_int(None) is None
+    assert _pos_int(83) is None              # a non-str reads no position
+    # the crash cells: isdigit True, int() ValueError
+    assert "²".isdigit() and _pos_int("²") is None
+    assert "⁴⁵".isdigit() and _pos_int("⁴⁵") is None
+    assert "0²".isdigit() and _pos_int("0²") is None
+    assert "-²".isdigit() is False and _pos_int("-²") is None
+    # int()-parseable Unicode digits keep their value, as before
+    assert _pos_int("١٢") == 12
+    assert _pos_int("１２") == 12
+    assert _pos_int("٨٣") == 83
+
+
+def test_pointfinder_superscript_codon_pos_row_is_skipped_not_crash():
+    """flaw 644 end-to-end: a rebuilt PointFinder table carrying a Codon_pos
+    cell with a superscript digit (copy-paste from a paper's PDF) must skip
+    and count that row like every other dirty cell, never raise a raw
+    ValueError that presents as 'reference database failed to prepare'."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        refdb_dir = os.path.join(tmp, 'refdb')
+        pfdb_dir = os.path.join(tmp, 'pfdb')
+        sp_dir = os.path.join(pfdb_dir, 'testsp')
+        os.makedirs(sp_dir)
+        os.makedirs(refdb_dir)
+        with open(os.path.join(refdb_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+        with open(os.path.join(refdb_dir, 'aminoglycoside.fsa'), 'w') as fh:
+            fh.write('>aadD_1_X1\n' + 'ACGT' * 60 + '\n')
+        with open(os.path.join(sp_dir, 'phenotypes.txt'), 'w') as fh:
+            fh.write('TypeGene\tRef_codon\tCodon_pos\tGene_accession\tRes_codon\tClass\tPhenotype\tPMID\tMechanism of resistance\tNotes\n')
+            fh.write('AA\tS\t87\tgyrA_1_NC_000913\tF\tQuinolone\tres\t1\tx\t\n')      # valid
+            fh.write('AA\tS\t²\tgyrA_1_NC_000913\tF\tQuinolone\tres\t2\tx\t\n')      # AA sub
+            fh.write('AA\tC\t⁴⁵\tgyrA_1_NC_000913\tG\tQuinolone\tres\t3\tx\t\n')     # AA sub
+            fh.write('AA\tS\t-²\tgyrA_1_NC_000913\tT\tMacrolide\tres\t4\tx\t\n')     # -> NUC check
+            fh.write('NUC\tA\t0²\tgyrA_1_NC_000913\tT\tMacrolide\tres\t5\tx\t\n')    # NUC sub
+            fh.write('AA\tins\t²\tgyrA_1_NC_000913\tF\tQuinolone\tres\t6\tx\t\n')    # AA ins
+            fh.write('NUC\tins\t²\tgyrA_1_NC_000913\tA\tMacrolide\tres\t7\tx\t\n')   # NUC ins
+            fh.write('NUC\tdel\t³\tgyrA_1_NC_000913\tACG\tMacrolide\tres\t8\tx\t\n') # del
+        r = ReferenceDB(refdb_dir=refdb_dir, pfdb_dir=pfdb_dir,
+                        pointfinder_species=['testsp'])
+    muts = r.mutation_tables['testsp']
+    assert [(m['gene'], m['codon']) for m in muts] == [('gyrA', 87)], muts
+    assert r.pf_rows_skipped == 7, r.pf_rows_skipped
+    assert r.pf_rows_without_wt['testsp'] == 1, r.pf_rows_without_wt
+
+
 if __name__ == '__main__':
     _run_engine_tests()
+
