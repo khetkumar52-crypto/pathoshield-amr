@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, write_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -3705,6 +3705,32 @@ def test_dedupe_merge_pct_gate_ignores_non_finite_copies():
          "identity_pct": 98.0, "coverage_pct": 88.0},
     ])
     assert len(out3) == 1 and out3[0]["identity_pct"] == 98.0, out3
+
+def test_write_fasta_skips_records_whose_name_is_not_one_line():
+    """flaw 651: write_fasta wrote a record whose name carried an embedded
+    newline as TWO physical lines, so the header broke apart on the roundtrip:
+    read_fasta took the name's tail for a sequence line and folded it into the
+    bases (the name lost its tail, the sequence gained "V2", the alignment
+    stage saw a mutated contig that never existed), and a CR smuggled a second
+    name into one header line the same way. An EMPTY name wrote a bare ">"
+    header that roundtrips as an anonymous record - a name that is nowhere
+    (the flaw 533 law). A record whose name is not one clean non-empty line
+    reads as skipped (the flaw 619 law for this writer); real names with
+    spaces stay untouched."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    p1 = os.path.join(d, "nl.fasta")
+    write_fasta(p1, [("chr1\nv2", "ATGC"), ("chr2", "GGTT")])
+    assert read_fasta(p1) == [("chr2", "GGTT")]
+    p2 = os.path.join(d, "cr.fasta")
+    write_fasta(p2, [("chr1\rv2", "ATGC"), ("chr2", "GGTT")])
+    assert read_fasta(p2) == [("chr2", "GGTT")]
+    p3 = os.path.join(d, "empty.fasta")
+    write_fasta(p3, [("", "ATGC"), ("chr2", "GGTT")])
+    assert read_fasta(p3) == [("chr2", "GGTT")]
+    p4 = os.path.join(d, "sp.fasta")
+    write_fasta(p4, [("chr1 partial", "ATGC"), ("chr2", "GGTT")])
+    assert read_fasta(p4) == [("chr1", "ATGC"), ("chr2", "GGTT")]
 
 def test_codon_key_gates_non_finite_numeric_strings():
     """flaw 649: _codon_key parsed a numeric-string codon through float()

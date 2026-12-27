@@ -593,6 +593,21 @@ def write_fasta(path, records, width=70):
                 seq = seq.decode("utf-8", "replace")
             if not isinstance(name, str) or not isinstance(seq, str) or not seq:
                 continue
+            # flaw 651: a name is ONE line. A record whose name carries an
+            # embedded newline ("chr1\nv2") was written as TWO physical
+            # lines, so the header broke apart on the roundtrip: read_fasta
+            # took "v2" for a sequence line and folded it into the bases
+            # (the name lost its tail, the sequence gained "V2" and the
+            # alignment stage then saw a mutated contig that never existed),
+            # and a CR smuggled a second name into one header line the same
+            # way. An EMPTY name is a name that is nowhere (the flaw 533
+            # law): the bare ">" header roundtrips as an anonymous record
+            # whose real name the writer silently dropped. A record whose
+            # name is not one clean non-empty line reads as skipped (the
+            # flaw 619 law for this writer), keeping every well-formed
+            # record; real FASTA names with spaces stay untouched.
+            if not name or "\n" in name or "\r" in name:
+                continue
             fh.write(">" + name + "\n")
             for i in range(0, len(seq), width):
                 fh.write(seq[i:i + width] + "\n")

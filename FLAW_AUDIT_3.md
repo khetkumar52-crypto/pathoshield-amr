@@ -2062,3 +2062,24 @@ Fix: _num_pct2 gates the parsed value through math.isfinite and a non-finite rea
 reads as 0.0, the flaw 577 law; the catch list is untouched (636 holds).
 
 Tests: test_dedupe_merge_pct_gate_ignores_non_finite_copies (targeted PASS).
+## flaw 651 — write_fasta wrote a name carrying an embedded newline as two physical lines
+
+Found: Sun Dec 27, 12:53-12:56 PM PKT (hunted read-only while the 650 suite ran). A
+record whose NAME carried an embedded newline ("chr1\nv2") was written as ">chr1" +
+"v2" + the sequence: on the read_fasta roundtrip the name lost its tail and the tail
+was folded INTO the sequence as bases (("chr1", "VATGC") from the probe), so the
+alignment stage then saw a mutated contig that never existed. A CR ("chr1\rv2")
+smuggled a second name into one header line the same way. An EMPTY name wrote a bare
+">" header that roundtrips as an anonymous record (contig_1), the flaw 533 shape (a
+name that is nowhere).
+
+Fix: write_fasta skips records whose name is not one clean non-empty line (empty, or
+carrying \n or \r), the flaw 619 law for this writer; real names with spaces are
+untouched (the reader's own ID convention handles them, no writer change needed).
+
+Probes post-patch: newline/CR/empty-name records all skipped, the clean record
+survives, roundtrip exact; "chr1 partial" still writes and reads as the reader's own
+ID convention yields ("chr1").
+
+Tests: test_write_fasta_skips_records_whose_name_is_not_one_line (targeted PASS after
+adding write_fasta to the test import line).
