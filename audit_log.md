@@ -163,3 +163,24 @@ read the cleaned parts, so their laws hold unchanged.
 Tests: test_required_mutation_token_reads_its_internal_whitespace (before the
 first runner block). Targeted PASS x3.
 
+
+## flaw 700 -- 2026-12-28 ~12:40 AM PKT
+**Where:** benchmark.py, `load_previous()` (the previous-results file lane).
+**Shape:** The catch took only `json.JSONDecodeError`, so a previous-results
+file whose BYTES are not valid UTF-8 (a hand edit saved as UTF-16 or cp1252,
+or a file corrupted mid-write) raised `UnicodeDecodeError` -- a ValueError the
+JSONDecodeError catch never sees, since `json.load` reads the bytes before
+parsing -- and killed the whole benchmark with a raw traceback before the
+first record. The lane's own comment promises a corrupt file "must not look
+identical to no previous run" and the corrupt-JSON path answers it with a
+warning and a skipped comparison; the decode-corrupt path crashed instead of
+answering the same promise.
+**Fix:** `except (json.JSONDecodeError, UnicodeDecodeError)` with a message
+naming both shapes ("not readable as UTF-8 JSON"); the comparison skips and
+the benchmark runs. Verified live before and after: bad-bytes file escaped as
+UnicodeDecodeError before the patch, reads as the warning + `{}` after; the
+corrupt-JSON lane, the no-file lane and a real previous file keep their
+exact reads.
+**Test:** `test_load_previous_survives_a_non_utf8_previous_file`
+(test_exports.py) -- bad-bytes, bad-JSON, missing-file and good-file lanes.
+PASS x3; full export suite PASS.

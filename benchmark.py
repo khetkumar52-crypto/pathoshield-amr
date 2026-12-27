@@ -132,11 +132,19 @@ def load_previous():
             # record this harness wrote, so the row reads as no previous run
             return {r["key"]: r for r in rows
                     if isinstance(r, dict) and isinstance(r.get("key"), str)}
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         # a corrupt previous file must not look identical to "no previous run":
-        # the cross-release comparison would silently disappear
-        print("  WARNING: benchmark_results.json exists but is not valid JSON; "
-              "previous-results comparison skipped")
+        # the cross-release comparison would silently disappear. flaw 700: the
+        # original catch took only json.JSONDecodeError, so a file whose BYTES
+        # are not valid UTF-8 (a hand edit saved as UTF-16 or cp1252, or a
+        # file corrupted mid-write) raised UnicodeDecodeError - a ValueError
+        # the JSONDecodeError catch never sees, since json.load reads the
+        # bytes before parsing - and killed the whole benchmark with a raw
+        # traceback before the first record, the exact crash this lane exists
+        # to refuse. A file that cannot be decoded joins the corrupt-JSON
+        # lane: the warning prints, the comparison skips, the benchmark runs.
+        print("  WARNING: benchmark_results.json exists but is not readable as "
+              "UTF-8 JSON; previous-results comparison skipped")
         return {}
     except OSError:
         return {}   # no previous run yet: normal, not a warning

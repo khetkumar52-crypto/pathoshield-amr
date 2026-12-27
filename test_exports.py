@@ -514,6 +514,39 @@ def test_mutation_set_changed_flags_both_directions():
     assert bm.mutation_set_changed([], [["gyrA", "S83L"]])
     assert bm.mutation_set_changed([["gyrA", "S83L"]], [["gyrA", "D87N"]])
 
+def test_load_previous_survives_a_non_utf8_previous_file():
+    """flaw 700: load_previous caught only json.JSONDecodeError, so a previous-
+    results file whose BYTES are not valid UTF-8 (a hand edit saved as UTF-16
+    or cp1252, or a file corrupted mid-write) raised UnicodeDecodeError - a
+    ValueError the JSONDecodeError catch never sees, since json.load reads the
+    bytes before parsing - and killed the whole benchmark with a raw traceback
+    before the first record, the exact crash the corrupt-JSON lane already
+    refuses. A file that cannot be decoded joins the corrupt-JSON lane: the
+    warning prints, the comparison skips, the benchmark runs."""
+    import tempfile as tf, shutil as sh, json as _json
+    import benchmark as bm
+    d = tf.mkdtemp()
+    old = os.getcwd()
+    try:
+        os.chdir(d)
+        # bytes that are not UTF-8 at all: the crash lane
+        open("benchmark_results.json", "wb").write(b"\xff\xfe{\x00}\x00")
+        assert bm.load_previous() == {}
+        # valid UTF-8, not valid JSON: the original lane keeps its read
+        open("benchmark_results.json", "w").write("{nope")
+        assert bm.load_previous() == {}
+        # no file: silent empty, never a warning
+        os.remove("benchmark_results.json")
+        assert bm.load_previous() == {}
+        # a real previous file still loads and keys its rows
+        _json.dump({"results": [{"key": "k12_control", "matched": []}]},
+                   open("benchmark_results.json", "w"))
+        prev = bm.load_previous()
+        assert prev["k12_control"]["matched"] == [], prev
+    finally:
+        os.chdir(old)
+        sh.rmtree(d, ignore_errors=True)
+
 def test_benchmark_truth_shape_guards():
     """The harness must reject a malformed truth row loudly."""
     import benchmark as bm
