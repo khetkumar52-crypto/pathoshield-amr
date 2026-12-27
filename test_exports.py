@@ -514,6 +514,48 @@ def test_mutation_set_changed_flags_both_directions():
     assert bm.mutation_set_changed([], [["gyrA", "S83L"]])
     assert bm.mutation_set_changed([["gyrA", "S83L"]], [["gyrA", "D87N"]])
 
+def test_load_truth_records_refuses_an_unreadable_truth_file():
+    """flaw 703: load_truth_records caught only json.JSONDecodeError, so a
+    truth file whose BYTES are not valid UTF-8 (a hand edit saved as UTF-16
+    or cp1252, or a file corrupted mid-write) raised UnicodeDecodeError - a
+    ValueError the JSONDecodeError catch never sees, since json.load reads
+    the bytes before parsing - and crashed the whole benchmark with a raw
+    traceback before the first record, the exact death the corrupt-JSON
+    lane already answers with its loud fix-it SystemExit. A file that cannot
+    be decoded, or one the OS refuses to open, joins that lane."""
+    import tempfile as tf, shutil as sh
+    import benchmark as bm
+    d = tf.mkdtemp()
+    old = os.getcwd()
+    try:
+        os.chdir(d)
+        os.makedirs("examples")
+        # bytes that are not UTF-8 at all: the crash lane -> loud SystemExit
+        open("examples/truth.json", "wb").write(b"\xff\xfe{\x00}\x00")
+        try:
+            bm.load_truth_records()
+            assert False, "bad bytes must refuse loudly"
+        except SystemExit:
+            pass
+        # valid UTF-8, not valid JSON: the original lane keeps its read
+        open("examples/truth.json", "w").write("{nope")
+        try:
+            bm.load_truth_records()
+            assert False, "bad JSON must refuse loudly"
+        except SystemExit:
+            pass
+        # no file: warning + {}, never a crash
+        os.remove("examples/truth.json")
+        assert bm.load_truth_records() == {}
+        # a real truth file still loads
+        import json as _json
+        _json.dump({"k12_control": {"record": "NC_000913.3"}},
+                   open("examples/truth.json", "w"))
+        assert bm.load_truth_records()["k12_control"]["record"] == "NC_000913.3"
+    finally:
+        os.chdir(old)
+        sh.rmtree(d, ignore_errors=True)
+
 def test_main_survives_a_directory_sitting_at_the_example_path():
     """flaw 701: main's skip gate read os.path.exists, so a DIRECTORY named
     like the sample passed it, reached run_record's own isfile guard, and the

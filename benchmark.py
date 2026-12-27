@@ -118,6 +118,20 @@ def load_truth_records():
         raise SystemExit(f"examples/truth.json is not valid JSON at line {xe.lineno}: "
                          f"{xe.msg}. Fix or delete the file (it is re-fetched with the "
                          "example FASTAs) and rerun the benchmark.")
+    # flaw 703: the corrupt-JSON lane above is the only reader this lane had,
+    # so a file whose BYTES are not valid UTF-8 (a hand edit saved as UTF-16
+    # or cp1252, or a file corrupted mid-write) raised UnicodeDecodeError -
+    # a ValueError the JSONDecodeError catch never sees, since json.load
+    # reads the bytes before parsing - and crashed the whole benchmark with
+    # a raw traceback before the first record, the exact death this lane
+    # exists to answer honestly. A file that cannot be decoded, or one the
+    # OS refuses to open, joins the corrupt-JSON lane: the same loud
+    # SystemExit naming the fix.
+    except (UnicodeDecodeError, OSError) as e:
+        raise SystemExit(f"examples/truth.json exists but cannot be read as "
+                         f"UTF-8 JSON ({e.__class__.__name__}: {e}). Fix or "
+                         "delete the file (it is re-fetched with the example "
+                         "FASTAs) and rerun the benchmark.")
 
 def load_previous():
     """Previous run's results, for cross-release regression comparison."""

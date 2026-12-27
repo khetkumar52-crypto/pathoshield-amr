@@ -225,3 +225,24 @@ every recent flaw commit (696/697 through 701, gh run list).
 6. test_engine.py:7334: `import tempfile` never used in that test -- removed.
 **Verification:** pyflakes CLEAN over all six files; full engine suite 334
 ALL PASS; full export suite PASS. Next push turns CI green again.
+
+## flaw 703 -- 2026-12-28 ~12:20 AM PKT
+**Where:** benchmark.py load_truth_records - the lane that reads
+examples/truth.json (record identities for the 7 NCBI samples).
+**Flaw:** the reader caught only json.JSONDecodeError, so a truth file whose
+BYTES are not valid UTF-8 (a hand edit saved as UTF-16 or cp1252, or a file
+corrupted mid-write) raised UnicodeDecodeError - a ValueError the
+JSONDecodeError catch never sees, since json.load reads the bytes before
+parsing - and crashed the whole benchmark with a raw traceback before the
+first record. The corrupt-JSON lane right beside it answers with a loud
+fix-it SystemExit ("Fix or delete the file ... and rerun"); the unreadable
+lane died silently instead. Reproduced: bytes ff fe 7b 00 7d 00 ->
+UnicodeDecodeError escape. An OS-level read refusal (permissions) escaped
+the same way.
+**Fix:** a second except for (UnicodeDecodeError, OSError) that joins the
+corrupt-JSON lane with the same fix-it SystemExit naming the failure class;
+the corrupt-JSON lane itself, the missing-file warning, and real truth files
+are untouched (verified: bad bytes -> SystemExit, bad JSON -> original lane,
+missing -> warning + {}, real file loads).
+**Verification:** targeted test test_load_truth_records_refuses_an_unreadable_truth_file
+PASS x3; full export suite PASS (350 tests).
