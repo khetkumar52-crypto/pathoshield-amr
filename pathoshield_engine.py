@@ -3811,7 +3811,7 @@ _CARBAPENEM_ASSERT_HEDGE = re.compile(
     re.I)
 
 
-def _badge_text(value):
+def _badge_text(value, _depth=0):
     """flaw 601: the badge gates and the interpret tails read a field's VALUE,
     never its Python shape - a bytes-wrapped or container-carried gene, notes
     or drug list reads as its content (the flaw 595 law), so the CRITICAL
@@ -3829,31 +3829,48 @@ def _badge_text(value):
         return ""
     if isinstance(value, (bytes, bytearray)):
         return value.decode("utf-8", "replace")
+    if _depth > 4:
+        # flaw 641: a self-referential value (a list whose only item is
+        # itself, or the same trick as a tuple, set or frozenset) has no
+        # bottom: the container walker used to recurse into it until
+        # RecursionError took down whichever render called the badge - the
+        # whole HTML page, the TXT export or the CSV/JSON text column, one
+        # cyclic field killing a finished screen (the flaw 517/581 shape).
+        # A nesting floor the real database never reaches reads as the empty
+        # badge from there on, so the cycle ends the way any deep junk does:
+        # with a read, never a crash.
+        return ""
     if isinstance(value, dict):
-        return " ".join(_badge_text(k) for k in sorted(value, key=str))
+        return " ".join(_badge_text(k, _depth + 1) for k in sorted(value, key=str))
     if isinstance(value, (list, tuple, set, frozenset)):
         items = (sorted(value, key=lambda x: str(x))
                  if isinstance(value, (set, frozenset)) else list(value))
-        return " ".join(_badge_text(i) for i in items)
+        return " ".join(_badge_text(i, _depth + 1) for i in items)
     return str(value)
 
 
-def _drug_names(value):
+def _drug_names(value, _depth=0):
     """flaw 601: a row's drug list reads its real drug names, never the repr:
     a container phenotype yields its items as separate drugs (the flaw 593
     law must not turn real drugs into '['Ertapenem'' junk), each item still
     comma-split like the text shape."""
+    if _depth > 4:
+        # flaw 641: the same self-referential trick reaches the drug lane:
+        # a phenotype list that contains itself recursed _drug_names until
+        # RecursionError killed the whole render. Past the same floor read
+        # as no names, never a crash.
+        return []
     if isinstance(value, (list, tuple, set, frozenset)):
         items = (sorted(value, key=lambda x: str(x))
                  if isinstance(value, (set, frozenset)) else list(value))
         out = []
         for item in items:
-            out.extend(_drug_names(item))
+            out.extend(_drug_names(item, _depth + 1))
         return out
     if isinstance(value, dict):
         out = []
         for key in sorted(value, key=str):
-            out.extend(_drug_names(key))
+            out.extend(_drug_names(key, _depth + 1))
         return out
     return [d.strip() for d in _badge_text(value).split(",") if d.strip()]
 

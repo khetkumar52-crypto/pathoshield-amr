@@ -1835,3 +1835,14 @@ rule out.
 (mixed str/int/dict drug_class rows all survive in badge-text order,
 non-dict row survives, within-class 99 before 97, non-list and missing
 arms read as no rows). 275 engine + 121 export tests ALL PASS.
+
+
+## flaw 641 (Sun Dec 27, 2026, segment 58): self-referential container in a report field recursed the badge walker forever
+
+**Found.** `_badge_text` (pathoshield_engine.py, the flaw 601 value law) walks dict keys and list/tuple/set/frozenset items recursively with no depth cap. A report field carrying a SELF-REFERENTIAL container (a list whose only item is itself, or a mutual cycle: a=[1]; b=[a,"Ertapenem"]; a.append(b)) had no bottom: the walker recursed until RecursionError killed whichever render called it. Probed: `_badge_text(cyc)` -> RecursionError, `_drug_names(cyc)` -> RecursionError. `_drug_names` (the phenotype drug lane, flaw 601) has the identical recursion, so the crash reached the HTML page render, the TXT export and the CSV/JSON text columns alike: one cyclic field taking down a finished screen, the flaw 517/581 shape. (A self-referential DICT is safe by construction: the badge reads dict KEYS only, and dict keys are hashable scalars; sets cannot contain unhashable containers, so set cycles are impossible in Python. The live shape is the list/tuple cycle.)
+
+**Fix.** Both walkers take a `_depth` counter (default 0, recursion passes `_depth + 1`); past the floor of 4 levels (nesting the real database never reaches) the badge reads as "" and the drug lane as [] - the cycle ends the way deep junk already does, with a read, never a crash. Real shallow nesting keeps its exact read: `[["blaKPC", 99.0], {"KPC-2": [1, 2]}]` -> "blaKPC 99.0 KPC-2", `["Ertapenem", ["Meropenem"], {"blaKPC-3"}]` -> the three names. A mutual cycle now reads (the same leaf may appear twice through two paths - formatting noise, never a crash).
+
+**Tests.** New engine test `test_self_referential_container_reads_as_empty_never_recurses` (cyclic list and cyclic drugs read empty, mutual cycle survives with Ertapenem in the read, real nesting unchanged). Suites: 276 engine + 121 export tests ALL PASS.
+
+**Files.** pathoshield_engine.py (badge + drug walkers gain the depth floor), test_engine.py (new test). Audit entry appended after the commit; score 641/2000.

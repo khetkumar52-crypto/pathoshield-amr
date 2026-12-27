@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, _badge_text, _drug_names
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -5177,6 +5177,28 @@ def test_num_or_reads_a_number_beyond_float_range_as_the_default():
     assert app._num_or(12, 0.90) == 12          # real numbers keep their reads
     assert app._num_or("12", 0.90) == 12
     assert app._num_or(12.5, 0.90) == 12.5
+
+def test_self_referential_container_reads_as_empty_never_recurses():
+    """flaw 641: a report field that carries a self-referential container (a
+    list whose only item is itself, or a mutual list cycle) has no bottom:
+    the badge and drug walkers used to recurse into it until RecursionError
+    killed whichever render called them, one cyclic field taking down a
+    finished screen. Past a nesting floor the real database never reaches
+    both read as empty, so the cycle ends with a read, never a crash; real
+    shallow nesting keeps its read."""
+    cyc = []
+    cyc.append(cyc)
+    assert _badge_text(cyc) == ""
+    assert _drug_names(cyc) == []
+    a = [1]
+    b = [a, "Ertapenem"]
+    a.append(b)
+    assert isinstance(_badge_text(a), str)
+    assert "Ertapenem" in _drug_names(a)
+    assert _badge_text([["blaKPC", 99.0], {"KPC-2": [1, 2]}]) == "blaKPC 99.0 KPC-2"
+    assert _drug_names(["Ertapenem", ["Meropenem"], {"blaKPC-3"}]) == [
+        "Ertapenem", "Meropenem", "blaKPC-3"]
+
 
 def test_display_sort_reads_drug_class_as_its_value_not_its_shape():
     """flaw 640: the flaw 581 display sort's drug_class leg read the value
