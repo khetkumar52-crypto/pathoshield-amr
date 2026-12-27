@@ -1970,3 +1970,17 @@ keep their value; missing coverage reads 0.0).
 
 **Lesson:** the flaw 423/468 lesson is per-FIELD, not per-function: the tolerant-split law had reached the comma fields and the notes field but skipped the species_ref field three functions over in the SAME merge loop. A separator-spelling fix is never done until every field the loop unions is split the same way.
 
+## flaw 647 [DEDUPE-LOCI] Sun Dec 27 ~11:40 AM PKT 1877
+
+**Where:** _dedupe_loci, the locus-coordinate gates (h_num / k_num), plus new module-level _usable_locus_coord.
+
+**Found:** the locus gates accepted every int and float (flaw 569-B excluded bools only), but a float coordinate can be NaN or infinity, and the overlap math on a non-finite coordinate is ORDER-DEPENDENT: min(nan, 5) is nan while min(5, nan) is 5 (Python's min/max keep the current value when the comparison is False, so which argument comes first decides the result). Probed with a real different-family call at 100-200 and a damaged row whose coordinates were NaN: order [real, nan] kept BOTH (deduped 0), order [nan, real] swallowed the REAL call (deduped 1) - a phantom overlap of 100bp built out of nan comparisons. Infinity went the other way: [real, inf] shadowed the real call, [inf, real] kept both. The docstring promises "a hit survives unless it overlaps a hit that itself survives ... outcome independent of input order"; a non-finite coordinate broke that promise in both directions. A huge int (10**400) survived without crashing (its arithmetic never reached a comparison that raises), so the silent damage was NaN/inf.
+
+**Fix:** new module-level _usable_locus_coord(v) reads a coordinate through the working laws: bool or non-int/float -> False; math.isfinite read as its own statement inside try (OverflowError on a huge int's conversion, ValueError) -> False on non-finite and on overflow. Both gates in _dedupe_loci (h_num for the row, k_num for each kept hit) now read through it, so a row with a non-finite coordinate carries NO usable locus: it overlaps nothing, survives, and dedupes nothing - the flaw 517 law, and the outcome is identical in either input order.
+
+**Probe:** nan/inf/huge rows in both orders with a real call -> real call never swallowed, deduped 0 both ways, kept lists differ only in order; normal laws intact (same-family overlap merges 1, no-overlap cross-family kept, >=50% full-overlap cross-family still merges as before - that is pre-existing behavior, not the patch); bool coordinates still excluded (flaw 569-B law).
+
+**Tests:** test_usable_locus_coord_reads_nonfinite_as_no_locus (helper unit: nan/inf/-inf/huge int/bool/str/None/containers/complex -> False; 0/100/100.5/-5 -> True) and test_dedupe_loci_nonfinite_coords_carry_no_usable_locus (end-to-end both orders for nan/inf/huge + normal laws + bool control). Engine suite RAN 284 ALL PASS. test_exports.py RAN 122 EXPORTS PASS.
+
+**Lesson:** a numeric gate that excludes only bool is half a gate: every coordinate or magnitude read that feeds min/max arithmetic must also be finite, because Python's min/max are order-dependent on NaN and an order-dependent dedupe is a dedupe that reports different calls for the same data depending on the input's spelling.
+

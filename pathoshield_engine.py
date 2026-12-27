@@ -203,6 +203,27 @@ def _dedupe_family_key(h):
     return None
 
 
+def _usable_locus_coord(v):
+    """flaw 647: the locus-coordinate gate. flaw 569-B's gate accepted every
+    int and float (bools excluded), but a float coordinate can be NaN or
+    infinity, and the overlap math on a non-finite coordinate is ORDER-
+    DEPENDENT: min(nan, 5) is nan but min(5, nan) is 5, so a damaged row
+    carrying NaN coordinates swallowed a real different-family call with a
+    phantom overlap when it sorted first and survived untouched when it
+    sorted second - the outcome _dedupe_loci's docstring promises is
+    independent of input order. A coordinate that is not a real finite
+    number names no locus: the row carries no usable locus, overlaps
+    nothing, and survives (the flaw 517 law). A huge int whose float()
+    conversion overflows reads as no usable locus too (OverflowError
+    caught)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return bool(math.isfinite(v))
+    except (OverflowError, ValueError):
+        return False
+
+
 def _dedupe_loci(hits):
     """Keep the best call per genomic locus. Same gene family merges on any
     overlap; different families must overlap >=50% of the shorter span
@@ -244,8 +265,7 @@ def _dedupe_loci(hits):
         # damaged row carries) still names one stretch of bases: the overlap
         # math reads it sorted, min..max, so a same-family duplicate is
         # deduped instead of surviving as a second call.
-        h_num = (isinstance(h_s, (int, float)) and not isinstance(h_s, bool)
-                 and isinstance(h_e, (int, float)) and not isinstance(h_e, bool))
+        h_num = (_usable_locus_coord(h_s) and _usable_locus_coord(h_e))
         if h_num and h_s > h_e:
             h_s, h_e = h_e, h_s
         h_fam = _dedupe_family_key(h)
@@ -254,8 +274,7 @@ def _dedupe_loci(hits):
             if k.get("contig") != h_contig:
                 continue
             k_s, k_e = k.get("start"), k.get("end")
-            k_num = (isinstance(k_s, (int, float)) and not isinstance(k_s, bool)
-                     and isinstance(k_e, (int, float)) and not isinstance(k_e, bool))
+            k_num = (_usable_locus_coord(k_s) and _usable_locus_coord(k_e))
             if not h_locus or not k_num:
                 continue
             if k_s > k_e:

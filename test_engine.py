@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -3683,7 +3683,54 @@ def test_dedupe_loci_tolerates_bad_shapes():
     kept, n = _dedupe_loci([a, b, None, 'ACGT'])
     assert len(kept) == 1 and n == 1
 
+def test_usable_locus_coord_reads_nonfinite_as_no_locus():
+    """flaw 647: the locus-coordinate gate must accept only real finite
+    numbers. A float coordinate can be NaN or infinity, and the overlap
+    math on a non-finite coordinate is order-dependent (min(nan, 5) is
+    nan, min(5, nan) is 5), so a damaged row could swallow a real call
+    with a phantom overlap or survive untouched depending on input
+    order."""
+    assert _usable_locus_coord(0) and _usable_locus_coord(100)
+    assert _usable_locus_coord(100.5) and _usable_locus_coord(-5)
+    for bad in (float('nan'), float('inf'), float('-inf'), 10**400,
+                True, False, 'x', None, [], {}, 1.5 + 0j):
+        assert _usable_locus_coord(bad) is False, bad
+
+def test_dedupe_loci_nonfinite_coords_carry_no_usable_locus():
+    """flaw 647: a row whose coordinates are NaN, infinity or an int beyond
+    float range names no locus: it overlaps nothing, survives, and the
+    outcome is the SAME in either input order - the real call is never
+    swallowed by a phantom overlap."""
+    real = {'contig': 'c1', 'start': 100, 'end': 200, 'gene': 'aac3',
+            'gene_family': 'AAC', 'rank': 0.9}
+    for bad, label in ((float('nan'), 'nan'), (float('inf'), 'inf'),
+                       (10**400, 'huge')):
+        badrow = {'contig': 'c1', 'start': bad, 'end': bad, 'gene': 'aph6',
+                  'gene_family': 'APH', 'rank': 0.8}
+        k1, d1 = _dedupe_loci([real, badrow])
+        k2, d2 = _dedupe_loci([badrow, real])
+        assert [x.get('gene') for x in k1] == ['aac3', 'aph6'], (label, k1)
+        assert d1 == 0 and d2 == 0, (label, d1, d2)
+        assert [x.get('gene') for x in k2] == ['aph6', 'aac3'], (label, k2)
+    # normal laws intact: same-family overlap merges, no-overlap cross-family kept
+    a = {'contig': 'c1', 'start': 100, 'end': 200, 'gene': 'aac3',
+         'gene_family': 'APH', 'rank': 0.9}
+    b = {'contig': 'c1', 'start': 110, 'end': 190, 'gene': 'aac6',
+         'gene_family': 'APH', 'rank': 0.8}
+    c = {'contig': 'c1', 'start': 400, 'end': 500, 'gene': 'tetA',
+         'gene_family': 'TET', 'rank': 0.7}
+    d = {'contig': 'c1', 'start': 180, 'end': 260, 'gene': 'sul1',
+         'gene_family': 'SUL', 'rank': 0.6}
+    kept, n = _dedupe_loci([a, b, c, d])
+    assert [x.get('gene') for x in kept] == ['aac3', 'tetA', 'sul1'] and n == 1
+    # bool coordinates still excluded (flaw 569-B law intact)
+    boolrow = {'contig': 'c1', 'start': True, 'end': False, 'gene': 'aph6',
+               'gene_family': 'APH', 'rank': 0.6}
+    kept2, n2 = _dedupe_loci([dict(a), boolrow])
+    assert [x.get('gene') for x in kept2] == ['aac3', 'aph6'] and n2 == 0
+
 def test_dedupe_loci_tolerates_incomplete_and_odd_rows():
+
     """flaw 517: a dict row missing a ranking field (call, identity_pct,
         coverage_pct) or a locus field (contig, start, end, gene_family) must
         not crash _dedupe_loci: missing ranking fields read as the lowest tier
