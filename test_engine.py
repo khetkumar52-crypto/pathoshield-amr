@@ -1,9 +1,26 @@
+def test_write_fasta_skips_sequences_carrying_gt():
+    """flaw 654 regression: a ">" in the sequence smuggles a header line
+    into the written file, so the bases after the smuggle are lost from the
+    written FASTA. The record reads as skipped."""
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "smug.fasta")
+        write_fasta(p, [("c1", "AT\n>GC"), ("c2", "GGTT")])
+        assert read_fasta(p) == [("c2", "GGTT")]
+        p2 = os.path.join(d, "smug2.fasta")
+        write_fasta(p2, [("c1", ">AT"), ("c2", "GGTT")])
+        assert read_fasta(p2) == [("c2", "GGTT")]
+        # a clean sequence with no ">" is untouched, wrapped or not
+        p3 = os.path.join(d, "ok.fasta")
+        write_fasta(p3, [("c1", "ATGC")], width=2)
+        assert read_fasta(p3) == [("c1", "ATGC")]
+
+
 """Minimal regression tests for the PathoShield engine (run: python3 test_engine.py).
 Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, write_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -3769,6 +3786,23 @@ def test_pointfinder_nuc_del_row_with_empty_res_nucs_never_fires():
         GenomeIndex([('c1', junk + wt[:1274] + wt[1280:] + junk)]), db2)
     dels = [m for m in res2 if m['gene'] == 'rpoB' and m['codon'] == 1275]
     assert len(dels) == 1 and dels[0]['change'] == 'CGGCAC1275del', dels
+
+def test_merge_pmids_text_decodes_bytes_items():
+    """flaw 653 regression: _merge_pmids_text's law says "bytes decode as
+    text first", but the decode ran on the CELL, not its items - a bytes
+    ITEM inside a readable container (a list carrying a bytes PMID, a set
+    of bytes, a dict keyed by bytes) went through str(), which renders the
+    repr, so the merged PMIDs cell shipped "b'12345' 67890" and the tolerant
+    split cut b' into junk tokens that merged into the stored cell (the
+    flaw 595 shape inside the container lane). Every item and key decodes as
+    text first; the scalar and plain-text reads keep their exact shape."""
+    assert _merge_pmids_text([b"12345", "67890"]) == "12345 67890"
+    assert _merge_pmids_text({b"12345"}) == "12345"
+    assert _merge_pmids_text({b"12345": "67890"}) == "12345"
+    assert _merge_pmids_text({"a": b"67890"}) == "a"
+    assert _merge_pmids_text((b"12345",)) == "12345"
+    assert _merge_pmids_text("12345, 67890") == "12345, 67890"
+    assert _merge_pmids_text(None) == ""
 
 def test_codon_key_gates_non_finite_numeric_strings():
     """flaw 649: _codon_key parsed a numeric-string codon through float()

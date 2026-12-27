@@ -608,6 +608,17 @@ def write_fasta(path, records, width=70):
             # record; real FASTA names with spaces stay untouched.
             if not name or "\n" in name or "\r" in name:
                 continue
+            # flaw 654: a ">" in the sequence smuggles a header line into the
+            # written file ("AT\n>GC" was written with a bare ">GC" line in
+            # the middle of c1's bases), so every FASTA reader downstream
+            # broke c1 after "AT" and took GC for a header of a nameless
+            # record: the bases after the smuggle were LOST from the written
+            # file, not just from our own roundtrip. A ">" belongs in a
+            # header, never in sequence text; a record whose sequence
+            # carries one reads as skipped (the flaw 619 law for this
+            # writer), keeping every well-formed record.
+            if ">" in seq:
+                continue
             fh.write(">" + name + "\n")
             for i in range(0, len(seq), width):
                 fh.write(seq[i:i + width] + "\n")
@@ -4229,12 +4240,25 @@ def _merge_pmids_text(v):
     is already the table's spelling; bytes decode as text first."""
     if isinstance(v, (bytes, bytearray)):
         v = v.decode("utf-8", "replace")
+    # flaw 653: the law's "bytes decode as text first" read the CELL, not its
+    # ITEMS: a bytes ITEM inside a readable container (a list carrying a
+    # bytes PMID, a set of bytes keys, a dict keyed by bytes) went through
+    # str(k)/str(x), which renders the repr - the merged PMIDs cell shipped
+    # "b'12345' 67890" and the tolerant split then cut b' into junk tokens
+    # that merged into the stored cell (the flaw 595 shape inside the
+    # container lane, the exact junk 598 built this reader to remove). Every
+    # item and key decodes as text first, the same law at the item level;
+    # the scalar tail keeps the decoded cell read.
+    def _item(x):
+        if isinstance(x, (bytes, bytearray)):
+            return x.decode("utf-8", "replace")
+        return str(x)
     if isinstance(v, dict):
-        return " ".join(sorted(str(k) for k in v.keys()))
+        return " ".join(sorted(_item(k) for k in v.keys()))
     if isinstance(v, (set, frozenset)):
-        return " ".join(sorted(str(x) for x in v))
+        return " ".join(sorted(_item(x) for x in v))
     if isinstance(v, (list, tuple)):
-        return " ".join(str(x) for x in v)
+        return " ".join(_item(x) for x in v)
     return str(v or "")
 
 def _pos_int(text):

@@ -2109,3 +2109,44 @@ wild-type; the real row unchanged (CGGCAC1275del, the flaw 481 shape).
 
 Tests: test_pointfinder_nuc_del_row_with_empty_res_nucs_never_fires (targeted PASS 2,
 with the flaw 481 fire regression beside it).
+## flaw 653 — _merge_pmids_text rendered bytes ITEMS inside containers as repr junk
+
+Found: Sun Dec 27, 1:14-1:16 PM PKT (hunted read-only while the 652 suite ran; probed
+live). The law's "bytes decode as text first" read the CELL, not its items: a bytes
+ITEM inside a readable container (a list carrying a bytes PMID, a set of bytes, a
+dict keyed by bytes) went through str(k)/str(x), which renders the repr - the merged
+PMIDs cell shipped "b'12345' 67890" and the tolerant split then cut b' into junk
+tokens that merged into the stored cell (the flaw 595 shape inside the container
+lane, the exact junk 598 built this reader to remove). Probes on the pre-patch
+engine: [b"12345", "67890"] -> "b'12345' 67890", {b"12345"} -> "b'12345'",
+{b"12345": "67890"} -> "b'12345'".
+
+Fix: every item and key decodes as text first (the same law at the item level); the
+scalar tail keeps the decoded cell read; sets still sort by their TEXT (the decoded
+item), keeping the flaw 598 order law.
+
+Probes post-patch: all five junk shapes read clean ("12345 67890", "12345",
+"12345", "a", "12345"); the plain text/None reads unchanged.
+
+Tests: test_merge_pmids_text_decodes_bytes_items (targeted PASS 1, after adding
+_merge_pmids_text to the test import line).
+## flaw 654 — write_fasta smuggled a ">" from a sequence in as a header line
+
+Found: Sun Dec 27, 1:30 PM PKT (hunted read-only while the 653 suite ran; probed
+live). The 651 law covered the name; the sequence side of the same boundary was
+open. A seq carrying ">" ("AT\n>GC") was written with a bare ">GC" line inside
+c1's bases: every FASTA reader downstream broke the record after "AT" and took
+GC for a header of a nameless record, so the bases after the smuggle were LOST
+from the written file. Probes on the pre-patch engine: roundtrip of
+[("c1","AT\n>GC"),("c2","GGTT")] read back as [("c1","AT"),("c2","GGTT")] - "GC"
+gone; a leading ">AT" behaved the same.
+
+Fix: a ">" belongs in a header, never in sequence text; a record whose sequence
+carries one reads as skipped (the flaw 619 law for this writer), keeping every
+well-formed record.
+
+Probes post-patch: both junk shapes skipped (file holds only the clean record,
+roundtrip exact); a clean wrapped record (width=2) untouched.
+
+Tests: test_write_fasta_skips_sequences_carrying_gt (targeted PASS 2, beside the
+651 regression).
