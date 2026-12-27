@@ -474,6 +474,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     contigs, name, chunks = [], None, []
     orphan = []   # sequence lines seen before the first '>' header
     used_names, dup_counter = set(), {}
+    renamed_names = set()   # flaw 698: names this read gave to duplicate records
     _n_gaps = _n_digits = _n_spaces = 0   # flaw 449 cleanup counters
     _rec_removed = 0
     _records_affected = 0
@@ -509,6 +510,13 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                 if seq:
                     contigs.append((name, seq))
                     used_names.add(name)
+                    if name in renamed_names and notes is not None:
+                        # flaw 698: this record is a same-named duplicate the reader
+                        # renamed (the genome contract: two contigs may share a name).
+                        # Callers that key records by name - the database builders -
+                        # need the tell, because a renamed twin is the SAME allele
+                        # wearing a label no phenotype row carries.
+                        notes.setdefault("duplicates_renamed", []).append(name)
                     if _rec_removed:
                         _records_affected += 1
                 _rec_removed = 0
@@ -548,6 +556,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                     n += 1
                 dup_counter[base] = n
                 name = f"{base}.{n}"
+                renamed_names.add(name)   # flaw 698: a duplicate's rename, for callers that key by name
             else:
                 name = base
             chunks = []
@@ -604,6 +613,12 @@ def read_fasta(path_or_text, is_path=True, notes=None):
         if seq:               # same digit/gap-only rule as the mid-loop flush
             contigs.append((name, seq))
             used_names.add(name)
+            if name in renamed_names and notes is not None:
+                # flaw 698: the EOF flush reports a committed rename the same way
+                # the mid-loop flush does - the last record in a file commits
+                # here, so a duplicate sitting last used to load as a renamed
+                # twin no caller could spot.
+                notes.setdefault("duplicates_renamed", []).append(name)
             if _rec_removed:
                 _records_affected += 1
             if _rec_unknown:
@@ -1006,17 +1021,40 @@ class ReferenceDB:
             if include_classes is not None and cls not in include_classes:
                 continue
             classes.add(cls)
-            for name, seq in read_fasta(os.path.join(refdb_dir, fn), is_path=True):
+            _file_notes = {}
+            for name, seq in read_fasta(os.path.join(refdb_dir, fn), is_path=True, notes=_file_notes):
+                # flaw 698: read_fasta renames a same-named duplicate instead of
+                # refusing it (the genome contract), so this gate's own RAW name
+                # comparison below could never fire for records read through it:
+                # a true duplicate allele loaded as a renamed twin
+                # ('blaTEM-1_1_X5.2', a label no phenotype row carries), filed the
+                # same family (parse_allele_name cleans at entry) and double-voted
+                # in the family index, and n_skipped_dupe never counted anything.
+                # The rename is the tell: skip it and count it here, where the gate
+                # lives; the name_key comparison below stays as defense in depth.
+                if name in _file_notes.get("duplicates_renamed", ()):
+                    n_skipped_dupe += 1
+                    continue
                 if len(seq) < 200:
                     n_skipped_short += 1
                     continue
                 if "N" * 15 in seq:
                     n_skipped_nheavy += 1
                     continue
-                if name in seen_names:      # the same allele twice would double-vote
+                # flaw 698: the duplicate gate reads the same normal form the
+                # phenotype join below keys on (translate + strip). A zero-width
+                # char riding inside a re-extracted copy's header
+                # ('>blaTEM-1_1_X5\u200b') left the RAW comparison unequal, so a
+                # second copy of the same allele slipped past the dupe check:
+                # parse_allele_name deletes the invisible chars at entry, so both
+                # copies file the SAME family and the family index held two votes
+                # for one record - the exact double-vote this gate exists to
+                # stop. A whitespace-padded twin parses the same way.
+                name_key = name.translate(_ZW_TRANSLATE).strip()
+                if name_key in seen_names:      # the same allele twice would double-vote
                     n_skipped_dupe += 1
                     continue
-                seen_names.add(name)
+                seen_names.add(name_key)
                 family, gene, accession = self.parse_allele_name(name)
                 pheno = self.phenotypes.get(name.translate(_ZW_TRANSLATE).strip(), {})
                 if not pheno:

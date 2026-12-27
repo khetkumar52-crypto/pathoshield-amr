@@ -7659,5 +7659,47 @@ def test_gene_from_accession_reads_through_invisible_chars():
     assert _gene_from_accession(None) == ""
 
 
+def test_duplicate_allele_renames_are_skipped_and_counted():
+    """flaw 698: read_fasta renames a same-named duplicate (the genome contract:
+    two contigs may share a name), so the database builder's duplicate-name gate
+    could never fire for records read through it - a true duplicate allele loaded
+    as a renamed twin ('blaTEM-1_1_X5.2', a label no phenotype row carries),
+    filed the same family and double-voted in the family index, and the dupe
+    counter never counted anything. read_fasta now reports committed renames in
+    its notes dict (both the mid-loop and the EOF flush; an empty duplicate
+    commits nothing, so it reports nothing), and the builder skips and counts
+    them at the gate. The gate's own comparison reads the same normal form
+    (translate + strip) the phenotype join keys on, so a whitespace-padded or
+    invisible-char twin can never slip past it either."""
+    import tempfile as tf, shutil as sh
+    n = {}
+    recs = read_fasta('>x\nACGT\n>x\nACGT\n>x\nACGT\n', is_path=False, notes=n)
+    assert [r[0] for r in recs] == ['x', 'x.2', 'x.3']
+    assert n.get('duplicates_renamed') == ['x.2', 'x.3']
+    n3 = {}
+    read_fasta('>x\nACGT\n>x\n', is_path=False, notes=n3)   # empty dup never commits
+    assert 'duplicates_renamed' not in n3
+    n4 = {}
+    read_fasta('>x\nACGT\n', is_path=False, notes=n4)       # no duplicates: no key
+    assert 'duplicates_renamed' not in n4
+    base = tf.mkdtemp()
+    try:
+        with open(os.path.join(base, 'phenotypes.txt'), 'w', encoding='utf-8') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\n')
+            fh.write('blaTEM-1_1_X5\tBetalactam\tampicillin\tTEM\t1234567\n')
+        with open(os.path.join(base, 'Betalactam.fsa'), 'w', encoding='utf-8') as fh:
+            fh.write('>blaTEM-1_1_X5\n' + 'ACGT' * 60 + '\n')
+            fh.write('>blaTEM-1_1_X5\n' + 'TACG' * 60 + '\n')
+            fh.write('>blaTEM-1_1_X5\u200b\n' + 'TCGA' * 60 + '\n')
+        ref = ReferenceDB(base, 'pfdb')
+        assert ref.n_alleles == 1
+        assert ref.n_skipped_alleles == 2
+        assert len(ref.family_index['blaTEM']) == 1
+        assert ref.alleles[0]['name'] == 'blaTEM-1_1_X5'
+        assert ref.alleles[0]['pheno'].get('phenotype') == 'ampicillin'
+    finally:
+        sh.rmtree(base, ignore_errors=True)
+
+
 if __name__ == '__main__':
     _run_engine_tests()

@@ -113,3 +113,31 @@ parse the clean spelling. TEST: test_gene_from_accession_reads_through_
 invisible_chars (promoter stems both ZW positions, plain split, '#'-strip;
 clean shapes unchanged). TARGETED PASS x3 (import line widened first, the
 same fix flaw 694 needed).
+## flaw 698: the duplicate-allele gate reads the renames read_fasta made
+
+read_fasta's genome contract renames a same-named duplicate instead of refusing
+it (two contigs may share a name), so the ResFinder builder's duplicate-name
+gate ("the same allele twice would double-vote") could never fire for records
+read through it: a true duplicate allele loaded as a renamed twin
+('blaTEM-1_1_X5.2', a label no phenotype row carries), filed the SAME family
+(parse_allele_name deletes the invisible chars at entry) and double-voted in
+the family index, and n_skipped_dupe never counted anything. read_fasta now
+reports committed renames in its notes dict ("duplicates_renamed", the new
+names, at BOTH commit points: the mid-loop flush and the EOF flush - a
+duplicate sitting last in a file commits at the EOF flush, which is exactly
+where the first probe lost it); an empty duplicate commits nothing, so it
+reports nothing. The builder passes a per-file notes dict and skips + counts
+the renamed twins at the gate, where the dupe counter lives again. The gate's
+own comparison now reads the same normal form the phenotype join keys on
+(translate + strip), so a whitespace-padded or invisible-char twin can never
+slip past it either.
+
+Probe found the fix in two steps: the first attempt patched only the gate's
+comparison (dead code for read_fasta-read records - the rename happens before
+the builder sees anything), and the first full probe passed its read_fasta
+assertions while the BUILDER still loaded two alleles, because the EOF flush
+was a second commit block with no reporting. Both flushes report now.
+
+Tests: test_duplicate_allele_renames_are_skipped_and_counted (before the runner
+block). Targeted PASS x3.
+
