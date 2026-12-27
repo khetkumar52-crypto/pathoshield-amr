@@ -2014,3 +2014,27 @@ shape family that used to fabricate or drop claims silently reads honestly.
 
 Tests: test_required_gene_bytes_cell_enforces_companion,
 test_required_mutation_bytes_cell_keeps_satisfied_claim (targeted 2/2 PASS).
+## flaw 649 — _codon_key parsed numeric strings through float() with no non-finite gate
+
+Found: Sun Dec 27, 12:29-12:34 PM PKT. The dedupe key and the report sorts treat a codon
+as a number; _codon_key's numeric-string branch ran bare float(s) with no isfinite
+check, so a codon cell "nan", "inf", "Infinity", "-inf" or "1e400" keyed as that
+NON-FINITE float:
+
+- dedupe key (line 4296): a nan key never equals itself, so two spellings of the same
+  junk codon ("nan" vs "inf") stayed TWO rows instead of merging into one;
+- report sorts (lines 4447, 4618): an inf outranked every real codon (a fabricated
+  confident ranking) while a nan made the tuple comparisons all-False and the row
+  order input-dependent — the exact fabricated-ranking shape flaw 577 removed from
+  _hit_rank, one reader over, and the exact gate law #1 (isfinite after an isinstance
+  gate, inside try) demands everywhere else.
+
+Probes pre-patch (all real): _codon_key("nan") -> nan, _codon_key("inf") -> inf,
+_codon_key("1e400") -> inf; post-patch all read 0, real spellings unchanged ("83" -> 83,
+"83.0" -> 83.0, int 83 -> 83, bytes b"83" -> 83), and the junk-codon twins now merge
+into one dedupe row.
+
+Fix: the float branch gates the parsed value through math.isfinite and a non-finite
+parse reads as the flaw 510 zero; the int branch is untouched (ints are always finite).
+
+Tests: test_codon_key_gates_non_finite_numeric_strings (targeted PASS).

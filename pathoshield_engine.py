@@ -4251,9 +4251,22 @@ def _codon_key(v):
             return int(s)
         except ValueError:
             try:
-                return float(s)
+                f = float(s)
             except ValueError:
                 return 0
+            # flaw 649: a numeric-string cell that parses to a NON-FINITE
+            # float ("nan", "inf", "Infinity", "1e400") keyed as that
+            # non-finite number: in the dedupe key a nan never equals
+            # itself, so two spellings of the same junk codon stayed two
+            # rows, and in the report sorts an inf outranked every real
+            # codon while a nan made the tuple comparisons all-False and
+            # the row order input-dependent - the exact fabricated
+            # ranking flaw 577 removed from _hit_rank, one reader over.
+            # A non-finite parse reads as the flaw 510 zero (the law the
+            # isfinite gates hold everywhere else).
+            if not math.isfinite(f):
+                return 0
+            return f
     return 0
 
 def dedupe_mutations(muts, preserve_singletons=False):

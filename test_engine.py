@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -3671,6 +3671,33 @@ def test_interpret_scalar_rows_and_non_string_class():
         assert isinstance(appmod._class_color(v), str)
         assert appmod.fmt_loc(v) == '?'
     assert appmod.fmt_loc({}) == '?:? (?)'
+
+def test_codon_key_gates_non_finite_numeric_strings():
+    """flaw 649: _codon_key parsed a numeric-string codon through float()
+    with no non-finite gate, so a codon cell "nan", "inf" or "1e400" keyed
+    as that non-finite float: in the dedupe key a nan never equals itself,
+    so two spellings of the same junk codon stayed two rows instead of
+    merging, and in the report sorts an inf outranked every real codon
+    while a nan made the tuple comparisons all-False and the order
+    input-dependent (the exact fabricated ranking flaw 577 removed from
+    _hit_rank, one reader over). A non-finite parse reads as the flaw 510
+    zero; real numeric spellings key exactly as before."""
+    assert _codon_key("nan") == 0
+    assert _codon_key("inf") == 0
+    assert _codon_key("Infinity") == 0
+    assert _codon_key("-inf") == 0
+    assert _codon_key("1e400") == 0
+    assert _codon_key("83") == 83
+    assert _codon_key("83.0") == 83.0
+    assert _codon_key(83) == 83
+    assert _codon_key(b"83") == 83
+    assert _codon_key("abc") == 0
+    assert _codon_key(None) == 0
+    out = dedupe_mutations([
+        {"gene": "gyrA", "codon": "nan", "change": "S83L"},
+        {"gene": "gyrA", "codon": "inf", "change": "S83L"},
+    ])
+    assert len(out) == 1, out
 
 def test_required_gene_bytes_cell_enforces_companion():
     """flaw 648-A: the phenotypes Required_gene gate read a non-string cell
