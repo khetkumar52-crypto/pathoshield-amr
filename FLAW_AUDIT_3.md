@@ -2197,3 +2197,59 @@ assertion still True, a non-carbapenem drug still False).
 
 Tests: test_phenotype_names_carbapenem_reads_through_invisible_chars
 (targeted PASS 1).
+
+## flaw 657: _required_gene_satisfied reads the Required_gene cell and the fired gene names through _ZW_TRANSLATE (a zero-width char inside either side defeated the companion-gene gate both ways: a required cell like "van\u200bb" degraded to the not-checkable gate and the row's claim FIRED with no companion check, while a fired name "vanb\u200b_1_X" never matched a clean "vanB" token and the conditional call was DROPPED though the companion gene is present; the whitespace strip never touches U+200B/U+200C/U+200D/U+2060/U+FEFF because they are not Unicode whitespace)
+
+- Found Sun Dec 27 7:12 PM PKT while hunting after the 655+656 push (f5a1470).
+- Patch: module-level _ZW_TRANSLATE table beside _required_gene_satisfied; the required cell deletes the invisible chars after the flaw 648 cell merge, and both fired sides (the case-insensitive exact compare and the family loop) delete them before the whitespace strip and the family parse.
+- Regression: test_required_gene_gate_reads_through_invisible_chars (7 asserts: both ZW directions, bytes+ZW required cell, clean controls both ways, wrong-gene control, spaces-in-token control).
+- Targeted PASS 1.
+
+## flaw 658: read_fasta deletes the invisible chars from sequence lines instead of letting them become N bases (U+200B/U+200C/U+200D/U+2060/U+FEFF are not Unicode whitespace so raw_line.split() never touched them, and they fell through to the flaw 499 junk-becomes-N rule: each invisible char became a BOGUS N BASE at the paste scar, inflating the sequence length and shifting alignments and coordinates for a character that was never data)
+
+- Found Sun Dec 27 7:14 PM PKT while hunting after 657 (same zero-width family as 655/656/657).
+- Patch: the sequence-line branch deletes them via the _ZW_TRANSLATE table before the junk->N rule; notes counters gain invisible_chars_removed, total_removed includes it, and records_affected counts the deletion via _rec_removed (deletion shifts coordinates, unlike the flaw 499 replacement).
+- Regression: test_read_fasta_deletes_invisible_chars_not_n_bases (ZW mid-line deleted with honest counters, BOM mid-line deleted, clean control, flaw 499 junk->N intact for a real junk char X).
+- Targeted PASS 1.
+
+## flaw 659: ReferenceDB.parse_allele_name deletes the invisible chars from the header at the single entry (U+200B/U+200C/U+200D/U+2060/U+FEFF ride inside database headers and phenotype keys the same way they ride inside gene cells, drug names and Required_gene cells; left in, the family key carried them - 'vanb\u200b_1_X' filed family 'vanb\u200b' - so the known-family set and the phenotype lookup split from every clean token and the companion-gene gate degraded to not-checkable, firing the row's claim with no companion check)
+
+- Found Sun Dec 27 7:16 PM PKT while hunting after 658 (same zero-width family, DB-side).
+- Patch: header = header.translate(_ZW_TRANSLATE) after the flaw 568-B isinstance guard, before the all-whitespace check (an all-invisible header now names no allele); every family/gene/accession key this builder makes parses like the clean header.
+- Regression: test_parse_allele_name_strips_invisible_chars (ZW mid-token, ZW in bare gene, all-invisible header, clean and padded controls, None guard).
+- Targeted PASS 1.
+
+## flaw 660: the phenotype lookup is defeated by invisible chars on both sides (U+200B/U+200C/U+200D/U+2060/U+FEFF ride inside the phenotype table key and inside the allele name the same way they ride inside gene cells, drug names, Required_gene cells and DB headers; both sides were matched with a plain strip, so a corrupted key filed itself and the clean allele name missed it - the allele read as phenotype-less in every report - and a corrupted allele name missed the other way round)
+
+- Found Sun Dec 27 7:29 PM PKT while hunting after 659 (same zero-width family, phenotype-table side).
+- Patch: both sides cleaned at the single pair of lines - acc_key translate before strip at build (a ZW-only key now reads as blank and is skipped like the empty-key rule), and name translate before the strip-only lookup.
+- Regression: test_phenotype_key_lookup_reads_through_invisible_chars (dirty key + clean header, clean key + dirty header, both must still land the row).
+- Targeted PASS 1.
+
+## flaw 661: _required_satisfied is defeated by invisible chars on both sides (U+200B/U+200C/U+200D/U+2060/U+FEFF ride inside Required mutation cells and inside fired gene/change tokens the same way they ride inside gene cells, drug names, Required_gene cells and DB headers; a corrupted token's gene root 'gyrA\u200b' never matched the clean fired root, so a REAL conditional claim was dropped although its companion mutation had fired, and a corrupted fired token missed the other way round)
+
+- Found Sun Dec 27 7:42 PM PKT while hunting after 660 (same zero-width family, point-mutation gate side).
+- Patch: required cell translated right after the flaw 648 cell reader (before the empty check), and both members of every fired pair translated while the case-insensitive fired set is built.
+- Regression: test_required_satisfied_reads_through_invisible_chars (dirty required + clean fired, clean required + dirty fired, dirty dot-alternatives token, no-companion control, plain control, empty-required control).
+- Targeted PASS 1.
+
+## flaw 662: dedupe_mutations keys the same biological mutation apart when one spelling carries an invisible char (U+200B/U+200C/U+200D/U+2060/U+FEFF in the gene or change; the key folded casing but kept the invisible chars, so a corrupted table spelling keyed apart from its clean spelling and the same mutation exported as two rows, its drug classes never unioned)
+
+- Found Sun Dec 27 7:55 PM PKT while hunting after 661 (same zero-width family, dedupe side).
+- Patch: the key's gene and change translate through _ZW_TRANSLATE before the case fold, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660) and Required mutation cells (661) follow.
+- Regression: test_dedupe_mutations_reads_through_invisible_chars (zw gene twin, zw change twin, clean casing fold, different codon, different gene, drug-class union check).
+- Targeted PASS 1.
+
+## flaw 663: interpret's by-class summary splits the same drug class into two groups when one spelling carries an invisible char (U+200B/U+200C/U+200D/U+2060/U+FEFF; the class key folded casing but kept the invisible chars), and the drug-name dedupe inside a class listed the same drug twice when one spelling carried one
+
+- Found Sun Dec 27 8:08 PM PKT while hunting after 662 (same zero-width family, by-class summary side).
+- Patch: the class key and the drug-name dedupe keys translate through _ZW_TRANSLATE before the fold, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660), Required mutation cells (661) and the dedupe key (662) follow; displays keep the first spelling a reader saw.
+- Regression: test_interpret_by_class_reads_through_invisible_chars (corrupted class twin groups to one, corrupted drug twin lists once, clean class control).
+- Targeted PASS 1.
+
+## flaw 664: _codon_key reads a codon spelling carrying an invisible char (U+200B/U+200C/U+200D/U+2060/U+FEFF; '83\u200b') as the flaw 510 zero, so the dedupe keyed the same biological mutation apart from its clean twin and stayed two rows
+
+- Found Sun Dec 27 8:23 PM PKT while hunting after 663 (same zero-width family, codon-key reader).
+- Patch: the string path translates through _ZW_TRANSLATE before the numeric parse, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660), Required mutation cells (661), the dedupe key (662) and the by-class key (663) follow; junk spellings ('abc', 'nan') and bools keep their zero.
+- Regression: test_codon_key_reads_through_invisible_chars (zw reads 83, twin dedupes to one, junk/nonfinite/bool controls).
+- Targeted PASS 1.

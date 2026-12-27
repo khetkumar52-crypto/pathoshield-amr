@@ -3246,6 +3246,208 @@ def test_required_gene_gate_accepts_other_allele_of_family():
     assert not _required_gene_satisfied('NarA_1_MN590304', {'NarB_1_MN590304', 'NarB'}, known, fake)
     assert _required_gene_satisfied('Chromosomal', set(), known, fake)
 
+def test_codon_key_reads_through_invisible_chars():
+    """flaw 664 regression: _codon_key deletes the invisible chars
+    (U+200B U+200C U+200D U+2060 U+FEFF) before the numeric parse, the
+    same law the gene cells (flaw 655), drug names (flaw 656),
+    Required_gene cells (flaw 657), DB headers (flaw 659), the
+    phenotype keys (flaw 660), the Required mutation cells (flaw 661),
+    the dedupe key (flaw 662) and the by-class key (flaw 663) follow.
+    Left in, '83\u200b' keyed as the flaw 510 zero and the same
+    mutation stayed two rows in the dedupe."""
+    from pathoshield_engine import _codon_key, dedupe_mutations
+    assert _codon_key('83\u200b') == 83
+    assert _codon_key('83') == 83
+    assert _codon_key('83.0') == 83.0
+    assert _codon_key('abc') == 0
+    assert _codon_key('nan') == 0
+    assert _codon_key(True) == 0
+    row = {'gene': 'gyrA', 'codon': '83', 'change': 'S83L',
+           'drug_class': 'Nalidixic acid', 'species': 'E. coli'}
+    assert len(dedupe_mutations([row, dict(row, codon='83\u200b')])) == 1
+
+
+def test_interpret_by_class_reads_through_invisible_chars():
+    """flaw 663 regression: the by-class summary's class key and the
+    drug-name dedupe inside each class delete the invisible chars
+    (U+200B U+200C U+200D U+2060 U+FEFF) before the fold, the same law
+    the gene cells (flaw 655), drug names (flaw 656), Required_gene
+    cells (flaw 657), DB headers (flaw 659), the phenotype keys (flaw
+    660), the Required mutation cells (flaw 661) and the dedupe key
+    (flaw 662) follow. Left in, one corrupted class spelling grouped
+    the same class into two summary rows, and one corrupted drug
+    spelling listed the same drug twice inside its class."""
+    from pathoshield_engine import interpret
+    hits = [
+        {'call': 'detected', 'gene': 'aacA', 'drug_class': 'Aminoglycoside', 'phenotype': 'amikacin'},
+        {'call': 'detected', 'gene': 'aacB', 'drug_class': 'Aminoglycoside\u200b', 'phenotype': 'amikacin'},
+    ]
+    out = interpret(hits, [])
+    assert len(out['by_class']) == 1
+    assert out['by_class'][0]['drug_class'] == 'Aminoglycoside'
+    one = {'call': 'detected', 'gene': 'g', 'drug_class': 'Aminoglycoside',
+           'phenotype': 'Amikacin, ami\u200bkacin'}
+    assert interpret([one], [])['by_class'][0]['drugs'] == ['Amikacin']
+    clean = {'call': 'detected', 'gene': 'g', 'drug_class': 'Tetracycline',
+             'phenotype': 'tetracycline'}
+    assert len(interpret([clean], [])['by_class']) == 1
+
+
+def test_dedupe_mutations_reads_through_invisible_chars():
+    """flaw 662 regression: the dedupe key's gene and change delete the
+    invisible chars (U+200B U+200C U+200D U+2060 U+FEFF) before the
+    case fold, the same law the gene cells (flaw 655), drug names (flaw
+    656), Required_gene cells (flaw 657), DB headers (flaw 659), the
+    phenotype keys (flaw 660) and the Required mutation cells (flaw
+    661) follow. Left in, a table spelling that carries one invisible
+    char keyed apart from its clean spelling and the same biological
+    mutation exported as two rows, its drug classes never unioned."""
+    from pathoshield_engine import dedupe_mutations
+    a = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L', 'drug_class': 'Nalidixic acid', 'species': 'E. coli'}
+    assert len(dedupe_mutations([a, dict(a, gene='gyrA\u200b')])) == 1
+    assert len(dedupe_mutations([a, dict(a, change='S83\u200bL')])) == 1
+    assert len(dedupe_mutations([a, dict(a, gene='GYRA', change='s83l')])) == 1
+    assert len(dedupe_mutations([a, dict(a, codon=84)])) == 2
+    assert len(dedupe_mutations([a, dict(a, gene='parC')])) == 2
+    merged = dedupe_mutations([a, dict(a, gene='gyrA\u200b', drug_class='Ciprofloxacin')])[0]
+    assert 'Nalidixic acid' in merged['drug_class'] and 'Ciprofloxacin' in merged['drug_class']
+
+
+def test_required_satisfied_reads_through_invisible_chars():
+    """flaw 661 regression: the invisible chars (U+200B U+200C U+200D
+    U+2060 U+FEFF) ride inside Required mutation cells and inside fired
+    gene/change tokens the same way they ride inside gene cells (flaw
+    655), drug names (flaw 656), Required_gene cells (flaw 657) and DB
+    headers (flaw 659). Left in, a corrupted token's gene root
+    ('gyrA\u200b') never matched the clean fired root, so a REAL
+    conditional claim was dropped although its companion mutation had
+    fired; a corrupted fired token missed the other way round. Both
+    sides are cleaned at the single pair of lines."""
+    from pathoshield_engine import _required_satisfied
+    assert _required_satisfied('gyrA\u200b_D82G', {('gyrA', 'D82G')}) is True
+    assert _required_satisfied('gyrA_D82G', {('gyrA\u200b', 'D82\u200bG')}) is True
+    assert _required_satisfied('gyrA\u200b_1_X_S83L.W', {('gyrA', 'S83W')}) is True
+    assert _required_satisfied('gyrA_D82G', {('parC', 'S80I')}) is False
+    assert _required_satisfied('gyrA_D82G', {('gyrA', 'D82G')}) is True
+    assert _required_satisfied('', {('gyrA', 'D82G')}) is True
+
+
+def test_phenotype_key_lookup_reads_through_invisible_chars():
+    """flaw 660 regression: the invisible chars (U+200B U+200C U+200D
+    U+2060 U+FEFF) ride inside the phenotype table key and inside the
+    allele name the same way they ride inside gene cells, drug names,
+    Required_gene cells and DB headers. Both sides were matched with a
+    plain strip, so a corrupted key filed itself and the clean allele
+    name missed it (the allele read as phenotype-less in every report),
+    and a corrupted allele name missed the other way round. Both sides
+    are cleaned at the single pair of lines, so the row still matches
+    either way."""
+    import tempfile
+    seq = 'ACGT' * 60
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, 'refdb')
+        os.makedirs(rd)
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\n')
+            fh.write('vanb_1_X\tGlycopeptide\tVancomycin\tTarget alteration\t123\t\n')
+        with open(os.path.join(rd, 'vanb.fsa'), 'w') as fh:
+            fh.write('>vanb\u200b_1_X\n' + seq + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        assert r.alleles[0]['pheno'].get('class') == 'Glycopeptide', r.alleles[0]['pheno']
+    with tempfile.TemporaryDirectory() as tmp:
+        rd = os.path.join(tmp, 'refdb')
+        os.makedirs(rd)
+        with open(os.path.join(rd, 'phenotypes.txt'), 'w') as fh:
+            fh.write('Gene_accession no.\tClass\tPhenotype\tMechanism of resistance\tPMID\tNotes\n')
+            fh.write('vanb\u200b_1_X\tGlycopeptide\tVancomycin\tTarget alteration\t123\t\n')
+        with open(os.path.join(rd, 'vanb.fsa'), 'w') as fh:
+            fh.write('>vanb_1_X\n' + seq + '\n')
+        r = ReferenceDB(refdb_dir=rd, pfdb_dir=os.path.join(tmp, 'pfdb'))
+        assert r.alleles[0]['pheno'].get('class') == 'Glycopeptide', r.alleles[0]['pheno']
+
+
+def test_parse_allele_name_strips_invisible_chars():
+    """flaw 659 regression: the invisible chars (U+200B U+200C U+200D
+    U+2060 U+FEFF) ride inside database headers and phenotype keys the
+    same way they ride inside gene cells (flaw 655), drug names (flaw
+    656) and Required_gene cells (flaw 657). Left in, the family key
+    carried them ('vanb\u200b_1_X' filed family 'vanb\u200b'), so the
+    known-family set and the phenotype lookup split from every clean
+    token and the companion-gene gate degraded to not-checkable. The
+    header deletes them at the single entry, so every family/gene/
+    accession key this builder makes parses exactly like the clean
+    header; an all-invisible header reads as no allele name."""
+    from pathoshield_engine import ReferenceDB
+    assert ReferenceDB.parse_allele_name('vanb\u200b_1_X') == ('vanb', 'vanb', 'X')
+    assert ReferenceDB.parse_allele_name('van\u200bb') == ('vanb', 'vanb', '')
+    assert ReferenceDB.parse_allele_name('\u200b\u200b') == ('', '', '')
+    assert ReferenceDB.parse_allele_name('vanb_1_X') == ('vanb', 'vanb', 'X')
+    assert ReferenceDB.parse_allele_name('  vanb_1_X  ') == ('vanb', 'vanb', 'X')
+    assert ReferenceDB.parse_allele_name(None) == ('', '', '')
+
+
+def test_read_fasta_deletes_invisible_chars_not_n_bases():
+    """flaw 658 regression: the invisible chars (U+200B U+200C U+200D
+    U+2060 U+FEFF) ride inside pasted sequence lines and are NOT Unicode
+    whitespace, so `raw_line.split()` never touched them and they fell
+    through to the flaw 499 junk-becomes-N rule: each one became a BOGUS
+    N base at the paste scar, the sequence length inflated, and
+    alignments and coordinates shifted for a character that was never
+    data. Sequence lines now delete them the way whitespace is deleted,
+    and the notes counters count the deletion honestly; the flaw 499
+    junk-becomes-N rule itself is untouched (a real junk char still
+    reads as N)."""
+    import os, tempfile
+    from pathoshield_engine import read_fasta
+    def _rd(text, notes=None):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "t.fa")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return read_fasta(p, notes=notes)
+    n = {}
+    recs = _rd('>g1\nACGT\u200bACGT\n', n)
+    assert recs == [('g1', 'ACGTACGT')], recs
+    assert n['invisible_chars_removed'] == 1
+    assert n['total_removed'] == 1
+    assert n['records_affected'] == 1
+    n2 = {}
+    recs2 = _rd('>g1\n\ufeffACGT\n', n2)
+    assert recs2 == [('g1', 'ACGT')], recs2
+    assert n2['invisible_chars_removed'] == 1
+    n3 = {}
+    recs3 = _rd('>g1\nACXT\n', n3)
+    assert recs3 == [('g1', 'ACNT')], recs3
+    assert n3['invisible_chars_removed'] == 0
+    assert n3['unknown_chars_replaced'] == 1
+    recs4 = _rd(">g1\nACGT\n")
+    assert recs4 == [('g1', 'ACGT')], recs4
+
+
+def test_required_gene_gate_reads_through_invisible_chars():
+    """flaw 657 regression: zero-width chars (U+200B U+200C U+200D U+2060
+    U+FEFF) inside the Required_gene cell or inside a fired gene name
+    defeated the companion gate both ways: the whitespace strip
+    `re.sub(r"\s+", "", ...)` never touches them (they are not Unicode
+    whitespace). A required cell 'van\u200bb' degraded to the
+    not-checkable gate and the row's claim FIRED with no companion
+    check; a fired name 'vanb\u200b_1_X' never matched a clean 'vanB'
+    token and the conditional call was DROPPED though the companion gene
+    is present. Both sides of the gate now read through the
+    _ZW_TRANSLATE table (the flaw 655/656 law)."""
+    import types as _types
+    from pathoshield_engine import _required_gene_satisfied
+    fake = _types.SimpleNamespace(parse_allele_name=lambda h: ReferenceDB.parse_allele_name(h))
+    known = {'vanb', 'nara', 'narb', 'mef(c)'}
+    assert not _required_gene_satisfied('van\u200bb', set(), known, fake)
+    assert not _required_gene_satisfied(b'vanb\xe2\x80\x8b', set(), known, fake)
+    assert _required_gene_satisfied('vanB', {'vanb\u200b_1_X'}, known, fake)
+    assert _required_gene_satisfied('van\u200bB', ['vanb_1_X'], known, fake)
+    assert _required_gene_satisfied('vanB', ['vanb_1_X'], known, fake)
+    assert not _required_gene_satisfied('vanB', set(), known, fake)
+    assert not _required_gene_satisfied('vanB', {'NarB_1_MN590304', 'NarB'}, known, fake)
+
+
 def test_required_gene_gate_other_allele_end_to_end():
     """flaw 496 end to end: the phenotypes table cites NarA_1_MN590304 as
     the companion; the genome carries NarA_2_XXX999 instead. Both conditional

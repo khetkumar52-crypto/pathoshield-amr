@@ -120,6 +120,15 @@ def _hit_rank(h):
     except (TypeError, ValueError, OverflowError):
         cov = 0.0
     return (_CALL_TIER.get(h.get("call"), 0), ident, cov)
+# flaw 657: the zero-width/invisible chars (U+200B U+200C U+200D U+2060
+# U+FEFF) ride inside gene names and required-gene cells the same way they
+# rode inside gene-badge text (flaw 655) and drug names (flaw 656); the
+# whitespace strip `re.sub(r"\s+", "", ...)` never touches them because
+# they are not Unicode whitespace. Both sides of the companion-gene gate
+# read through this table.
+_ZW_TRANSLATE = {ord(c): None for c in "\u200b\u200c\u200d\u2060\ufeff"}
+
+
 def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     """flaw 471: the phenotypes table's Required_gene column makes a row's
     resistance claim CONDITIONAL on a companion gene: the shipped mef(C)/
@@ -149,6 +158,8 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     # unconditional); bytes carrying text decode as text and the gate now
     # actually CHECKS the companion.
     required = _merge_cell_text(required)
+    if isinstance(required, str):
+        required = required.translate(_ZW_TRANSLATE)
     tok = re.sub(r"\s+", "", required)
     if not tok:
         return True
@@ -174,7 +185,8 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
         #     family parses to the token's family satisfies the gate.
         if not isinstance(fired_names, (list, tuple, set, frozenset)):
             fired_names = []
-        fired_norm = {re.sub(r"\s+", "", n).lower() for n in fired_names
+        fired_norm = {re.sub(r"\s+", "", n.translate(_ZW_TRANSLATE)).lower()
+                      for n in fired_names
                       if isinstance(n, str)}
         if tok.lower() in fired_norm:
             return True
@@ -182,7 +194,7 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
         for n in fired_names:
             if not isinstance(n, str):
                 continue
-            n2 = re.sub(r"\s+", "", n)
+            n2 = re.sub(r"\s+", "", n.translate(_ZW_TRANSLATE))
             try:
                 pf = refdb.parse_allele_name(n2)[0]
             except Exception:
@@ -463,6 +475,8 @@ def read_fasta(path_or_text, is_path=True, notes=None):
     _n_unknown = 0                        # flaw 499 junk-becomes-N counters
     _rec_unknown = False
     _records_unknown = 0
+    _n_invisible = 0                      # flaw 658 invisible-char deletion counters
+    _rec_invisible = False
     _orphan_bp_dropped = 0                # flaw 501: DNA-like orphan bp dropped silently
     for raw_line in raw.splitlines():
         line = "".join(raw_line.split())      # strip ALL whitespace, internal included
@@ -485,6 +499,7 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                     if _rec_removed:
                         _records_affected += 1
                 _rec_removed = 0
+                _rec_invisible = False
             # parse the ORIGINAL header line: the whitespace-stripped copy has
             # the id and its free-text description glued together, so
             # ">contig_1 Escherichia coli plasmid" used to become the contig
@@ -511,8 +526,22 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                 name = base
             chunks = []
         else:
+            # flaw 658: the invisible chars (U+200B U+200C U+200D U+2060 U+FEFF)
+            # ride inside pasted sequence lines the way they ride inside gene
+            # names (flaw 655), drug names (flaw 656) and Required_gene cells
+            # (flaw 657). `raw_line.split()` does not touch them (they are not
+            # Unicode whitespace), so they fell through to the flaw 499
+            # junk-becomes-N rule and each one became a BOGUS N BASE: the
+            # sequence grew a fake unknown base at the paste scar, its length
+            # inflated, and downstream alignments and coordinates shifted for
+            # a character that was never data. They are deleted here, the same
+            # law whitespace already obeys, and counted honestly.
+            _n_inv = len(line) - len(line.translate(_ZW_TRANSLATE))
+            if _n_inv:
+                line = line.translate(_ZW_TRANSLATE)
+                _rec_invisible = True
             if notes is not None:
-                _ws = len(raw_line) - len(line)
+                _ws = len(raw_line) - len(line) - _n_inv
                 _gone = len(line) - len(line.translate(_STRIP_TABLE))
                 if _ws or _gone:
                     _n_spaces += _ws
@@ -520,6 +549,9 @@ def read_fasta(path_or_text, is_path=True, notes=None):
                     _n_gaps += _g
                     _n_digits += _gone - _g
                     _rec_removed += _ws + _gone
+                if _n_inv:
+                    _n_invisible += _n_inv
+                    _rec_removed += _n_inv
             text = line.upper().translate(_STRIP_TABLE)
             cleaned = _NOT_IUPAC.sub("N", text)
             if notes is not None:
@@ -551,15 +583,20 @@ def read_fasta(path_or_text, is_path=True, notes=None):
             if _rec_unknown:
                 _records_unknown += 1
             _rec_unknown = False
+            _rec_invisible = False
     _orphan_bp_dropped += _reject_lost_orphan(orphan)
     if notes is not None:
         notes["gap_chars_removed"] = _n_gaps
         notes["digits_removed"] = _n_digits
         notes["spaces_removed"] = _n_spaces
         notes["records_affected"] = _records_affected
-        notes["total_removed"] = _n_gaps + _n_digits + _n_spaces
+        notes["total_removed"] = _n_gaps + _n_digits + _n_spaces + _n_invisible
         notes["unknown_chars_replaced"] = _n_unknown
         notes["records_with_unknown"] = _records_unknown
+        # flaw 658: the invisible chars deleted from sequence lines, counted
+        # the way gap/digit/space removal is (they DELETE, so coordinates
+        # shift); records_affected already counts them via _rec_removed
+        notes["invisible_chars_removed"] = _n_invisible
         # flaw 501: pure-ACGT orphan bp too short to raise (under 200 bp)
         # was dropped without any record; count it so the report can say so
         notes["orphan_bp_dropped"] = _orphan_bp_dropped
@@ -696,8 +733,19 @@ class ReferenceDB:
         # exactly like the clean one.
         if not isinstance(header, str):
             return "", "", ""
-        header = header.strip()
-        if not header:               # an all-whitespace header names no allele
+        # flaw 659: the invisible chars (U+200B U+200C U+200D U+2060 U+FEFF)
+        # ride inside database headers and phenotype keys the same way they
+        # ride inside gene cells (flaw 655), drug names (flaw 656) and
+        # Required_gene cells (flaw 657). Left in, the family key carried them
+        # ('vanb\u200b_1_X' filed family 'vanb\u200b'), so the known-family
+        # set and the phenotype lookup split from every clean token: the
+        # companion-gene gate degraded to not-checkable and the row's claim
+        # fired with no companion check. They are deleted at the single
+        # entry, so every family/gene/accession key this builder makes parses
+        # exactly like the clean header.
+        header = header.translate(_ZW_TRANSLATE)
+        header = header.strip()      # flaw 568-B strip stays: spaces are still names
+        if not header:               # an all-whitespace (or invisible) header names no allele
             return "", "", ""
         parts = [p.strip() for p in header.split("_")]
         # flaw 466: the underscored-accession rule demanded an ALL-DIGIT body,
@@ -797,7 +845,15 @@ class ReferenceDB:
         n_pheno_rows_blank_key = 0
         n_pheno_rows_dup_key = 0
         for _, row in pheno.iterrows():
-            acc_key = row["Gene_accession no."].strip()
+            # flaw 660: the invisible chars (U+200B U+200C U+200D U+2060
+            # U+FEFF) ride inside the phenotype table key the same way
+            # they ride inside gene cells, drug names, Required_gene
+            # cells and DB headers. Left in, a corrupted key filed itself
+            # and the strip-only lookup for the clean allele name missed
+            # it, so the allele read as phenotype-less in every report;
+            # a corrupted allele name missed the other way round. Both
+            # sides are cleaned at this single pair of lines.
+            acc_key = row["Gene_accession no."].translate(_ZW_TRANSLATE).strip()
             if not acc_key:
                 n_pheno_rows_blank_key += 1
                 continue          # an empty key would be hit by every unmapped lookup
@@ -850,7 +906,7 @@ class ReferenceDB:
                     continue
                 seen_names.add(name)
                 family, gene, accession = self.parse_allele_name(name)
-                pheno = self.phenotypes.get(name.strip(), {})
+                pheno = self.phenotypes.get(name.translate(_ZW_TRANSLATE).strip(), {})
                 if not pheno:
                     n_alleles_without_phenotype += 1
                 self.alleles.append({"name": name, "family": family, "gene": gene,
@@ -4157,6 +4213,16 @@ def _required_satisfied(required, fired):
     # unconditional); bytes carrying text decode as text and satisfy the
     # gate normally.
     required = _merge_cell_text(required)
+    # flaw 661: the invisible chars (U+200B U+200C U+200D U+2060 U+FEFF)
+    # ride inside Required mutation cells and inside fired gene/change
+    # tokens the same way they ride inside gene cells (flaw 655), drug
+    # names (flaw 656), Required_gene cells (flaw 657) and DB headers
+    # (flaw 659). Left in, a corrupted token's gene root ('gyrA\u200b')
+    # never matched the clean fired root, so a REAL conditional claim was
+    # dropped although its companion mutation had fired; a corrupted
+    # fired token missed the other way round. Both sides are cleaned
+    # here, at the single pair of lines.
+    required = required.translate(_ZW_TRANSLATE)
     if not required:
         return True
     # flaw 520: the fired set in a non-set shape (None, a bare value a
@@ -4179,7 +4245,8 @@ def _required_satisfied(required, fired):
         if not isinstance(_entry, tuple) or len(_entry) != 2:
             continue
         try:
-            _fired.add((str(_entry[0]).lower(), str(_entry[1]).lower()))
+            _fired.add((str(_entry[0]).translate(_ZW_TRANSLATE).lower(),
+                       str(_entry[1]).translate(_ZW_TRANSLATE).lower()))
         except TypeError:
             continue
     fired = _fired
@@ -4339,7 +4406,16 @@ def _codon_key(v):
     if isinstance(v, (bytes, bytearray)):
         v = v.decode("utf-8", "replace")
     if isinstance(v, str):
-        s = v.strip()
+        # flaw 664: a codon spelling carrying an invisible char (U+200B
+        # U+200C U+200D U+2060 U+FEFF) is not a non-numeric codon; the
+        # invisible chars delete before the numeric parse, the same law
+        # the gene cells (flaw 655), drug names (flaw 656), Required_gene
+        # cells (flaw 657), DB headers (flaw 659), the phenotype keys
+        # (flaw 660), the Required mutation cells (flaw 661), the dedupe
+        # key (flaw 662) and the by-class key (flaw 663) follow. Left in,
+        # '83\u200b' keyed as the flaw 510 zero and the same mutation
+        # stayed two rows in the dedupe.
+        s = v.translate(_ZW_TRANSLATE).strip()
         try:
             return int(s)
         except ValueError:
@@ -4398,9 +4474,17 @@ def dedupe_mutations(muts, preserve_singletons=False):
         # container gene "['gyra']" as the key, so the same biological
         # mutation spelled with those shapes keyed apart from its plain
         # spelling and exported as two rows
-        key = (_merge_cell_text(mu.get("gene", "")).lower(),
+        # flaw 662: the key's gene and change also delete the invisible
+        # chars (U+200B U+200C U+200D U+2060 U+FEFF) before the fold, the
+        # same law the gene cells (flaw 655), drug names (flaw 656),
+        # Required_gene cells (flaw 657), DB headers (flaw 659), the
+        # phenotype keys (flaw 660) and the Required mutation cells (flaw
+        # 661) follow. Left in, a table spelling that carries one invisible
+        # char keyed apart from its clean spelling and the same biological
+        # mutation exported as two rows, its drug classes never unioned.
+        key = (_merge_cell_text(mu.get("gene", "")).translate(_ZW_TRANSLATE).lower(),
                _codon_key(mu.get("codon", 0)),
-               _merge_cell_text(mu.get("change", "")).lower())
+               _merge_cell_text(mu.get("change", "")).translate(_ZW_TRANSLATE).lower())
         # flaw 630: remember which row first carried each key and how many
         # rows carried it, so a caller that asks for singletons preserved can
         # restore a lone row's raw fields after the loop
@@ -4718,7 +4802,16 @@ def interpret(hits, mutations):
         if not classes:
             classes = ["unknown"]
         for cls in classes:
-            key = cls.lower()
+            # flaw 663: the class key and the drug-name dedupe delete the
+            # invisible chars (U+200B U+200C U+200D U+2060 U+FEFF) before
+            # the fold, the same law the gene cells (flaw 655), drug names
+            # (flaw 656), Required_gene cells (flaw 657), DB headers (flaw
+            # 659), the phenotype keys (flaw 660), the Required mutation
+            # cells (flaw 661) and the dedupe key (flaw 662) follow. Left
+            # in, one corrupted class spelling grouped the same class into
+            # two summary rows, and one corrupted drug spelling listed the
+            # same drug twice inside its class.
+            key = cls.translate(_ZW_TRANSLATE).lower()
             class_display.setdefault(key, cls)   # keep the first casing a reader saw
             by_class[key].append(h)
     for key in sorted(by_class):
@@ -4726,7 +4819,7 @@ def interpret(hits, mutations):
         seen_d = {}
         for h in hs:
             for d in _drug_names(h.get("phenotype")):
-                d = d.strip()
+                d = d.strip().translate(_ZW_TRANSLATE)
                 if d and d.lower() not in seen_d:
                     seen_d[d.lower()] = d   # the same drug in two casings is one drug
         drugs = sorted(seen_d.values(), key=str.lower)
