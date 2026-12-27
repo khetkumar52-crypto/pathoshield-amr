@@ -184,3 +184,22 @@ exact reads.
 **Test:** `test_load_previous_survives_a_non_utf8_previous_file`
 (test_exports.py) -- bad-bytes, bad-JSON, missing-file and good-file lanes.
 PASS x3; full export suite PASS.
+
+## flaw 701 -- 2026-12-28 ~12:55 AM PKT
+**Where:** benchmark.py, `main()`'s per-record example-file skip gate.
+**Shape:** The gate read `os.path.exists`, so a DIRECTORY named like the
+sample passed it, reached run_record's own isfile guard, and the SystemExit
+that guard raises escaped the per-record `except Exception` (SystemExit is a
+BaseException, not an Exception) and killed the whole benchmark -- one
+sample's broken example tree erased every other record's comparison, the
+exact blast radius the per-record try/except exists to prevent. Verified
+live before the patch: main() died with SystemExit on a directory at
+examples/k12_control.fasta.
+**Fix:** The gate now reads run_record's own law (a regular file names a
+record): the benign missing-file lane keeps its SKIP row and exit 0, and a
+non-file path becomes one ERROR row (errored.append, exit 1) that fails the
+harness loudly while the other records still run. Verified live after:
+directory lane -> "ERROR k12_control: ... is not a regular file", return 1,
+run completes; missing lane -> SKIP row, return 0.
+**Test:** `test_main_survives_a_directory_sitting_at_the_example_path`
+(test_exports.py) -- both lanes. PASS x3; full export suite PASS.

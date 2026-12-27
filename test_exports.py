@@ -514,6 +514,38 @@ def test_mutation_set_changed_flags_both_directions():
     assert bm.mutation_set_changed([], [["gyrA", "S83L"]])
     assert bm.mutation_set_changed([["gyrA", "S83L"]], [["gyrA", "D87N"]])
 
+def test_main_survives_a_directory_sitting_at_the_example_path():
+    """flaw 701: main's skip gate read os.path.exists, so a DIRECTORY named
+    like the sample passed it, reached run_record's own isfile guard, and the
+    SystemExit that guard raises escaped the per-record `except Exception`
+    (SystemExit is a BaseException, not an Exception) and killed the whole
+    benchmark - one sample's broken example tree erased every other record's
+    comparison, the exact blast radius the per-record try/except exists to
+    prevent. The gate now reads run_record's own law (a regular file names a
+    record): the benign missing-file lane keeps its SKIP row, and a non-file
+    path becomes one ERROR row that fails the harness loudly while the other
+    records still run."""
+    import tempfile as tf, shutil as sh
+    import benchmark as bm
+    d = tf.mkdtemp()
+    old = os.getcwd()
+    saved = (bm.TRUTH, bm.ALIASES, bm.ReferenceDB)
+    try:
+        os.chdir(d)
+        truth = {"k12_control": {"label": "L", "species": "escherichia_coli",
+                                 "genes": [], "note": "n"}}
+        bm.TRUTH, bm.ALIASES, bm.ReferenceDB = truth, {}, (lambda *a, **k: None)
+        # the broken-tree lane: one ERROR row, exit 1, the run completes
+        os.makedirs(os.path.join("examples", "k12_control.fasta"))
+        assert bm.main() == 1
+        # the benign fresh-clone lane: a missing file keeps its SKIP, exit 0
+        sh.rmtree(os.path.join("examples", "k12_control.fasta"))
+        assert bm.main() == 0
+    finally:
+        bm.TRUTH, bm.ALIASES, bm.ReferenceDB = saved
+        os.chdir(old)
+        sh.rmtree(d, ignore_errors=True)
+
 def test_load_previous_survives_a_non_utf8_previous_file():
     """flaw 700: load_previous caught only json.JSONDecodeError, so a previous-
     results file whose BYTES are not valid UTF-8 (a hand edit saved as UTF-16

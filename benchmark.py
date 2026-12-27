@@ -309,7 +309,24 @@ def main():
         if rec.get("record"):
             meta["record"] = rec["record"]
         path = os.path.join("examples", key + ".fasta")
-        if not os.path.exists(path):
+        # flaw 701: the skip gate read os.path.exists, so a DIRECTORY named
+        # like the sample passed it, reached run_record's own isfile guard,
+        # and the SystemExit that guard raises escaped the per-record
+        # `except Exception` (SystemExit is a BaseException, not an
+        # Exception) and killed the whole benchmark - one sample's broken
+        # example tree erased every other record's comparison, the exact
+        # blast radius the per-record try/except exists to prevent. The gate
+        # now reads run_record's own law (a regular file names a record):
+        # the benign missing-file lane keeps its SKIP row, and a non-file
+        # path becomes one ERROR row that fails the harness loudly while
+        # the other records still run.
+        if not os.path.isfile(path):
+            if os.path.exists(path):
+                print(f"ERROR {key}: {path} is not a regular file; no record to screen")
+                out.append({"key": key, "label": meta["label"],
+                            "error": "example path is not a regular file"})
+                errored.append(key)
+                continue
             print(f"SKIP {key}: {path} missing (example files not downloaded)")
             out.append({"key": key, "label": meta["label"], "error": "example file missing"})
             continue
