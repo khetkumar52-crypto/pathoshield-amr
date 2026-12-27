@@ -57,7 +57,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int, _usable_mut_rows
+from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int, _usable_mut_rows, _gene_from_accession
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -7611,6 +7611,52 @@ def test_usable_mut_rows_matching_fields_read_through_invisible_chars():
     clean = _usable_mut_rows([{"codon": 83, "gene": "gyrA", "type": "NUC",
                                "wt_key": "gyrA", "res_nucs": ["A"]}])[0]
     assert clean["gene"] == "gyrA" and clean["type"] == "NUC"
+
+
+def test_split_drug_classes_reads_through_invisible_chars():
+    """flaw 696: the class splitter reads through the invisible-char law (the
+    same family the gene cells (655), drug names (656), headers (659) and the
+    by-class key (663) follow): a class token carrying one zero-width char
+    ("Carbapenem\u200b") keyed the by-class summary APART from the clean
+    spelling of the same class, so one summary row read two buckets. The
+    loader already translates the shipped tables' cells at their source; this
+    cleans the public reader a direct consumer hands raw paste to."""
+    assert split_drug_classes("Carbapenem\u200b") == ["Carbapenem"]
+    assert split_drug_classes(b"Carbapenem\xe2\x80\x8b") == ["Carbapenem"]
+    assert split_drug_classes("Carbapenem\u200b, Aminoglycoside\u200b") == \
+        ["Carbapenem", "Aminoglycoside"]
+    # the earlier laws keep their shapes
+    assert split_drug_classes(["Carbapenem"]) == []
+    assert split_drug_classes(None) == []
+    assert split_drug_classes("Carbapenem, Aminoglycoside") == \
+        ["Carbapenem", "Aminoglycoside"]
+
+
+def test_gene_from_accession_reads_through_invisible_chars():
+    """flaw 697: the accession reader reads through the invisible-char law
+    (the same family the gene cells (655), drug names (656), headers (659)
+    and the class splitter (696) follow). A zero-width char riding in an
+    accession broke BOTH reads: the anchored promoter regex never matched
+    ('katG_promoter_size-36bp\u200b' fails the \d+bp$ anchor), so the stem
+    spelled itself away and the row's promoter wild type never loaded; and
+    the plain split filed 'gyrA\u200b' as a gene that can never join the
+    clean 'gyrA' the wild-type tables key under. The loaders translate the
+    cells they hand this reader at their source; this cleans the reader a
+    direct consumer hands raw paste to."""
+    assert _gene_from_accession("katG_promoter_size-36bp\u200b") == \
+        "katG_promoter_size-36bp"
+    assert _gene_from_accession("katG\u200b_promoter_size-36bp") == \
+        "katG_promoter_size-36bp"
+    assert _gene_from_accession("gyrA\u200b_1_KP347127") == "gyrA"
+    assert _gene_from_accession("gyrA\u200b") == "gyrA"
+    assert _gene_from_accession("#embB\u200b_445") == "embB"
+    # the earlier laws keep their shapes
+    assert _gene_from_accession("gyrA_1_KP347127") == "gyrA"
+    assert _gene_from_accession("#embB_445") == "embB"
+    assert _gene_from_accession("katG_promoter_size-36bp") == \
+        "katG_promoter_size-36bp"
+    assert _gene_from_accession("") == ""
+    assert _gene_from_accession(None) == ""
 
 
 if __name__ == '__main__':

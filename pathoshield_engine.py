@@ -698,7 +698,17 @@ def _gene_from_accession(acc):
     survived the old split because it carries no underscore; the underscore
     spelling derived gene 'katG' and every promoter row died in
     pf_rows_without_wt with its wild type unloaded."""
-    _acc = acc.lstrip("#") if isinstance(acc, str) else ""
+    # flaw 697: the reader reads through the invisible-char law (the same
+    # family the gene cells (655), drug names (656), headers (659) and the
+    # class splitter (696) follow). A zero-width char riding in an accession
+    # broke BOTH reads: the anchored promoter regex never matched
+    # ('katG_promoter_size-36bp\u200b' fails the \d+bp$ anchor), so the stem
+    # spelled itself away and the row's promoter wild type never loaded; and
+    # the plain split filed 'gyrA\u200b' as a gene that can never join the
+    # clean 'gyrA' the wild-type tables key under. The loaders translate the
+    # cells they hand this reader at their source; this cleans the reader a
+    # direct consumer hands raw paste to.
+    _acc = acc.translate(_ZW_TRANSLATE).lstrip("#") if isinstance(acc, str) else ""
     if not _acc:
         return ""
     if re.search(r"[-_]promoter[-_]size-\d+bp$", _acc):
@@ -4976,7 +4986,16 @@ def split_drug_classes(cls):
     # a decode failure reads its lossy text form, never the repr.
     if isinstance(cls, (bytes, bytearray)):
         cls = cls.decode("utf-8", "replace")
-    return [c.strip() for c in re.split(r",\s*", str(cls or "")) if c.strip()]
+    # flaw 696: the split reads through the invisible-char law (the same
+    # family the gene cells (655), drug names (656), headers (659) and the
+    # by-class key (663) follow): a class token carrying one zero-width char
+    # ("Carbapenem\u200b") keyed the by-class summary APART from the clean
+    # spelling of the same class, so one summary row read two buckets. The
+    # loader already translates the shipped tables' cells at their source;
+    # this cleans the public reader a direct consumer hands raw paste to.
+    return [c.strip() for c in
+            re.split(r",\s*", str(cls or "").translate(_ZW_TRANSLATE))
+            if c.strip()]
 
 def _report_coords(row):
     """A copy of a result row with its coordinates in the 1-based inclusive

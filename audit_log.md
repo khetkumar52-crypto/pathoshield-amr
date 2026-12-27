@@ -83,3 +83,33 @@ and type translate through _ZW_TRANSLATE in the reader, alongside the fields
 flaw 694 already cleans. TEST:
 test_usable_mut_rows_matching_fields_read_through_invisible_chars (a ZW gene/
 wt_key/type all clean; a clean row untouched). TARGETED PASS x3.
+## flaw 696 (Sun Dec 27, 2026 ~10:47 PM PKT) - split_drug_classes reads through the invisible-char law
+WHERE: split_drug_classes in pathoshield_engine.py - the public class reader
+the by-class summary, the HTML chips, the CSV/TXT and the class count all run
+through.
+LAW: the container law (flaw 516) and the bytes law (flaw 595) already sat at
+the top, but the split itself kept the raw spelling: a class token carrying one
+zero-width char ("Carbapenem\u200b") keyed the by-class summary APART from the
+clean spelling of the same class, so one summary row read two buckets (the same
+split flaw 663 closed at the key and flaw 691 closed in the dedupe unions). The
+loader already translates the shipped tables' cells at their source; this cleans
+the public reader a direct consumer hands raw paste to. FIX: the split reads
+str(cls).translate(_ZW_TRANSLATE) before re.split. TEST:
+test_split_drug_classes_reads_through_invisible_chars (string, real UTF-8 bytes,
+mixed tokens clean; container/None/two-token shapes unchanged). TARGETED PASS x3.
+## flaw 697 (Sun Dec 27, 2026 ~10:52 PM PKT) - _gene_from_accession reads through the invisible-char law
+WHERE: _gene_from_accession in pathoshield_engine.py - the accession reader
+every PointFinder loader branch hands its gene derivation to.
+LAW: all four loader callers already translate the cells they hand it at their
+source, but the reader itself kept the raw spelling, and a zero-width char
+riding in an accession broke BOTH reads: the anchored promoter regex never
+matched ('katG_promoter_size-36bp\u200b' fails the \d+bp$ anchor), so the
+stem spelled itself away and the row's promoter wild type never loaded; and
+the plain split filed 'gyrA\u200b' as a gene that can never join the clean
+'gyrA' the wild-type tables key under (the same split law the class splitter
+696 and the dedupe unions 691 follow). FIX: the reader translates
+_ZW_TRANSLATE before the '#' lstrip, so the promoter regex and the split both
+parse the clean spelling. TEST: test_gene_from_accession_reads_through_
+invisible_chars (promoter stems both ZW positions, plain split, '#'-strip;
+clean shapes unchanged). TARGETED PASS x3 (import line widened first, the
+same fix flaw 694 needed).
