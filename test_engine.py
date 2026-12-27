@@ -75,6 +75,39 @@ def test_dedupe_union_splits_nospace_comma_cell():
     assert out[0]['phenotype'] == 'Nalidixic acid, Ciprofloxacin', out[0]['phenotype']
     assert dedupe_mutations(out) == out
 
+def test_dedupe_species_ref_union_splits_tolerantly():
+    """flaw 646: the species_ref union cut the stored cell on "; " (semicolon-
+    SPACE) only, so a cell retyped or re-exported without the space after the
+    semicolon ("E. coli;K. pneumoniae") glued its species into ONE token and
+    the same species merged a second time: the spaced spelling + the glued
+    spelling of one species list exported as four species entries, two of
+    them duplicates. Both cells now split on ";" with optional spacing,
+    first-seen casing kept, rebuilt with the standard separator."""
+    base = {'gene': 'gyrA', 'codon': 83, 'change': 'S83L',
+            'species_ref': 'E. coli; K. pneumoniae'}
+    glued = dict(base, species_ref='E. coli;K. pneumoniae')
+    out = dedupe_mutations([base, glued])
+    assert len(out) == 1
+    assert out[0]['species_ref'] == 'E. coli; K. pneumoniae', out[0]['species_ref']
+    # exact duplicates stay one entry
+    assert dedupe_mutations([base, dict(base)])[0]['species_ref'] == 'E. coli; K. pneumoniae'
+    # an empty incoming cell keeps the stored species
+    out3 = dedupe_mutations([base, dict(base, species_ref='')])
+    assert out3[0]['species_ref'] == 'E. coli; K. pneumoniae', out3[0]['species_ref']
+    # a container species_ref is not a readable cell (flaw 598 law), adds nothing
+    out4 = dedupe_mutations([base, dict(base, species_ref={'E. coli': 1})])
+    assert out4[0]['species_ref'] == 'E. coli; K. pneumoniae', out4[0]['species_ref']
+    # a new species appends with the standard separator
+    out5 = dedupe_mutations([base, dict(base, species_ref='Klebsiella oxytoca')])
+    assert out5[0]['species_ref'] == 'E. coli; K. pneumoniae; Klebsiella oxytoca', \
+        out5[0]['species_ref']
+    # a casing-only variant keeps the first casing, no duplicate
+    out6 = dedupe_mutations([base, dict(base, species_ref='e. COLI')])
+    assert out6[0]['species_ref'] == 'E. coli; K. pneumoniae', out6[0]['species_ref']
+    # a lone row keeps its RAW species_ref (flaw 630 singleton law intact)
+    solo = dedupe_mutations([base], preserve_singletons=True)
+    assert solo[0]['species_ref'] == 'E. coli; K. pneumoniae', solo[0]['species_ref']
+
 def test_is_critical_oxa_set():
     assert is_critical('blaOXA-48') and is_critical('blaOXA-181')
     assert is_critical('blaOXA-439') and (not is_critical('blaOXA-1'))

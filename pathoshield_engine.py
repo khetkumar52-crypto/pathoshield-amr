@@ -4343,11 +4343,27 @@ def dedupe_mutations(muts, preserve_singletons=False):
                     have_nt[t.lower()] = t
             out[key]["notes"] = " | ".join(have_nt.values())
             sr = _merge_cell_text(mu.get("species_ref", ""))
-            have_sr = {s.strip().lower(): s.strip()
-                       for s in str(out[key].get("species_ref", "") or "").split("; ")}
-            if sr and sr.strip().lower() not in have_sr:
-                out[key]["species_ref"] = (out[key].get("species_ref", "") + "; " + sr).strip("; ")
-                have_sr[sr.strip().lower()] = sr.strip()
+            # flaw 646: split BOTH cells the same tolerant way the pmids and
+            # notes unions already split their cells. The old split cut the
+            # stored cell on "; " (semicolon-SPACE) only, so a species_ref
+            # retyped or re-exported without the space after the semicolon
+            # ("E. coli;K. pneumoniae" - exactly what Excel or a hand-edited
+            # table carries) glued its species into ONE opaque token, the
+            # membership check compared against that glue and the same species
+            # merged a second time: "E. coli; K. pneumoniae" + "E. coli;K.
+            # pneumoniae" exported as FOUR species entries, two of them
+            # duplicates. Split on ";" with optional spacing, first-seen
+            # casing kept, rebuild the cell with the standard separator.
+            have_sr = {}
+            for s in re.split(r";\s*", _merge_cell_text(out[key].get("species_ref", ""))):
+                s = s.strip()
+                if s:
+                    have_sr.setdefault(s.lower(), s)
+            for s in re.split(r";\s*", sr):
+                s = s.strip()
+                if s and s.lower() not in have_sr:
+                    have_sr[s.lower()] = s
+            out[key]["species_ref"] = "; ".join(have_sr.values())
             # locus fields (contig, coords, identity/coverage, strand, gene_ref)
             # describe WHICH copy the row reports: keep the best-evidenced
             # occurrence, not whichever came first. Multi-copy genes fire the

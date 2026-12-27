@@ -1956,3 +1956,17 @@ keep their value; missing coverage reads 0.0).
 
 **Lesson:** a guard that checks "has the attributes it reads" must check EVERY attribute the function later reads - the flaw 536 family guard checked lookup+contigs and the body read a third one 60 lines later. When a gate reads a size for an optimization, read it through the shape law: no readable size means skip the optimization, never crash the scan.
 
+## flaw 646 [DEDUPE] Sun Dec 27 ~10:37 AM PKT 1877
+
+**Where:** dedupe_mutations, the species_ref union.
+
+**Found:** the species_ref union split the STORED cell on "; " (semicolon-SPACE) only, while the phenotype/drug_class/mechanism unions had already learned (flaw 423) and the notes union (flaw 468) that a re-exported cell drops the space after its separator. So a species_ref retyped without the space after the semicolon ("E. coli;K. pneumoniae" - exactly what Excel or a hand-edited table carries) glued its species into ONE opaque token, the membership check compared against that glue, and the same species merged a second time: "E. coli; K. pneumoniae" + "E. coli;K. pneumoniae" exported as FOUR species entries, two of them duplicates. Probed: merged cell read "E. coli; K. pneumoniae; E. coli;K. pneumoniae" pre-patch, both spellings on either side.
+
+**Fix:** split BOTH cells the same tolerant way the pmids and notes unions already split (re.split(r";\s*", ...)), membership keyed case-insensitively with first-seen casing kept (setdefault), rebuild the cell with the standard "; " separator unconditionally - an empty incoming cell keeps the stored species, a container species_ref (flaw 598 law through _merge_cell_text) adds nothing, a new species appends with the standard separator, a casing-only variant folds into the first casing.
+
+**Probe:** 7 post-patch shapes pass (spaced+glued -> exactly 2 entries; exact dup -> 1; empty incoming keeps stored; dict species_ref adds nothing; new species appends; casing-only folds; singleton raw field intact through the flaw 630 law).
+
+**Tests:** test_dedupe_species_ref_union_splits_tolerantly (all 7 shapes). Engine suite RAN 282 ALL PASS. test_exports.py RAN 122 EXPORTS PASS.
+
+**Lesson:** the flaw 423/468 lesson is per-FIELD, not per-function: the tolerant-split law had reached the comma fields and the notes field but skipped the species_ref field three functions over in the SAME merge loop. A separator-spelling fix is never done until every field the loop unions is split the same way.
+
