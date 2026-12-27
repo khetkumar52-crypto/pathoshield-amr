@@ -7788,9 +7788,40 @@ def test_runner_tripwire_sees_a_test_defined_after_the_call():
 
 
 
+def test_tripwire_is_registered_before_the_runner_call():
+    """flaw 705: the __main__ block registered the flaw 704 tripwire AFTER
+    calling the runner. Any failing suite raised SystemExit(1) out of the
+    runner, the register line never executed, and the tripwire was dead on
+    exactly the run that most needs it: a failing suite must also reveal a
+    test that silently never ran. Live-verified on a copy of this suite with
+    35 cwd-induced failures and one test appended below the runner: it exited
+    1 (the failures) with NO 'TESTS NEVER RAN' line. Registration moved before
+    the runner call; this test pins that order in the source so the regression
+    cannot come back quietly."""
+    src = open(os.path.abspath(__file__), encoding='utf-8').read()
+    i = src.rindex("if __name__ == '__main__':")
+    block = src[i:]
+    assert 'atexit.register' in block, "tripwire registration missing from the __main__ block"
+    assert block.index('atexit.register') < block.index('_run_engine_tests()'), (
+        "the tripwire must be registered BEFORE the runner call, or a failing "
+        "suite (SystemExit out of the runner) skips the register line and the "
+        "tripwire never fires")
+    assert '_run_engine_tests()' in block
+
+
+
+
 if __name__ == '__main__':
-    _run_engine_tests()
-    # flaw 704: the tripwire runs at interpreter exit, after any test appended
-    # below this line has executed its def - the only moment it is visible.
+    # flaw 705: the register used to sit AFTER the runner call, so a failing
+    # suite raised SystemExit(1) out of the runner and the register line never
+    # executed - live-verified: a copy of this suite with 35 failing tests and
+    # one test appended below the runner exited 1 with NO tripwire line. The
+    # tripwire was dead on exactly the run that most needs it. Registering
+    # BEFORE the call keeps the same property that matters (atexit fires at
+    # interpreter exit, after every def in this file has executed, so an
+    # appended test is still visible) and arms the check on the failing path
+    # too. The failing suite exits 1 either way; the tripwire only adds its
+    # never-ran report when there is one.
     import atexit
     atexit.register(_fail_on_unran_tests)
+    _run_engine_tests()

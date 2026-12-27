@@ -2639,6 +2639,24 @@ def test_runner_tripwire_sees_a_test_defined_after_the_call():
         g["_RAN_TESTS"] = old
 
 
+def test_tripwire_registers_before_the_failure_exit():
+    """flaw 705 mirror: the engine suite's twin bug. test_engine.py registered
+    the flaw 704 tripwire AFTER its runner call, so a failing suite raised
+    SystemExit(1) out of the runner and the register line never executed: the
+    tripwire was dead on exactly the run that most needs it (live-verified: a
+    failing copy printed NO 'TESTS NEVER RAN' line). This file's registration
+    sits inside the __main__ runner block before the failure exit, so it is
+    armed on every path; this test pins that order in the source so the
+    regression cannot come back quietly."""
+    src = open(os.path.abspath(__file__), encoding='utf-8').read()
+    i = src.rindex('if __name__ == "__main__":')
+    block = src[i:]
+    assert 'atexit.register' in block, "tripwire registration missing"
+    assert block.index('atexit.register') < block.index('raise SystemExit(1)'), (
+        "the tripwire must be registered BEFORE the runner's failure exit, or a "
+        "failing suite leaves it unregistered and the never-ran check never fires")
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

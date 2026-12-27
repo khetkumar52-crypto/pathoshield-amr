@@ -272,3 +272,28 @@ the same class as flaw 623 (silent skipped work), but it survived 623's fix beca
 itself was silent about its own blind spot. Now any test added after the runner line kills
 the run with a named list.
 **Cost:** ~45 min. No app/engine runtime change; test harness only.
+## flaw 705 -- 2026-12-28 ~3:00 AM PKT
+**Finding (test-runner integrity, found while live-verifying flaw 704):** test_engine.py's
+__main__ block registered the flaw 704 atexit tripwire AFTER calling the runner. Any failing
+suite raises SystemExit(1) out of the runner, so the register line never executed and the
+tripwire was dead on exactly the run that most needs it. Live-proven: a /tmp copy of the suite
+with 35 cwd-induced failures and one test appended below the runner exited 1 (the failures)
+with NO "TESTS NEVER RAN" line. test_exports.py is immune by construction: its registration
+sits inside the __main__ runner block before the failure exit, so it is armed on every path.
+**Fix (test_engine.py):** atexit.register moved BEFORE the runner call; atexit still fires at
+interpreter exit after every def in the file has executed, so the appended-test visibility
+property flaw 704 needs is unchanged, and the failing path is now armed too. Regression test
+test_tripwire_is_registered_before_the_runner_call pins the order in the source.
+**Fix (test_exports.py):** mirror regression test
+test_tripwire_registers_before_the_failure_exit pins the same invariant there so the order
+cannot drift back.
+**Verified:** pyflakes CLEAN over all six files; engine suite RAN 336 ALL PASS; exports suite
+RAN 129 EXPORTS PASS. Live on the fixed engine: a fresh copy with a test appended below the
+runner call printed "RAN 336 tests / ALL PASS" then "1 TESTS NEVER RAN (defined after the
+runner executes): test_appended_below_the_runner_call" and exited 1 -- the tripwire now fires
+on the exact case flaw 704 built it for.
+**Why it matters:** a safety check that only works when nothing is wrong is not a safety
+check. The 704 fix shipped with its own arming step after the code it guards, the same
+late-initialization shape as the dead tripwire it replaced. Both suites now fail closed no
+matter how the run ends.
+**Cost:** ~15 min. No app/engine runtime change; test harness only.
