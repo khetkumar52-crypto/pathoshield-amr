@@ -3246,6 +3246,25 @@ def test_required_gene_gate_accepts_other_allele_of_family():
     assert not _required_gene_satisfied('NarA_1_MN590304', {'NarB_1_MN590304', 'NarB'}, known, fake)
     assert _required_gene_satisfied('Chromosomal', set(), known, fake)
 
+def test_pos_int_reads_through_invisible_chars():
+    """flaw 665 regression: _pos_int deletes the invisible chars
+    (U+200B U+200C U+200D U+2060 U+FEFF) before the isdigit gate, the
+    same law the gene cells (flaw 655), drug names (flaw 656),
+    Required_gene cells (flaw 657), DB headers (flaw 659), the
+    phenotype keys (flaw 660), the Required mutation cells (flaw 661),
+    the dedupe key (flaw 662), the by-class key (flaw 663) and the
+    codon key (flaw 664) follow. Left in, a '83\u200b' position read
+    as None and the PointFinder row was skipped as unusable - a real
+    published resistance call never fired."""
+    from pathoshield_engine import _pos_int
+    assert _pos_int('83\u200b') == 83
+    assert _pos_int('-120\u200b') == -120
+    assert _pos_int('83') == 83
+    assert _pos_int('abc') is None
+    assert _pos_int('0') == 0
+    assert _pos_int(None) is None
+
+
 def test_codon_key_reads_through_invisible_chars():
     """flaw 664 regression: _codon_key deletes the invisible chars
     (U+200B U+200C U+200D U+2060 U+FEFF) before the numeric parse, the

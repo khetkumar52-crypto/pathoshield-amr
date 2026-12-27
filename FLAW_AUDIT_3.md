@@ -2253,3 +2253,10 @@ Tests: test_phenotype_names_carbapenem_reads_through_invisible_chars
 - Patch: the string path translates through _ZW_TRANSLATE before the numeric parse, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660), Required mutation cells (661), the dedupe key (662) and the by-class key (663) follow; junk spellings ('abc', 'nan') and bools keep their zero.
 - Regression: test_codon_key_reads_through_invisible_chars (zw reads 83, twin dedupes to one, junk/nonfinite/bool controls).
 - Targeted PASS 1.
+
+## flaw 665: _pos_int reads a PointFinder Codon_pos cell carrying an invisible char (U+200B/U+200C/U+200D/U+2060/U+FEFF; '83\u200b', '-120\u200b') as None, so the loader skipped the row as unusable (pf_rows_skipped) and a real published resistance call never fired
+
+- Found Sun Dec 27 8:40 PM PKT while hunting after 664 (same zero-width family, the PointFinder position reader).
+- Patch: _pos_int translates through _ZW_TRANSLATE before the isdigit gate, the same law the gene cells (655), drug names (656), Required_gene cells (657), DB headers (659), phenotype keys (660), Required mutation cells (661), the dedupe key (662), the by-class key (663) and the codon key (664) follow; junk cells ('abc'), '0', non-string and every previously accepted unicode-digit cell keep their exact prior read, and the signed promoter path keeps its sign.
+- Regression: test_pos_int_reads_through_invisible_chars (zw reads 83, signed -zw reads -120, junk/zero/non-string controls).
+- Targeted PASS 1.

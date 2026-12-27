@@ -4376,6 +4376,17 @@ def _pos_int(text):
     keep their exact previous read."""
     if not isinstance(text, str):
         return None
+    # flaw 665: a position cell carrying an invisible char (U+200B U+200C
+    # U+200D U+2060 U+FEFF) is not a non-digit cell; the invisible chars
+    # delete before the isdigit gate, the same law the gene cells (flaw
+    # 655), drug names (flaw 656), Required_gene cells (flaw 657), DB
+    # headers (flaw 659), the phenotype keys (flaw 660), the Required
+    # mutation cells (flaw 661), the dedupe key (flaw 662), the by-class
+    # key (flaw 663) and the codon key (flaw 664) follow. Left in, a
+    # '83\u200b' position read as None and the row lost its whole
+    # position: the loader skipped the row as unusable and a real
+    # published resistance call never fired.
+    text = text.translate(_ZW_TRANSLATE)
     neg = text.startswith("-")
     digits = text[1:] if neg else text
     if not digits.isdigit():
