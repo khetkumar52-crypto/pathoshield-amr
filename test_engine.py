@@ -3672,6 +3672,40 @@ def test_interpret_scalar_rows_and_non_string_class():
         assert appmod.fmt_loc(v) == '?'
     assert appmod.fmt_loc({}) == '?:? (?)'
 
+def test_dedupe_merge_pct_gate_ignores_non_finite_copies():
+    """flaw 650: dedupe_mutations' multi-copy merge read identity/coverage
+    through _num_pct2, whose float() accepted a NON-FINITE cell without
+    raising: a nan identity made every (identity, coverage) tuple comparison
+    False, so which copy of the same codon change survived the merge became
+    ORDER-DEPENDENT instead of the best-evidenced occurrence the comment
+    promises, and an inf outranked a real 99.9 call (a fabricated confident
+    ranking - the exact shape flaw 577 removed from _hit_rank and flaw 649
+    removed from _codon_key, one reader over). A non-finite read reads as
+    the 0.0 lowest tier; real numbers keep the best-evidenced law."""
+    out = dedupe_mutations([
+        {"gene": "gyrA", "codon": 83, "change": "S83L",
+         "identity_pct": "nan", "coverage_pct": 50.0},
+        {"gene": "gyrA", "codon": 83, "change": "S83L",
+         "identity_pct": 99.9, "coverage_pct": 95.0},
+    ])
+    assert len(out) == 1, out
+    assert out[0]["identity_pct"] == 99.9, out[0]
+    out2 = dedupe_mutations([
+        {"gene": "parC", "codon": 80, "change": "S80I",
+         "identity_pct": "1e400", "coverage_pct": 10.0},
+        {"gene": "parC", "codon": 80, "change": "S80I",
+         "identity_pct": 97.5, "coverage_pct": 99.0},
+    ])
+    assert len(out2) == 1, out2
+    assert out2[0]["identity_pct"] == 97.5, out2[0]
+    out3 = dedupe_mutations([
+        {"gene": "gyrA", "codon": 87, "change": "D87N",
+         "identity_pct": 95.0, "coverage_pct": 90.0},
+        {"gene": "gyrA", "codon": 87, "change": "D87N",
+         "identity_pct": 98.0, "coverage_pct": 88.0},
+    ])
+    assert len(out3) == 1 and out3[0]["identity_pct"] == 98.0, out3
+
 def test_codon_key_gates_non_finite_numeric_strings():
     """flaw 649: _codon_key parsed a numeric-string codon through float()
     with no non-finite gate, so a codon cell "nan", "inf" or "1e400" keyed

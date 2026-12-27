@@ -2038,3 +2038,27 @@ Fix: the float branch gates the parsed value through math.isfinite and a non-fin
 parse reads as the flaw 510 zero; the int branch is untouched (ints are always finite).
 
 Tests: test_codon_key_gates_non_finite_numeric_strings (targeted PASS).
+## flaw 650 — dedupe_mutations' _num_pct2 read identity/coverage with no non-finite gate
+
+Found: Sun Dec 27, 12:41-12:43 PM PKT (hunted read-only while the 649 suite ran). The
+multi-copy merge keeps the best-evidenced occurrence of the same codon change by the
+(identity_pct, coverage_pct) tuple compare; its reader _num_pct2 ran bare float(v or
+0.0) inside a (TypeError, ValueError, OverflowError) catch with NO isfinite check:
+
+- a nan identity/coverage cell ("nan", or a row hand-built with float('nan')) parses
+  without raising, so the gate above passed it straight into the tuple compare: every
+  nan tuple comparison is False, so whichever copy the loop met FIRST won the merge —
+  the best-evidenced law the comment promises became ORDER-DEPENDENT;
+- an inf cell ("1e400") outranked a real 99.9 call: a fabricated confident ranking,
+  the exact shape flaw 577 removed from _hit_rank and flaw 649 removed from _codon_key,
+  one reader over.
+
+Probes pre-patch (real): a nan copy listed FIRST beat a 99.9 copy listed second
+(order-dependent); an inf copy beat a 97.5 copy. Post-patch both read as the 0.0
+lowest tier and the real copy wins from either order; real numbers unchanged (98.0
+beats 95.0).
+
+Fix: _num_pct2 gates the parsed value through math.isfinite and a non-finite read
+reads as 0.0, the flaw 577 law; the catch list is untouched (636 holds).
+
+Tests: test_dedupe_merge_pct_gate_ignores_non_finite_copies (targeted PASS).

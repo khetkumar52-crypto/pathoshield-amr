@@ -4421,8 +4421,23 @@ def dedupe_mutations(muts, preserve_singletons=False):
             def _num_pct2(v):
                 # flaw 636: an int beyond float range raised OverflowError
                 # past the (TypeError, ValueError) catch and crashed the dedupe
+                # flaw 650: a non-finite read is not a number either - a
+                # float("nan") or float("inf") identity/coverage cell parses
+                # without raising, so the gate above passed it straight into
+                # the (identity, coverage) tuple compare: a nan makes every
+                # tuple comparison False, so which of two copies of the same
+                # mutation survives the multi-copy merge became ORDER-
+                # DEPENDENT instead of the best-evidenced occurrence the
+                # comment promises, and an inf outranked a real 99.9 call
+                # (a fabricated confident ranking - the exact shape flaw 577
+                # removed from _hit_rank and flaw 649 removed from _codon_key,
+                # one reader over). A non-finite read reads as the 0.0 lowest
+                # tier, the flaw 577 law.
                 try:
-                    return float(v or 0.0)
+                    f = float(v or 0.0)
+                    if not math.isfinite(f):
+                        return 0.0
+                    return f
                 except (TypeError, ValueError, OverflowError):
                     return 0.0
             _ID = _num_pct2(mu.get("identity_pct"))
