@@ -2150,3 +2150,50 @@ roundtrip exact); a clean wrapped record (width=2) untouched.
 
 Tests: test_write_fasta_skips_sequences_carrying_gt (targeted PASS 2, beside the
 651 regression).
+## flaw 655 — zero-width characters in a gene cell defeated the CRITICAL badge
+
+Found: Sun Dec 27, 1:59-2:00 PM PKT (probed live while the 654 suite ran).
+str.strip() strips Unicode WHITESPACE, and zero-width characters
+(\u200b/\u200c/\u200d, the \ufeff BOM, \u2060 word joiner) are NOT
+whitespace, so they survived is_critical's read and broke the match: a
+LEADING zero-width char defeated the prefix forms ("\ufeffblakpc" read
+False), a TRAILING one defeated the exact list ("optra\u200b"), and one
+inside the name broke both ("van\u200bb"). Exactly the class of noise flaw
+505 fixed for plain padding; the badge must fail OPEN on formatting noise,
+never on it. Probes on the pre-patch engine: all four shapes False.
+
+Fix: is_critical deletes the invisible characters from the gene read before
+the match. The plain-paddings laws stay untouched (str.strip still runs).
+
+Probes post-patch: all four zero-width shapes read True; "van\u200bx" and
+"optrazz" (not markers, just noise) stay False; "optra\u00a0" still True.
+
+Tests: test_is_critical_strips_zero_width_chars (targeted PASS 1).
+## flaw 656 — invisible chars inside drug names and withdrawal phrases broke the carbapenem check both ways
+
+Found: Sun Dec 27, 2:01-2:02 PM PKT (probed live while the 655 suite ran; the
+same paste-noise class as 655, on the assertion reader). Zero-width chars
+(\u200b/\u200c/\u200d, \ufeff, \u2060) are not Unicode whitespace, so they
+survived both reads:
+- inside a DRUG name ("imi\u200bpenem", "mero\u200bpenem") the substring
+  match failed and the row lost its carbapenemase evidence (a missed
+  assertion); leading/trailing noise did NOT break the match (the probe
+  showed True), only a char inside the name did;
+- inside a WITHDRAWAL phrase ("but no\u200bt resistance",
+  "does\u200bnot confer resistance", "if\u200bsimultaneous presence of")
+  the negation went unread and a row that had withdrawn its own claim still
+  earned the CRITICAL banner - the worse direction, a false assertion.
+
+Fix: the drug read deletes the invisible characters before the match. The
+phrase-shaped negations read BOTH paste shapes (deleted AND the char standing
+where a space was, since deleting "does\u200bnot" would glue "doesnot" and
+the \\s+ gap would then miss), so a row withdraws when either shape says it
+did. The 499-B gate shares the same dual read.
+
+Probes post-patch: all four drug shapes True; all five phrase shapes read
+their verdict; the shipped rows keep theirs (the blaOXA-395/396-style
+withdrawal still False, the ISAba1 gate still False, a plain Imipenem
+assertion still True, a non-carbapenem drug still False).
+
+Tests: test_phenotype_names_carbapenem_reads_through_invisible_chars
+(targeted PASS 1).

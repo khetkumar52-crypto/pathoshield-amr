@@ -4019,9 +4019,33 @@ def phenotype_names_carbapenem(phenotype, notes=None):
     Imipenem claim on the simultaneous presence of ISAba1, an element the
     engine cannot evaluate, so the row asserts nothing the engine can
     verify."""
+    # flaw 656: zero-width formatting characters are invisible paste noise,
+    # and they broke this check in BOTH directions: inside a DRUG name
+    # ("imi\u200bpenem") the substring match failed and the row lost its
+    # carbapenemase evidence, while inside a WITHDRAWAL phrase ("but
+    # no\u200bt resistance", "does\u200bnot confer resistance",
+    # "if\u200bsimultaneous presence of") the negation went unread and a row
+    # that had withdrawn its own claim still earned the CRITICAL banner - the
+    # worse direction, a false assertion instead of a missed one. The same
+    # class of noise flaw 655 fixed for the gene read and flaw 505 for plain
+    # padding: the match reads formatting noise through, never on it.
+    _dezw = lambda t: t.translate(
+        {ord(c): None for c in "\u200b\u200c\u200d\u2060\ufeff"})
+    # the phrase-shaped negations need the second shape: a paste artifact can
+    # also STAND WHERE A SPACE WAS ("does\u200bnot confer"), which deleting
+    # would glue into "doesnot" and the \s+ gap would then miss - so the
+    # negation reads BOTH shapes, deleted and spaced, and the row withdraws
+    # when either one says it did
+    _rezw = lambda t: t.translate(
+        {ord(c): 0x20 for c in "\u200b\u200c\u200d\u2060\ufeff"})
     if notes:
-        n = _badge_text(notes)
-        if re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n, re.I):
+        n = _dezw(_badge_text(notes))
+        n_sp = _rezw(_badge_text(notes))
+        if (re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n, re.I)
+                or re.search(r"(?:but\s+not|does\s+not\s+confer)\s+resistance", n_sp, re.I)):
+            return False
+        if (re.search(r"if\s+simultaneous\s+presence\s+of", n, re.I)
+                or re.search(r"if\s+simultaneous\s+presence\s+of", n_sp, re.I)):
             return False
         # flaw 499-B: a row whose own Notes GATE the claim on a companion the
         # engine cannot verify asserts nothing the engine can verify. The
@@ -4036,18 +4060,16 @@ def phenotype_names_carbapenem(phenotype, notes=None):
         # ("expression ... varies based on the strain backgroung") still
         # badges, because it does not negate the claim for a strain where the
         # gene IS expressed.
-        if re.search(r"if\s+simultaneous\s+presence\s+of", n, re.I):
-            return False
     # flaw 510: a non-string phenotype (a consumer-supplied row) must not
     # crash the badge check - it reads as text, like every other field
-    p = _badge_text(phenotype).lower()
+    p = _dezw(_badge_text(phenotype)).lower()
     if any(d in p for d in CARBAPENEM_PHENO_DRUGS):
         return True
     # flaw 626: the row's own Notes carry a carbapenemase-class assertion the
     # Phenotype column never made (see the constants above). Read it as the
     # positive claim it is; a hedged mention stays no evidence.
     if notes:
-        ntxt = _badge_text(notes).lower()
+        ntxt = _dezw(_badge_text(notes)).lower()
         for m in _CARBAPENEM_CLASS_ASSERT.finditer(ntxt):
             before = ntxt[max(0, m.start() - 40):m.start()]
             if _CARBAPENEM_ASSERT_HEDGE.search(before):
@@ -4066,7 +4088,18 @@ def is_critical(gene):
     # whose gene carried padding - exactly the consumer-supplied rows the
     # interpret boundary accepts (flaw 504) - lost its CRITICAL badge instead
     # of raising. The badge must fail OPEN on formatting noise, never on it.
-    g = _badge_text(gene).strip().lower()
+    # flaw 655: zero-width formatting characters are invisible paste noise
+    # ("\ufeffblakpc", "optra\u200b", "van\u200bb") and str.strip() only
+    # strips Unicode WHITESPACE, so every one of them survived the read and
+    # broke the match: a LEADING zero-width char defeated the prefix forms
+    # ("\ufeffblakpc" lost its CRITICAL badge), a TRAILING one defeated the
+    # exact list ("optra\u200b"), and one inside the name broke both. The
+    # same class of noise flaw 505 fixed for plain padding: the badge must
+    # fail OPEN on formatting noise, never on it, so the invisible
+    # characters leave the read before the match.
+    g = _badge_text(gene).translate(
+        {ord(c): None for c in "\u200b\u200c\u200d\u2060\ufeff"}
+    ).strip().lower()
     # prefix forms where the bundled database's own record names escaped the
     # exact list: the van operons ship as merged records spelled VanHAX,
     # VanHBX (the vanB cluster) and VanHDX (the vanD cluster) plus a

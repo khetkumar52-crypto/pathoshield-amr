@@ -1,3 +1,40 @@
+def test_phenotype_names_carbapenem_reads_through_invisible_chars():
+    """flaw 656 regression: zero-width formatting characters broke the
+    carbapenem check in both directions - inside a drug name the assertion
+    went unread, and inside a withdrawal phrase the negation went unread and
+    a withdrawn row still earned the CRITICAL banner."""
+    # an invisible char inside a drug name must not hide the assertion
+    assert phenotype_names_carbapenem("imi\u200bpenem") is True
+    assert phenotype_names_carbapenem("mero\u200bpenem") is True
+    # an invisible char inside a withdrawal phrase must not hide the
+    # withdrawal, in either paste shape (inside a word, or where a space was)
+    assert phenotype_names_carbapenem("Imipenem", "but no\u200bt resistance") is False
+    assert phenotype_names_carbapenem("Imipenem", "does\u200bnot confer resistance") is False
+    assert phenotype_names_carbapenem("Imipenem", "if\u200bsimultaneous presence of") is False
+    # the shipped rows keep their verdicts
+    assert phenotype_names_carbapenem("Meropenem", "weak activity and confers decreased susceptibility but not resistance to the antimicrobials listed") is False
+    assert phenotype_names_carbapenem("Imipenem", "Phenotype described in Acinetobacter baumannii if simultaneous presence of insertion sequence ISAba1") is False
+    assert phenotype_names_carbapenem("Imipenem") is True
+    assert phenotype_names_carbapenem("Cefotaxime") is False
+
+
+def test_is_critical_strips_zero_width_chars():
+    """flaw 655 regression: zero-width formatting characters are invisible
+    paste noise that str.strip() never strips, and they broke the CRITICAL
+    badge match (a leading one defeated the prefix forms, a trailing one the
+    exact list, one inside the name both). The badge fails OPEN on
+    formatting noise (flaw 505's law)."""
+    assert is_critical("\u200bvanb") is True
+    assert is_critical("\ufeffblakpc") is True
+    assert is_critical("\u200cblandm") is True
+    assert is_critical("van\u200bb") is True
+    assert is_critical("optra\u200b") is True
+    assert is_critical("optra\u00a0") is True
+    # a gene that merely CONTAINS a critical prefix but is not one stays off
+    assert is_critical("van\u200bx") is False
+    assert is_critical("optrazz") is False
+
+
 def test_write_fasta_skips_sequences_carrying_gt():
     """flaw 654 regression: a ">" in the sequence smuggles a header line
     into the written file, so the bases after the smuggle are lost from the
