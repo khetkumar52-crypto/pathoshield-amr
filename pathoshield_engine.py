@@ -4559,8 +4559,11 @@ def _required_satisfied(required, fired):
         if not isinstance(_entry, tuple) or len(_entry) != 2:
             continue
         try:
-            _fired.add((str(_entry[0]).translate(_ZW_TRANSLATE).lower(),
-                       str(_entry[1]).translate(_ZW_TRANSLATE).lower()))
+            # flaw 699: the fold loses whitespace the same way it loses the
+            # invisible chars: a padded fired pair and a padded required
+            # token then agree the same way two clean spellings do.
+            _fired.add((re.sub(r"\s+", "", str(_entry[0]).translate(_ZW_TRANSLATE)).lower(),
+                       re.sub(r"\s+", "", str(_entry[1]).translate(_ZW_TRANSLATE)).lower()))
         except TypeError:
             continue
     fired = _fired
@@ -4575,7 +4578,22 @@ def _required_satisfied(required, fired):
                 continue
             if "_" in tok:
                 gene_part, spec = tok.rsplit("_", 1)
-                gene_root = gene_part.split("_", 1)[0]
+                # flaw 699: a retyped or pasted Required mutation cell carries
+                # its stray whitespace ANYWHERE inside the token, not only at
+                # the edges (the same paste threat the invisible-char law
+                # (flaw 661) and the header strip (flaw 688) answer):
+                # "gyrA _1_CP073768.1_S83L" keyed its gene root as "gyra " -
+                # the per-token strip only cleans the alt and the token's
+                # outer edges, so the space before the underscore survived
+                # into the fold - and the root never matched the clean fired
+                # root, so a REAL conditional claim was dropped although its
+                # companion mutation had fired. A gene root and a codon
+                # change are whitespace-free tokens by their grammar, so the
+                # gene root and the change spec lose their whitespace here,
+                # before the ins fullmatch and the alternatives split read
+                # them.
+                gene_root = re.sub(r"\s+", "", gene_part.split("_", 1)[0])
+                spec = re.sub(r"\s+", "", spec)
             else:
                 gene_root, spec = "", tok
             # flaw 506: an insertion companion token is codon-LAST in the
@@ -4608,7 +4626,7 @@ def _required_satisfied(required, fired):
             # resistance codons) did not satisfy a row requiring
             # gyrA_1_CP073768.1_S83L.W.A.V, so the codon-84 row's
             # nalidixic/cipro claim was dropped (probed).
-            _parts = [a.strip() for a in spec.split(".") if a.strip()]
+            _parts = [re.sub(r"\s+", "", a) for a in spec.split(".") if a.strip()]
             specs = set(_parts)
             _first = None
             for _p in _parts:

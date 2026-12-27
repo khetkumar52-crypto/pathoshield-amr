@@ -7701,5 +7701,24 @@ def test_duplicate_allele_renames_are_skipped_and_counted():
         sh.rmtree(base, ignore_errors=True)
 
 
+def test_required_mutation_token_reads_its_internal_whitespace():
+    """flaw 699: the Required mutation gate's per-token strip cleaned only the
+    alt and the token's outer edges; a stray space INSIDE the token
+    ("gyrA _1_CP073768.1_S83L") keyed the gene root as "gyra " and a REAL
+    conditional claim was dropped although its companion mutation had fired.
+    A gene root and a codon change are whitespace-free tokens by their
+    grammar: every part of the token (gene root, change spec, dot
+    alternatives) and the fired side lose their whitespace before the
+    comparison."""
+    fired = {("gyra", "s83l")}
+    assert _required_satisfied("gyrA _1_CP073768.1_S83L", fired)
+    assert _required_satisfied(" gyrA_1_CP073768.1_S83L ", fired)
+    assert _required_satisfied("rpoB_1_AP020316.1_ins475 ", {("rpob", "475insAAA")})
+    assert _required_satisfied("gyrA_1_CP073768.1_S83L.W", {("gyra", "s83w")})
+    assert not _required_satisfied("gyrA_1_CP073768.1_S83L", {("gyra", "s83w")})
+    assert _required_satisfied("", set())
+
+
+
 if __name__ == '__main__':
     _run_engine_tests()

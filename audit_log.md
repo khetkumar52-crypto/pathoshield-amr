@@ -141,3 +141,25 @@ was a second commit block with no reporting. Both flushes report now.
 Tests: test_duplicate_allele_renames_are_skipped_and_counted (before the runner
 block). Targeted PASS x3.
 
+## flaw 699: the Required mutation gate reads its token's INTERNAL whitespace
+
+The Required mutation gate's tolerance cleaned the alt and the token's outer
+edges (alt.strip(), tok.strip()), but a retyped or pasted cell carries its
+stray whitespace ANYWHERE inside the token: "gyrA _1_CP073768.1_S83L" keyed
+its gene root as "gyra " - the space before the underscore survived the split
+into the fold - and the root never matched the clean fired root, so a REAL
+conditional claim was dropped although its companion mutation had fired. The
+same paste threat the invisible-char law (flaw 661) and the header strip
+(flaw 688) answer, one character family over.
+
+A gene root and a codon change are whitespace-free tokens by their grammar,
+so every part of the token now loses its whitespace before the comparison:
+the gene root, the change spec (before the ins fullmatch and the alternatives
+split read it), each dot alternative, and the fired side's own entries (a
+padded fired pair and a padded required token then agree the same way two
+clean spellings do). The suffix rule (flaw 469) and the ins shape (flaw 506)
+read the cleaned parts, so their laws hold unchanged.
+
+Tests: test_required_mutation_token_reads_its_internal_whitespace (before the
+first runner block). Targeted PASS x3.
+
