@@ -97,12 +97,26 @@ def _hit_rank(h):
     # (TypeError, ValueError) catch - the exact crash flaw 517's "one odd
     # row cannot crash the sort" promise rules out; a number too big to be
     # a float reads as the 0.0 lowest tier like any other non-number
+    # flaw 564: a bool is not a number either - the `or 0` idiom read a True
+    # identity as float(True) == 1.0, so a True field outranked a real 0.9
+    # call; a bool reads as the lowest tier like any other non-number.
+    # flaw 577: a non-finite read is not a number either - "nan" parses but
+    # every nan comparison is False, so a nan rank poisoned the rank sort's
+    # tuple comparisons and made the report order nondeterministic, and
+    # float("inf") outranked a real 99.9 call (a fabricated confident
+    # ranking). A non-finite read reads as the 0.0 lowest tier.
     try:
-        ident = float(h.get("identity_pct") or 0)
+        v = h.get("identity_pct")
+        ident = 0.0 if isinstance(v, bool) else float(v or 0)
+        if not math.isfinite(ident):
+            ident = 0.0
     except (TypeError, ValueError, OverflowError):
         ident = 0.0
     try:
-        cov = float(h.get("coverage_pct") or 0)
+        v = h.get("coverage_pct")
+        cov = 0.0 if isinstance(v, bool) else float(v or 0)
+        if not math.isfinite(cov):
+            cov = 0.0
     except (TypeError, ValueError, OverflowError):
         cov = 0.0
     return (_CALL_TIER.get(h.get("call"), 0), ident, cov)

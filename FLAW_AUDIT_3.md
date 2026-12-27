@@ -1875,3 +1875,34 @@ arms read as no rows). 275 engine + 121 export tests ALL PASS.
   cycle with real siblings and a set leaf keeps its siblings and ends
   bounded, real 3-level nesting keeps its exact shape, scalars unchanged).
 - suite: 276 engine + 122 export tests ALL PASS.
+
+
+## flaw 643 [ENGINE-RANK-SORT] Sun Dec 27 ~7:30 AM PKT
+
+**Found:** `_hit_rank` (pathoshield_engine.py) read identity_pct and
+coverage_pct with the `or 0` idiom, `float(h.get("identity_pct") or 0)`,
+inside a try that caught (TypeError, ValueError, OverflowError). Two shapes
+slipped straight through that read. A bool: `True or 0` is True, so a True
+field became float(True) == 1.0 and outranked a real 0.9-percent call, the
+exact bool shape flaw 564 ruled out elsewhere ("a bool is not a number").
+And a non-finite read: "nan" and "inf" parse as floats, so a nan rank
+poisoned the rank sort's tuple comparisons at the `_hit_rank` call site
+(line 217, `tuple(-v for v in _hit_rank(hits[i])) + (i,)`) - every nan
+comparison is False, so sorted() fell back to input order and the report
+order became nondeterministic - while float("inf") outranked a real 99.9
+call, a fabricated confident ranking (flaw 577's law: a non-finite read is
+not a number). Verified live before the patch: True -> (2, 1.0, 1.0),
+"nan" -> (2, nan, nan), "inf" -> (2, inf, inf).
+
+**Fix:** both legs now apply the standing laws: a bool reads as the 0.0
+lowest tier (flaw 564), and after the parse the value passes
+math.isfinite, with any non-finite read falling to 0.0 (flaw 577).
+Real numbers keep their value, numeric strings keep their read ("95.5" ->
+95.5), None/"" keep the 0.0 lowest tier, and the rank sort's ordering is
+deterministic again. _hit_rank serves the dedupe-replacement comparison
+and the final report order, so one odd row no longer scrambles or inflates
+the order.
+
+**Tests:** new engine test `test_hit_rank_reads_a_bool_and_a_nonfinite_number_as_the_lowest_tier`
+(True/False/nan/"nan"/inf/"inf" all read (2, 0.0, 0.0); 95.5 and "95.5"
+keep their value; missing coverage reads 0.0).

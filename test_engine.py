@@ -5261,6 +5261,25 @@ def test_hit_rank_reads_a_number_beyond_float_range_as_the_lowest_tier():
                       "coverage_pct": 100.0}) == (2, 99.5, 100.0)
 
 
+def test_hit_rank_reads_a_bool_and_a_nonfinite_number_as_the_lowest_tier():
+    """flaw 643: _hit_rank's `or 0` float reads let two shapes slip past the
+    flaw 517 promise. A True field read as float(True) == 1.0 (flaw 564: a
+    bool is not a number), so it outranked a real 0.9 call; and "nan"/"inf"
+    parsed as floats (flaw 577: a non-finite read is not a number), so a nan
+    rank poisoned the rank sort's tuple comparisons - every nan comparison is
+    False, making the report order nondeterministic - while float("inf")
+    outranked a real 99.9 call. A bool and a non-finite read now read as the
+    0.0 lowest tier like any other non-number; real numbers keep their value."""
+    from pathoshield_engine import _hit_rank
+    for bad in (True, False, float("nan"), "nan", float("inf"), "inf"):
+        assert _hit_rank({"call": "detected", "identity_pct": bad,
+                          "coverage_pct": bad}) == (2, 0.0, 0.0), bad
+    assert _hit_rank({"call": "detected", "identity_pct": 95.5,
+                      "coverage_pct": 88.0}) == (2, 95.5, 88.0)
+    assert _hit_rank({"call": "detected", "identity_pct": "95.5",
+                      "coverage_pct": None}) == (2, 95.5, 0.0)
+
+
 def test_dedupe_survives_a_number_beyond_float_range():
     """flaw 636: the dedupe copy-keeper's _num_pct2 called float(v or 0.0)
     and an int beyond float range raised OverflowError past the
