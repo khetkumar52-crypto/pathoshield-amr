@@ -1846,3 +1846,32 @@ arms read as no rows). 275 engine + 121 export tests ALL PASS.
 **Tests.** New engine test `test_self_referential_container_reads_as_empty_never_recurses` (cyclic list and cyclic drugs read empty, mutual cycle survives with Ertapenem in the read, real nesting unchanged). Suites: 276 engine + 121 export tests ALL PASS.
 
 **Files.** pathoshield_engine.py (badge + drug walkers gain the depth floor), test_engine.py (new test). Audit entry appended after the commit; score 641/2000.
+
+## flaw 642 [JSON-EXPORT] Sun Dec 27 ~6:35 AM PKT
+- flaw: _finite_report (app.py, the JSON export's value sanitizer from flaws
+  447/629/597) recursed dict values, list/tuple items and set/frozenset
+  items with NO depth cap, so a self-referential list or dict value in the
+  report row (cyc=[]; cyc.append(cyc), or a dict whose value is itself)
+  recursed forever and killed the JSON export with RecursionError - the
+  exact hard failure flaw 447's law was written to prevent. And even a
+  walker that survived the recursion would only move the crash into
+  json.dumps itself, which raises ValueError "Circular reference detected"
+  on any surviving cycle. Probed: _finite_report(cyclic list) ->
+  RecursionError, cyclic dict -> RecursionError, json.dumps(raw cycle) ->
+  ValueError Circular reference detected. Safe by construction: a
+  set/frozenset can never sit inside a cycle (its items must be hashable,
+  and in Python no hashable container can contain itself), though a set
+  nested deep inside a cyclic list still reaches the branch on every walk.
+- fix: the flaw 641 depth-floor law applies here too. _finite_report now
+  takes a _depth counter (default 0, every recursive call passes
+  _depth + 1); past the floor of 4 container levels (the real database
+  never reaches it - a report row's list field sits at depth 3) a dict
+  reads as {} and a list/tuple/set reads as [], so the cycle ends with a
+  read, never a crash, and no cycle survives into json.dumps. Scalars
+  (floats, bytes, bools, None) are untouched at any depth; real nesting
+  under the floor keeps its exact shape.
+- test: test_json_writer_self_referential_value_reads_as_empty_never_recurses
+  (cyclic list and cyclic dict export clean with a bounded read, a mixed
+  cycle with real siblings and a set leaf keeps its siblings and ends
+  bounded, real 3-level nesting keeps its exact shape, scalars unchanged).
+- suite: 276 engine + 122 export tests ALL PASS.

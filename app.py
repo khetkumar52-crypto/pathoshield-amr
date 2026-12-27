@@ -710,7 +710,7 @@ def _csv_pmids(pmids):
         return "; ".join(t for t in (_badge_text(k) for k in sorted(pmids, key=str)) if t)
     return str(pmids or "")
 
-def _finite_report(obj):
+def _finite_report(obj, _depth=0):
     """flaw 447: json.dumps by default writes NaN and Infinity as bare tokens,
     which is NOT valid JSON: strict readers (jq, a browser's JSON.parse, R's
     fromJSON) refuse the whole file, so one non-finite number in a report row
@@ -735,9 +735,25 @@ def _finite_report(obj):
             if not isinstance(k, str):
                 return str(k)
             return k
-        return {_report_key(k): _finite_report(v) for k, v in obj.items()}
+        # flaw 642: the walker above recursed VALUES (and since flaw 629
+        # keys too) with NO depth cap, so a self-referential list or dict
+        # value in the report row recursed forever and killed the JSON
+        # export with RecursionError - the exact hard failure flaw 447's
+        # law was written to prevent; and even a surviving cycle would only
+        # move the crash into json.dumps itself ("ValueError: Circular
+        # reference detected"). The flaw 641 depth-floor law applies here
+        # too: past the floor (the real database never reaches 4 container
+        # levels) a dict reads as {} and a sequence reads as [], so the
+        # cycle ends with a read, never a crash, and no cycle survives
+        # into json.dumps.
+        if _depth > 4:
+            return {}
+        return {_report_key(k): _finite_report(v, _depth + 1) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [_finite_report(v) for v in obj]
+        # flaw 642: the same depth-floor law the dict branch carries
+        if _depth > 4:
+            return []
+        return [_finite_report(v, _depth + 1) for v in obj]
     # flaw 597: the CSV/HTML readers read set/frozenset/bytes row fields as
     # text (flaws 590/596/513/595), but the JSON writer's _finite_report
     # fell every other container straight through to json.dumps'
@@ -752,7 +768,14 @@ def _finite_report(obj):
     if isinstance(obj, (bytes, bytearray)):
         return obj.decode("utf-8", "replace")
     if isinstance(obj, (set, frozenset)):
-        return [_finite_report(v) for v in sorted(obj, key=str)]
+        # flaw 642: same depth-floor law. A set itself can never sit inside a
+        # cycle (its items must be hashable, and in Python no hashable
+        # container can contain itself), but a set nested deep inside a
+        # cyclic list or dict still reaches this branch on every walk, so
+        # the floor caps it like every other walker.
+        if _depth > 4:
+            return []
+        return [_finite_report(v, _depth + 1) for v in sorted(obj, key=str)]
     return obj
 
 

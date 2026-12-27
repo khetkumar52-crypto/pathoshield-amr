@@ -2110,6 +2110,45 @@ def test_json_writer_keys_survive_nonstring_report_keys():
     assert out2["rows"][0]["pmids"]["123"] == [None], out2
 
 
+def test_json_writer_self_referential_value_reads_as_empty_never_recurses():
+    """flaw 642: _finite_report (the JSON export's value sanitizer, flaws
+    447/629/597) recursed dict values, list/tuple items and set/frozenset
+    items with NO depth cap, so a self-referential list or dict value in the
+    report row recursed forever and killed the JSON export with
+    RecursionError - the exact hard failure flaw 447's law was written to
+    prevent; and even a surviving cycle would only move the crash into
+    json.dumps itself ("ValueError: Circular reference detected"). The flaw
+    641 depth-floor law applies here too: past the floor (the real database
+    never reaches 4 container levels) a dict reads as {} and a sequence
+    reads as [], so the cycle ends with a read, never a crash, and no cycle
+    survives into json.dumps. Real nesting at or under the floor keeps its
+    exact read, and scalars are untouched at any depth."""
+    import json as _json
+    cyc = []
+    cyc.append(cyc)
+    out = _json.dumps(app._finite_report({"rows": [cyc]}), default=str)
+    assert "k" not in out, out
+    assert out.count("[") <= 6, out  # bounded: the cycle ends with a read
+    d = {}
+    d["k"] = d
+    out2 = _json.dumps(app._finite_report({"row": d}), default=str)
+    assert _json.loads(out2)["row"]["k"]["k"]["k"]["k"] == {}, out2
+    # mixed: a cycle carried inside a list with real siblings and a set leaf
+    cyc2 = []
+    cyc2.append({"pm1"})
+    cyc2.append(cyc2)
+    out3 = _json.dumps(app._finite_report([1, cyc2, "end"]), default=str)
+    assert '"pm1"' in out3 and '"end"' in out3 and out3.count("[") <= 12, out3
+    # real nesting under the floor keeps its exact shape
+    real = {"hits": [{"row": {"pmids": ["1", "2"], "tags": ["a", "b"]}}]}
+    assert app._finite_report(real) == real, real
+    # scalars untouched at any depth
+    assert app._finite_report(float("inf")) is None
+    assert app._finite_report(b"ndm1") == "ndm1"
+    assert app._finite_report(True) is True
+    assert app._finite_report(None) is None
+
+
 def test_csv_number_cells_reject_bools_and_nonfinite():
     """flaw 631: the CSV's number cells read a bool and a non-finite float
     as no number: a bool identity/coverage exported the cells "True" and
