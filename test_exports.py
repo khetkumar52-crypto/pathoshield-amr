@@ -2387,6 +2387,85 @@ def test_csv_pmids_csv_row_carries_decoded_evidence_not_repr():
     assert "12345678" in text, text
 
 
+def test_read_upload_probe_reads_through_invisible_chars():
+    """flaw 692: the upload path's FASTA/FASTQ probe reads through the
+    invisible-char law, the same law read_fasta's own detection follows
+    (flaws 685/686). A zero-width char riding before the '>' header made the
+    probe see a non-FASTA file, and read_upload refused an upload whose
+    paste-path twin parses fine. Both paths agree now."""
+    import os
+    import tempfile
+    payload = "\u200b>chr1\nACGTACGT\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False, encoding="utf-8") as f:
+        f.write(payload)
+        p = f.name
+    try:
+        text, err = app.read_upload(p)
+        assert err is None, f"upload refused: {err}"
+        assert text == payload
+        # FASTQ detection under the same noise still says FASTQ
+        fq = "\u200b@read1\nACGT\n+\nIIII\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False, encoding="utf-8") as f2:
+            f2.write(fq)
+            p2 = f2.name
+        try:
+            text2, err2 = app.read_upload(p2)
+            assert text2 is None and "FASTQ" in (err2 or ""), repr(err2)
+        finally:
+            os.unlink(p2)
+        # a clean file still parses
+        clean = ">chr1\nACGT\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".fasta", delete=False, encoding="utf-8") as f3:
+            f3.write(clean)
+            p3 = f3.name
+        try:
+            text3, err3 = app.read_upload(p3)
+            assert err3 is None and text3 == clean
+        finally:
+            os.unlink(p3)
+    finally:
+        os.unlink(p)
+
+
+def test_render_results_codon_counts_read_the_mach_count_law():
+    """flaw 693: the machinery note's two codon counts (codons_read_stop,
+    codons_read_other) read through the flaw 603 law (_mach_count), the same
+    law every other count in that note follows. The raw .get() reads rendered
+    a container count as "['12'] codon read(s)", a bytes count as "b'18'" and
+    a bool as "True codon read(s)" - the exact shape leak flaw 603 closed one
+    note over."""
+    report = {
+        "detected": [], "partial": [], "critical": [], "low_confidence": [],
+        "mutations": [], "by_class": [],
+        "point_stats": {"wildtype_genes_loaded": 3, "genes_mapped": 2,
+                        "codons_read_stop": ["12"], "codons_read_other": True},
+        "thresholds": {}, "scan": {}, "species_tables": [],
+    }
+    html = app.render_results(report)
+    assert "['12']" not in html, "container count leaked into the machinery note"
+    assert "b'" not in html
+    assert "True codon read(s)" not in html, "bool count leaked into the machinery note"
+    # the corrupted stop count reads as the default 0, so its branch is
+    # skipped entirely (a 0 count means no reads happened); the other count
+    # (a bool) reads as 0 too, per the flaw 603 law
+    assert "codon read(s) inside" not in html, repr(_find_snippet(html, "codon read"))
+    assert "0 codon read(s) carried" in html, repr(_find_snippet(html, "carried a"))
+    # a real count still renders
+    report2 = dict(report)
+    report2["point_stats"] = {"wildtype_genes_loaded": 3, "genes_mapped": 2,
+                              "codons_read_stop": 12, "codons_read_other": 4}
+    html2 = app.render_results(report2)
+    assert "12 codon read(s)" in html2, repr(_find_snippet(html2, "codon read"))
+    assert "4 codon read(s) carried" in html2, repr(_find_snippet(html2, "carried a"))
+
+
+def _find_snippet(html, needle):
+    i = html.find(needle)
+    return html[max(0, i - 60):i + 60] if i >= 0 else "<absent>"
+
+
+
+
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

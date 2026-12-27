@@ -130,7 +130,7 @@ from pathoshield_engine import (
     ReferenceDB, GenomeIndex, read_fasta,
     detect_alleles, detect_point_mutations, dedupe_mutations, interpret,
     split_drug_classes, is_critical, phenotype_names_carbapenem,
-    _badge_text,
+    _badge_text, _ZW_TRANSLATE,
 )
 
 # display-ready partial-call bounds derived from the engine's thresholds, so the
@@ -620,8 +620,16 @@ def read_upload(path):
     # legacy ';' comment lines: the paste path (read_fasta) skips them, so an
     # upload of the same file must not be rejected as non-FASTA just because
     # its first comments sit before the first header line
+    # flaw 692: the probe reads through the invisible-char law, the same law
+    # read_fasta's own FASTA/FASTQ detection follows (flaws 685/686): a
+    # zero-width char riding BEFORE the '>' header ('\u200b>chr1') made the
+    # probe see a non-FASTA file, and read_upload refused an upload whose
+    # paste-path twin parses fine (read_fasta's header law reads the noise
+    # through). One translate here puts both paths back in agreement; the
+    # text itself is untouched (read_fasta cleans it at its own readers).
     probe = "\n".join(ln for ln in text.splitlines()
-                      if ln.strip() and not ln.strip().startswith(";")).lstrip()
+                      if ln.strip() and not ln.strip().startswith(";"))
+    probe = probe.translate(_ZW_TRANSLATE).lstrip()
     if not probe.startswith(">"):
         if probe.startswith("@"):
             return None, ("That looks like FASTQ (reads with quality scores), not FASTA. "
@@ -2154,14 +2162,21 @@ def render_results(r):
                        'scan above still covers it.</p>')
         else:
             _pstats = _pstat
-            _stops = (_pstats.get("codons_read_stop", 0) or 0)
+            # flaw 693: the machinery note's two codon counts read through
+            # the flaw 603 law (_mach_count), the same law every other
+            # count in this note follows: the raw .get() reads rendered a
+            # container count as "['12'] codon read(s)", a bytes count as
+            # "b'18'" and a bool as "True codon read(s)" - the exact
+            # shape leak flaw 603 closed one note over.
+            _stops = _mach_count(_pstats.get("codons_read_stop", 0), 0)
+            _stops = _stops if _stops != "?" else 0
             mut_tbl = ('<p class="ps-note">No resistance point mutation detected in the mapped '
                        'wild-type genes.'
-                       + (f" {(_stops)} codon read(s) inside a mapped gene hit a premature stop "
+                       + (f" {_stops} codon read(s) inside a mapped gene hit a premature stop "
                           f"codon (stop = translation ends there), so those gene copies look "
                           f"broken or pseudogenized rather than resistance-conferring."
                           if _stops else "")
-                       + (f" {_pstats.get('codons_read_other', 0)} codon read(s) carried a "
+                       + (f" {_mach_count(_pstats.get('codons_read_other', 0), 0)} codon read(s) carried a "
                           f"substitution the table does not list as resistance (a real change, "
                           f"just not a known resistance one)."
                           if _pstats.get('codons_read_other') else "") + '</p>')
