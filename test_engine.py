@@ -5820,6 +5820,85 @@ def test_detect_alleles_reads_the_family_index_shape_law():
         assert stats["families_total"] == 0, "no families indexed must read 0, got %r" % (stats["families_total"],)
 
 
+def test_index_total_bp_reads_no_readable_size_as_none():
+    """flaw 645: the masked-rescue gate reads the genome index's total_bp
+    through _index_total_bp, never raw: a missing size, a non-number, a bool,
+    a non-finite float or a negative count reads as no readable size (None),
+    and a real int/float passes through, so the gate never crashes on an
+    index that passed the flaw 536 lookup+contigs guard."""
+    import pathoshield_engine as pe
+    gi = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    class _NoAttr(object):
+        pass
+    for bad in (None, "x", [], {}, _NoAttr()):
+        gi2 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+        if bad is not _NoAttr:
+            gi2.total_bp = bad
+        assert pe._index_total_bp(gi2) is None, "no readable size must read None for %r" % (bad,)
+    assert pe._index_total_bp(_NoAttr()) is None, "missing total_bp must read None"
+    gi3 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    gi3.total_bp = float("nan")
+    assert pe._index_total_bp(gi3) is None, "NaN must read None"
+    gi4 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    gi4.total_bp = float("inf")
+    assert pe._index_total_bp(gi4) is None, "inf must read None"
+    gi5 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    gi5.total_bp = -5
+    assert pe._index_total_bp(gi5) is None, "negative must read None"
+    gi6 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    gi6.total_bp = True
+    assert pe._index_total_bp(gi6) is None, "bool must read None"
+    gi7 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    assert pe._index_total_bp(gi7) == 80, "real size passes through, got %r" % (pe._index_total_bp(gi7),)
+    gi8 = pe.GenomeIndex([("c1", "ACGT" * 20)])
+    gi8.total_bp = 0.5
+    assert pe._index_total_bp(gi8) == 0.5, \
+        "a real finite non-negative float is a readable size, got %r" % (pe._index_total_bp(gi8),)
+
+
+def test_detect_alleles_index_without_total_bp_skips_masked_rescue_not_crash():
+    """flaw 645: the flaw 536 guard only checks lookup and contigs, so an
+    index object that carries those two and lost its total_bp crashed the
+    WHOLE allele scan with AttributeError at the masked-rescue gate, and one
+    whose total_bp lost its number shape crashed with TypeError on the
+    comparison. A no-readable-size index now skips the masked rescue (the
+    rescue is an optimization; the exact-seed scan still runs), reports
+    genome_bp_indexed 0 and masked_rescue_skipped_genome True, and the scan
+    completes with its real stats."""
+    import pathoshield_engine as pe
+    rdb = pe._empty_refdb()
+    rdb.alleles = [{"name": "a1", "gene": "g", "accession": "X1",
+                    "seq": "ACGTACGTTGCAAGGCCTTAA", "cls": "", "pheno": {}}]
+    rdb.family_index = {"fam": [0]}
+    contig = "ACGTACGTTGCAAGGCCTTAA" + "TTGCAAGGCCTT" * 6
+    for shape in ("missing", "str", "nan", "bool"):
+        gi = pe.GenomeIndex([("c1", contig)])
+        if shape == "missing":
+            del gi.total_bp
+        elif shape == "str":
+            gi.total_bp = "not a number"
+        elif shape == "nan":
+            gi.total_bp = float("nan")
+        else:
+            gi.total_bp = True
+        hits, stats = pe.detect_alleles(gi, rdb)
+        assert isinstance(hits, list), "scan must complete with %s total_bp" % shape
+        assert isinstance(stats, dict), "stats must survive %s total_bp" % shape
+        assert stats["masked_rescue_built"] is False, \
+            "no readable size must skip the masked rescue for %s" % shape
+        assert stats["masked_rescue_skipped_genome"] is True, \
+            "skipped_genome must read True for %s total_bp" % shape
+        assert stats["genome_bp_indexed"] == 0, \
+            "no readable size must report 0 indexed bp for %s" % shape
+    # a real index keeps the honest number and the rescue
+    gi = pe.GenomeIndex([("c1", contig)])
+    hits, stats = pe.detect_alleles(gi, rdb)
+    assert stats["genome_bp_indexed"] == len(contig), \
+        "real size must still report, got %r" % (stats["genome_bp_indexed"],)
+    assert stats["masked_rescue_skipped_genome"] is False, \
+        "a small real genome still builds the rescue"
+
+
 def test_detect_point_mutations_reads_the_mutation_tables_shape_law():
     """flaw 622: a database whose mutation_tables lost its dict shape (None, a
     string, a number, a list: a damaged cache or hand-rebuilt reference)

@@ -2002,6 +2002,32 @@ def _contig_pair(contigs, ci):
     return name, seq
 
 
+def _index_total_bp(genome_index):
+    """flaw 645: the masked-rescue gate and the scan stats read the genome
+    index's total_bp, but the flaw 536 guard above only checks lookup and
+    contigs: an index object that carries those two and lost (or never had)
+    its size crashed the WHOLE allele scan with AttributeError at the gate,
+    and one whose total_bp lost its number shape crashed it with TypeError on
+    the comparison (a damaged GenomeIndex subclass or a hand-built shell).
+    The size reads through the working laws: a bool, a non-number, a
+    non-finite float or a negative count reads as no readable size, and the
+    caller treats no readable size as "no masked rescue" (the rescue is an
+    optimization; the exact-seed scan still runs) and reports
+    genome_bp_indexed 0 / masked_rescue_skipped_genome True."""
+    if not hasattr(genome_index, "total_bp"):
+        return None
+    v = genome_index.total_bp
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        finite = -float("inf") < float(v) < float("inf")
+    except (OverflowError, ValueError):
+        return None
+    if not finite or v < 0:
+        return None
+    return v
+
+
 def _usable_contig_pairs(contigs):
     # flaw 551: the masked-rescue rebuild only ever sees usable (name, seq)
     # pairs; damaged entries read as contigs that are not there
@@ -2179,7 +2205,11 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
     exact_qualifies = [False] * len(families)
     rescued = set()
     masked_index = None
-    if genome_index.total_bp <= MASKED_INDEX_MAX_BP:
+    # flaw 645: the size reads through _index_total_bp, never raw off the
+    # index: an object that passed the flaw 536 guard but lost its size
+    # crashed here with AttributeError, and a non-numeric size with TypeError
+    _index_bp = _index_total_bp(genome_index)
+    if _index_bp is not None and _index_bp <= MASKED_INDEX_MAX_BP:
         masked_index = GenomeIndex(_usable_contig_pairs(genome_index.contigs), mask=SPACED_MASK_IGNORE)
         m_fids, m_hashes = [], []
         for fi, (fam, idxs) in enumerate(families):
@@ -2514,11 +2544,11 @@ def detect_alleles(genome_index, refdb, max_alleles_per_family=MAX_ALLELES_PER_F
         fired_names = _fired_names_from(kept)
     stats = {"families_total": len(families),
              "families_with_seeds": len(fam_ids),
-             "genome_bp_indexed": int(genome_index.total_bp),
+             "genome_bp_indexed": int(_index_bp) if _index_bp is not None else 0,
              "families_without_genome_hits": len(families) - len(fam_positions),
              "families_rescued": len(rescued),
              "masked_rescue_built": masked_index is not None,
-             "masked_rescue_skipped_genome": genome_index.total_bp > MASKED_INDEX_MAX_BP,
+             "masked_rescue_skipped_genome": _index_bp is None or _index_bp > MASKED_INDEX_MAX_BP,
              "alleles_shortlisted": len(shortlisted_ids),
              "families_alleles_capped": families_alleles_capped,
              "wide_clusters_split": wide_clusters_split,
