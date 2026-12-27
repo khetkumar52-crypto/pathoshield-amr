@@ -3,7 +3,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
+from pathoshield_engine import read_fasta, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -3671,6 +3671,40 @@ def test_interpret_scalar_rows_and_non_string_class():
         assert isinstance(appmod._class_color(v), str)
         assert appmod.fmt_loc(v) == '?'
     assert appmod.fmt_loc({}) == '?:? (?)'
+
+def test_required_gene_bytes_cell_enforces_companion():
+    """flaw 648-A: the phenotypes Required_gene gate read a non-string cell
+    through bare str(), so bytes rendered the repr ("b'mph(G)'") and the
+    token's family parsed to the junk itself, which never matches
+    known_fams, so the gate degraded to "not checkable" and the row's
+    resistance call FIRED WITHOUT the companion gene the shipped table
+    conditions it on. A bytes cell carrying text now decodes as text and
+    the gate enforces; a container is not a readable cell and asserts no
+    requirement (the claim stays unconditional)."""
+    class _StubDB:
+        def parse_allele_name(self, tok):
+            m = re.match(r"[A-Za-z0-9]+", tok)
+            return (m.group(0) if m else "", tok, "")
+    known = {"mph"}
+    db = _StubDB()
+    assert _required_gene_satisfied(b"mph(G)", ["unrelated_1_X"], known, db) is False
+    assert _required_gene_satisfied(b"mph(G)", ["mph(G)_1_ABC"], known, db) is True
+    assert _required_gene_satisfied(["mph(G)"], [], known, db) is True
+    assert _required_gene_satisfied("mph(G)", ["unrelated_1_X"], known, db) is False
+
+def test_required_mutation_bytes_cell_keeps_satisfied_claim():
+    """flaw 648-B: the PointFinder Required gate read a non-string cell
+    through bare str(), so bytes rendered "b'gyrA_D82G'" as the token,
+    which names no gene root and no change any fired call carries, so a
+    REAL conditional claim was dropped although its companion mutation
+    had fired. A bytes cell carrying text now decodes as text and
+    satisfies the gate when the companion fired; a container asserts no
+    requirement (the claim is then unconditional); a bytes companion that
+    did NOT fire still drops the claim."""
+    assert _required_satisfied(b"gyrA_D82G", {("gyra", "d82g")}) is True
+    assert _required_satisfied(b"gyrA_D82G", {("gyra", "s83l")}) is False
+    assert _required_satisfied(["gyrA_D82G"], {("gyra", "d82g")}) is True
+    assert _required_satisfied("gyrA_G81D", {("gyra", "d82g")}) is False
 
 def test_dedupe_loci_tolerates_bad_shapes():
     """flaw 516: a locus list in a non-list shape reads as no loci, and a row

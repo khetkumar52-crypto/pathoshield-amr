@@ -139,7 +139,16 @@ def _required_gene_satisfied(required, fired_names, known_fams, refdb):
     # 512 rule), and a known-families lookup in a non-container shape reads
     # as unknown, which degrades to the not-checkable gate (True), never to
     # a crash of the fixpoint
-    required = required if isinstance(required, str) else str(required or "")
+    # flaw 648: the required cell reads through the flaw 598 cell reader,
+    # not bare str(): bytes rendered "b'mef(C) mph(G)'" and a container
+    # rendered "['mef(C) mph(G)']" as the token, and a junk token's family
+    # parses to the junk itself, which never matches known_fams, so the
+    # gate degraded to "not checkable" and the row's resistance call FIRED
+    # WITHOUT the companion gene the shipped table conditions it on. A
+    # container is not a readable cell (no text, the claim stays
+    # unconditional); bytes carrying text decode as text and the gate now
+    # actually CHECKS the companion.
+    required = _merge_cell_text(required)
     tok = re.sub(r"\s+", "", required)
     if not tok:
         return True
@@ -4059,7 +4068,15 @@ def _required_satisfied(required, fired):
     non-string required value (a consumer-supplied row; the loader already
     coerces its own cells) reads as text, and text that names no real
     companion drops the conditional claim instead of crashing the fixpoint."""
-    required = str(required or "")
+    # flaw 648: the required cell reads through the flaw 598 cell reader,
+    # not bare str(): bytes rendered "b'G82D'" as the token, which names no
+    # gene root and no change any fired call carries, so a REAL conditional
+    # claim was dropped although its companion mutation had fired - the
+    # same repr-junk shape flaw 598 fixed in the merge tail. A container is
+    # not a readable cell and asserts no requirement (the claim is then
+    # unconditional); bytes carrying text decode as text and satisfy the
+    # gate normally.
+    required = _merge_cell_text(required)
     if not required:
         return True
     # flaw 520: the fired set in a non-set shape (None, a bare value a

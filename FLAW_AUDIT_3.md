@@ -1984,3 +1984,33 @@ keep their value; missing coverage reads 0.0).
 
 **Lesson:** a numeric gate that excludes only bool is half a gate: every coordinate or magnitude read that feeds min/max arithmetic must also be finite, because Python's min/max are order-dependent on NaN and an order-dependent dedupe is a dedupe that reports different calls for the same data depending on the input's spelling.
 
+## flaw 648 — the Required/Required_gene gates read non-string cells through bare str() (the pre-598 repr-junk shape, one gate deeper)
+
+Found: Sun Dec 27, 12:18-12:23 PM PKT. Both conditional gates that guard a resistance claim
+on a companion gene/mutation read their `required` cell through bare `str()` for
+non-strings — the exact pattern flaw 598 removed from the merge tail, still alive in the
+two gates that decide whether a conditional row may fire at all:
+
+- `_required_gene_satisfied` (phenotypes tables, flaw 471 gate): a bytes cell
+  b"mph(G)" rendered the REPR "b'mph(G)'", whose token's family parses to the junk
+  itself, which never matches known_fams, so the gate degraded to "not checkable"
+  (True) and the row's resistance call FIRED WITHOUT the companion gene the shipped
+  table conditions it on — a fabricated over-report, the dangerous direction.
+- `_required_satisfied` (PointFinder Required column, flaw 467 gate): a bytes cell
+  b"gyrA_D82G" rendered "b'gyrA_D82G'" as the token, which names no gene root and no
+  change any fired call carries, so a REAL conditional claim was DROPPED although its
+  companion mutation had fired — a silent under-report (a real resistance call lost).
+
+Probes pre-patch (both real): `_required_gene_satisfied(b"mph(G)", ["unrelated_1_X"],
+...) -> True` (fires without the companion); `_required_satisfied(b"gyrA_D82G",
+{("gyra","d82d")}) -> False` (drops the satisfied claim). Containers keep the honest
+degrade in both (a container is not a readable cell, it asserts no requirement).
+
+Fix: both gates now read the required cell through `_merge_cell_text` (the flaw 598
+reader: containers -> no text, bytes decode as text with the lossy policy, scalars keep
+the old read). Bytes carrying text now decode and the gates do their real job: the
+companion is enforced when absent, the claim survives when the companion fired, and the
+shape family that used to fabricate or drop claims silently reads honestly.
+
+Tests: test_required_gene_bytes_cell_enforces_companion,
+test_required_mutation_bytes_cell_keeps_satisfied_claim (targeted 2/2 PASS).
