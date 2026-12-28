@@ -4,6 +4,7 @@ Research-use screening tool. Not a clinical diagnostic.
 Version string lives in pathoshield_engine.PATHOSHIELD_VERSION.
 """
 import functools
+from collections.abc import Iterable as _IterableABC, KeysView as _KeysViewABC, ValuesView as _ValuesViewABC, ItemsView as _ItemsViewABC
 import os, csv, gzip, json, math, re, time, tempfile, shutil, threading, uuid, zlib, tarfile
 from datetime import datetime, timezone
 from html import escape as _escape
@@ -38,6 +39,24 @@ def _field_names(value):
                 out.append(t)
         return out
     if isinstance(value, (dict, set, frozenset)):
+        return []
+    # flaw 706: the flaw 633 law named dict/set (shape noise) and
+    # list/tuple (items); a dict view fell through to the scalar tail and a
+    # gene/drug field carrying dict_keys(...)/dict_values(...) read as ONE
+    # repr-junk name on the page ("dict_values(['blaKPC'])"). A dict view is
+    # the dict's own content: keys/values read item by item through the
+    # badge law like a list (a dict_items item is a pair, and a pair
+    # reads the way a list of pairs always has), a range reads like its
+    # list, and every other iterable that is not a string
+    # reads as NO names (never materialized - the flaw 706 law).
+    if isinstance(value, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        out = []
+        for v in list(value):
+            t = _badge_text(v)
+            if t and t not in out:
+                out.append(t)
+        return out
+    if isinstance(value, _IterableABC) and not isinstance(value, str):
         return []
     t = _badge_text(value)
     return [t] if t else []

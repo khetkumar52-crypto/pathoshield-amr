@@ -21,6 +21,7 @@ Research-use screening. Not a clinical diagnostic; confirm with phenotypic AST.
 
 import os, re, functools, math
 from collections import defaultdict
+from collections.abc import Iterable as _IterableABC, KeysView as _KeysViewABC, ValuesView as _ValuesViewABC, ItemsView as _ItemsViewABC
 import numpy as np
 import pandas as pd
 from Bio.Align import PairwiseAligner
@@ -4304,6 +4305,28 @@ def _badge_text(value, _depth=0):
     # the by-class grouping and any other reader off this tail saw the noise.
     # One translate here cleans the whole family; display stays honest (the
     # visible text is identical, zero-width chars render as nothing).
+    # flaw 706: the container gates name only list/tuple/dict/set/frozenset,
+    # so every OTHER iterable shape fell through to the str() tail and
+    # rendered its REPR as if it were content: a dict VALUES view read
+    # "dict_values(['Quinolone'])", a dict_keys view "dict_keys([...])", a
+    # range "range(0, 3)", a generator "<generator object at 0x...>" - the
+    # exact repr junk flaw 598 built _merge_cell_text and flaw 633 built
+    # _field_names to keep off the page. The junk is not just ugly: the repr
+    # CONTAINS the real text, so the carbapenem drug scan and the notes
+    # matcher matched drug names straight out of "dict_values(['Meropenem'])"
+    # (a match that only survives while the repr does), and a TRUNCATED repr
+    # ("dict_keys(['a', 'b', ...])") silently dropped the tail of the data.
+    # Law: a dict view is the dict's own content - dict_keys/dict_values read
+    # item by item like the list walker (dict_items are pairs, shape noise),
+    # a range reads like its list; anything else iterable that is not a
+    # string is NEVER materialized (consuming a one-shot iterator is a side
+    # effect, and an infinite iterator such as itertools.count would hang the
+    # render): it reads as empty, the flaw 516 law, never invented data,
+    # never a crash, never a hang.
+    if isinstance(value, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        return " ".join(_badge_text(v, _depth + 1) for v in list(value))
+    if isinstance(value, _IterableABC) and not isinstance(value, str):
+        return ""
     return str(value).translate(_ZW_TRANSLATE)
 
 
@@ -4353,6 +4376,14 @@ def _plain_text(value, _depth=0):
     if isinstance(value, dict):
         return ", ".join(t for t in (_plain_text(k, _depth + 1)
                                      for k in sorted(value, key=str)) if t)
+    # flaw 706: the same law at the raw-text read (see _badge_text): dict
+    # views and ranges read item by item, every other iterable reads empty,
+    # never its repr.
+    if isinstance(value, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        return ", ".join(t for t in (_plain_text(v, _depth + 1)
+                                     for v in list(value)) if t)
+    if isinstance(value, _IterableABC) and not isinstance(value, str):
+        return ""
     return str(value)
 
 
@@ -4654,6 +4685,14 @@ def _merge_cell_text(v):
         return ""
     if isinstance(v, (bytes, bytearray)):
         v = v.decode("utf-8", "replace")
+    # flaw 706: the flaw 598 law named list/tuple/dict/set/frozenset; a
+    # dict view, a range or any other iterable still fell through to the
+    # str() tail and shipped its repr into the merged CSV/TXT/HTML/JSON
+    # cell. The merge law is stricter than the walkers: a cell that is not
+    # a readable scalar yields NO text, so every iterable that is not a
+    # string reads empty here - nothing materialized, never the repr.
+    if isinstance(v, _IterableABC) and not isinstance(v, str):
+        return ""
     return str(v or "")
 
 def _merge_pmids_text(v):
@@ -4681,12 +4720,23 @@ def _merge_pmids_text(v):
         if isinstance(x, (bytes, bytearray)):
             return x.decode("utf-8", "replace")
         return str(x)
+    # flaw 706: the dict/set/list laws named only those shapes, so a dict
+    # KEYS view fell through to the str() tail and shipped its repr into the
+    # merged PMIDs cell. A dict_keys view IS the dict's keys: it reads by the
+    # dict law (sorted). A dict_items view is a list of pairs - shape noise,
+    # empty - and so is every other iterable that is not a string (never
+    # materialized, the flaw 706 law: a one-shot iterator must not be
+    # consumed by a read, and an infinite one must not hang the render).
+    if isinstance(v, _KeysViewABC):
+        return " ".join(sorted(_item(k) for k in v))
     if isinstance(v, dict):
         return " ".join(sorted(_item(k) for k in v.keys()))
     if isinstance(v, (set, frozenset)):
         return " ".join(sorted(_item(x) for x in v))
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, (list, tuple, _ValuesViewABC)):
         return " ".join(_item(x) for x in v)
+    if isinstance(v, _IterableABC) and not isinstance(v, str):
+        return ""
     return str(v or "")
 
 def _pos_int(text):

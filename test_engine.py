@@ -57,7 +57,7 @@ Needs refdb/ + pfdb/ extracted next to this file."""
 import os, re, sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _drug_names, _pos_int, _usable_mut_rows, _gene_from_accession
+from pathoshield_engine import read_fasta, write_fasta, _merge_pmids_text, GenomeIndex, ReferenceDB, detect_alleles, detect_point_mutations, dedupe_mutations, interpret, revcomp, is_critical, phenotype_names_carbapenem, split_drug_classes, _codon_key, _required_gene_satisfied, _required_satisfied, _align_stats, _align_in_region, _usable_locus_coord, _dedupe_loci, _report_coords, _badge_text, _plain_text, _merge_cell_text, _drug_names, _pos_int, _usable_mut_rows, _gene_from_accession
 
 def test_revcomp():
     assert revcomp('ACGTN') == 'NACGT'
@@ -7809,6 +7809,103 @@ def test_tripwire_is_registered_before_the_runner_call():
     assert '_run_engine_tests()' in block
 
 
+
+
+def test_dict_views_read_content_not_repr_in_shared_readers():
+    """flaw 706 regression: the container gates named only list/tuple/dict/set/
+    frozenset, so a dict VALUES view fell through to the str() tail and every
+    shared reader rendered "dict_values(['Quinolone'])" as if it were content -
+    on the badge, in the by-class line, in the merged CSV/TXT/HTML/JSON cell,
+    and as ONE junk name out of _field_names. The junk is not just display
+    noise: the repr CONTAINS the real text, so the carbapenem drug scan matched
+    "meropenem" straight out of "dict_values(['Meropenem'])", a match that only
+    survives while the repr does, and a truncated repr silently dropped the
+    tail of the data. A dict view is the dict's own content: all three views
+    read item by item through the walkers, the merge readers yield no text."""
+    d = {"Meropenem": "x"}
+    # values read their VALUES (here "x"), keys their keys, items their pairs
+    assert _badge_text(d.values()) == "x"
+    assert _badge_text(d.keys()) == "Meropenem"
+    assert _badge_text(d.items()) == "Meropenem x"
+    assert _plain_text(d.values()) == "x"
+    assert _plain_text(d.keys()) == "Meropenem"
+    assert _merge_cell_text(d.values()) == ""
+    assert _merge_cell_text(d.keys()) == ""
+    assert _merge_pmids_text(d.keys()) == "Meropenem"
+    assert _merge_pmids_text(d.values()) == "x"
+    assert _merge_pmids_text(d.items()) == ""
+
+
+def test_range_reads_like_its_list_not_its_repr():
+    """flaw 706 regression: range(0, 3) rendered as the string "range(0, 3)" -
+    a shape, never content - in every shared reader."""
+    assert _badge_text(range(3)) == "0 1 2"
+    assert _plain_text(range(3)) == "0, 1, 2"
+    assert _merge_cell_text(range(3)) == ""
+
+
+def test_unmaterializable_iterables_read_empty_and_are_not_consumed():
+    """flaw 706 regression: a generator (or any other one-shot iterable) fell
+    through to the str() tail and rendered "<generator object at 0x...>" as
+    content. Worse, the OBVIOUS fix - materialize it and read the items - is
+    itself a flaw: consuming the iterator is a side effect, and an infinite
+    iterator such as itertools.count() would HANG the render. The law: an
+    iterable that is not a string and not a known re-materializable shape
+    reads as empty (flaw 516: never invented data), and the read consumes
+    nothing."""
+    g = (x for x in ["blaKPC"])
+    assert _badge_text(g) == ""
+    assert _plain_text(g) == ""
+    assert _merge_cell_text(g) == ""
+    assert _merge_pmids_text(g) == ""
+    assert list(g) == ["blaKPC"]  # the reads consumed nothing
+
+
+def test_shared_readers_never_render_iterable_repr():
+    """flaw 706 sweep: no iterable shape whatever may ship its repr through
+    the shared text readers - the junk would reach the CRITICAL badge gates,
+    the by-class lines, the merged species-table cells and the gene/drug name
+    lists at once."""
+    class _IterableJunk:
+        def __iter__(self):
+            return iter([1])
+    d = {"k": "v"}
+    for v in (d.keys(), d.values(), d.items(), range(2), _IterableJunk()):
+        for fn in (_badge_text, _plain_text, _merge_cell_text):
+            out = fn(v)
+            assert "dict_" not in out, (fn.__name__, v, out)
+            assert "range(" not in out, (fn.__name__, v, out)
+            assert "object at 0x" not in out, (fn.__name__, v, out)
+    # the scalar laws are untouched
+    assert _badge_text("Imipenem") == "Imipenem"
+    assert _plain_text(5) == "5"
+    assert _merge_cell_text("x") == "x"
+    assert _badge_text(None) == ""
+
+
+def test_merge_pmids_reads_dict_view_keys_sorted():
+    """flaw 706 regression: a dict KEYS view is the dict's own keys, so it
+    reads by the dict law (sorted, so one report reads identically on every
+    run); a dict_items view is a list of pairs - shape noise for a PMID cell -
+    and reads empty, never its repr."""
+    d = {"2": "b", "1": "a"}
+    assert _merge_pmids_text(d.keys()) == "1 2"
+    assert _merge_pmids_text(d.values()) == "b a"  # list law: input order
+    assert _merge_pmids_text(d.items()) == ""
+
+
+def test_field_names_reads_dict_view_items_never_repr():
+    """flaw 706 regression: the flaw 633 law named dict/set (shape noise) and
+    list/tuple (items), but a gene/drug field carrying a dict view fell
+    through to the scalar tail and the page showed ONE junk name:
+    "dict_values(['blaKPC'])" instead of blaKPC."""
+    import app
+    d = {"a": "blaKPC"}
+    assert app._field_names(d.values()) == ["blaKPC"]
+    assert app._field_names(d.keys()) == ["a"]
+    assert app._field_names(range(3)) == ["0", "1", "2"]
+    assert app._field_names((x for x in ["junk"])) == []
+    assert app._field_names("VanHAX") == ["VanHAX"]  # scalar law untouched
 
 
 if __name__ == '__main__':

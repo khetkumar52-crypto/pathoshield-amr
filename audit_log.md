@@ -297,3 +297,38 @@ check. The 704 fix shipped with its own arming step after the code it guards, th
 late-initialization shape as the dead tripwire it replaced. Both suites now fail closed no
 matter how the run ends.
 **Cost:** ~15 min. No app/engine runtime change; test harness only.
+## flaw 706 -- 2026-12-28 ~12:33 PM PKT
+Found while sweeping for zero-test-coverage functions (the helper-by-helper
+pass): every shared text reader names its container shapes explicitly
+(list/tuple/dict/set/frozenset), so dict VIEW objects, ranges and one-shot
+iterables fell through to the str() tail and rendered their REPR as content.
+Verified live before patching: _badge_text(dict_values) -> "dict_values(['Quinolone'])",
+_plain_text and _merge_cell_text identical, app._field_names returned
+["dict_keys(['a'])"] as ONE gene name, app._text renders the same junk at
+leaf sites (its str() law is flaw 545's, documented, left alone on purpose).
+The junk is not cosmetic: the repr CONTAINS the real text, so the carbapenem
+drug scan and the notes matcher matched "meropenem" straight out of
+"dict_values(['Meropenem'])" (a match that only survives while the repr
+does), and a truncated repr ("dict_keys(['a', 'b', ...])") silently dropped
+the tail of the data.
+Law: a dict view is the dict's own content - keys/values/items read item by
+item through the walkers (a dict_items item is a pair, the same read a list
+of pairs always had), a range reads like its list; every other iterable that
+is not a string is NEVER materialized (consuming a one-shot iterator is a
+side effect, and an infinite iterator such as itertools.count() would hang
+the render): it reads as empty, the flaw 516 law, never invented data, never
+a crash, never a hang. The merge readers keep their stricter no-text law:
+_merge_cell_text yields "" for every iterable, _merge_pmids_text reads a
+dict_keys view by the dict law (sorted), dict_values by the list law (input
+order), dict_items as shape noise.
+Fixed: engine _badge_text, _plain_text, _merge_cell_text, _merge_pmids_text;
+app _field_names (collections.abc KeysView/ValuesView/ItemsView/Iterable
+imported as _KeysViewABC/_ValuesViewABC/_ItemsViewABC/_IterableABC).
+Tests: 6 new (views read content not repr; range reads like its list;
+unmaterializable iterables read empty AND are not consumed; a repr-junk
+sweep across all three walkers with a custom iterable; PMIDs view laws;
+app._field_names view/scalar laws). First suite run failed on my own test's
+expectation (asserted values read the KEY; a values view reads its VALUE,
+"x" for {"Meropenem": "x"}), fixed the assertions, not the patch.
+Verified: pyflakes clean; test_engine.py RAN 342 tests ALL PASS;
+test_exports.py RAN 129 tests EXPORTS PASS. 342 = 336 + 6.
