@@ -2657,6 +2657,48 @@ def test_tripwire_registers_before_the_failure_exit():
         "failing suite leaves it unregistered and the never-ran check never fires")
 
 
+
+
+def test_json_export_reads_dict_views_as_real_arrays_never_repr():
+    """flaw 707 regression: flaw 597's law reached sets and bytes, but
+    _finite_report handed every other iterable to json.dumps' default=str,
+    which shipped its repr string into the machine-readable JSON file:
+    "dict_values(['Quinolone'])", "<generator object at 0x...>". A dict view
+    is the dict's own content: keys/values export as a real JSON array in
+    the view's order, a range exports its list, and every other iterable
+    reads as [] without being materialized (the flaw 706 law: an export must
+    not consume a one-shot iterator or hang on an infinite one)."""
+    import json as _json
+    d = {"Quinolone": "x"}
+    out = _json.loads(_json.dumps(app._finite_report(
+        {"drugs": d.keys(), "vals": d.values(), "rng": range(3)}), default=str))
+    assert out["drugs"] == ["Quinolone"]
+    assert out["vals"] == ["x"]
+    assert out["rng"] == [0, 1, 2]
+    raw = _json.dumps(app._finite_report({"a": d.values()}), default=str)
+    assert "dict_values" not in raw and "dict_keys" not in raw
+
+def test_json_export_never_materializes_one_shot_iterables():
+    """flaw 707 regression: materializing a generator inside an export would
+    consume it (a later export of the same row would read it empty) and an
+    infinite iterator such as itertools.count() would hang the export. Every
+    iterable that is not a string and not a known re-materializable shape
+    reads as [], and the read consumes nothing."""
+    import json as _json
+    g = (x for x in ["blaKPC"])
+    out = _json.loads(_json.dumps(app._finite_report({"gene": g}), default=str))
+    assert out["gene"] == []
+    assert list(g) == ["blaKPC"]
+
+    class _Infinite:
+        def __iter__(self):
+            return self
+        def __next__(self):
+            return 1
+    out2 = _json.loads(_json.dumps(app._finite_report({"n": _Infinite()}), default=str))
+    assert out2["n"] == []
+
+    assert app._finite_report("Imipenem") == "Imipenem"  # scalar law untouched
 if __name__ == "__main__":
     """Run EVERY test_* function defined in this module. The old runner named
     tests in a hand-maintained tuple placed mid-file: any test added later

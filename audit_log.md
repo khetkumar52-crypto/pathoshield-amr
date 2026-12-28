@@ -332,3 +332,23 @@ expectation (asserted values read the KEY; a values view reads its VALUE,
 "x" for {"Meropenem": "x"}), fixed the assertions, not the patch.
 Verified: pyflakes clean; test_engine.py RAN 342 tests ALL PASS;
 test_exports.py RAN 129 tests EXPORTS PASS. 342 = 336 + 6.
+
+## flaw 707 -- 2026-12-28 12:38 PM PKT (1-hour window, window ends ~1:01 PM)
+Same theme as 706, one boundary further: the JSON export's sanitizer
+`_finite_report` (app.py) read dict/list/tuple/set/bytes but handed every
+OTHER iterable straight to `json.dumps(..., default=str)`, so a hand-built
+report row carrying a `dict_values` drug list exported the repr string
+`dict_values(['Quinolone'])` into the machine-readable JSON file - the exact
+repr junk flaw 597 removed for sets/bytes, surviving only while the repr
+does. A generator would export `<generator object at 0x...>`.
+Fix (the flaw 706 law at the JSON boundary): a dict view is the dict's own
+content, so keys/values export as a real JSON array in the view's own order
+(dict order is deterministic, no sort needed - a view is not a hash-random
+set); a range exports its list; every other iterable that is not a string is
+NEVER materialized (an export must not consume a one-shot iterator or hang on
+an infinite one) and reads as [], the depth-floor's own no-readable-shape
+value. Scalar shapes untouched.
+Tests: test_json_export_reads_dict_views_as_real_arrays_never_repr,
+test_json_export_never_materializes_one_shot_iterables (asserts the generator
+still yields after the export, and itertools-style infinite iterators do not
+hang). test_exports.py: RAN 131 export tests, EXPORTS PASS, pyflakes 0.

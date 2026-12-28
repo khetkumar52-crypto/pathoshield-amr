@@ -803,6 +803,25 @@ def _finite_report(obj, _depth=0):
         if _depth > 4:
             return []
         return [_finite_report(v, _depth + 1) for v in sorted(obj, key=str)]
+    # flaw 707: the flaw 597 law reached sets and bytes but the walker still
+    # handed every other iterable straight to the writer, where json.dumps'
+    # default=str turned it into its REPR string in the machine-readable
+    # file: a dict_values drug list exported "dict_values(['Quinolone'])", a
+    # generator "<generator object at 0x...>" - the exact junk 597 removed,
+    # surviving only while the repr does. The flaw 706 law applies at the
+    # JSON boundary: a dict view is the dict's own content, so keys/values
+    # export as a real JSON array in the view's own order (dict order is
+    # already deterministic, no sort needed - a view is not a hash-random
+    # set); a range exports its list; every other iterable that is not a
+    # string is NEVER materialized (a one-shot iterator must not be consumed
+    # by an export, and an infinite one must not hang it) and reads as [],
+    # the depth-floor's own "no readable shape" value.
+    if isinstance(obj, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        if _depth > 4:
+            return []
+        return [_finite_report(v, _depth + 1) for v in obj]
+    if isinstance(obj, _IterableABC) and not isinstance(obj, str):
+        return []
     return obj
 
 
