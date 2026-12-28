@@ -438,3 +438,9 @@ through the real detect pipeline (clean: no alleles, no mutation calls).
 **Fix:** `_num_pct2` returns 0.0 for a bool before the float read, so a bool reads as the 0.0 lowest tier and never outranks real evidence.
 **Test:** `test_dedupe_multi_copy_bool_identity_reads_as_the_0_tier` (both orders; bool row must not win the loci).
 **Suites:** engine 348 ALL PASS; exports green. Commit + CI watch follow.
+## flaw 715 -- 2026-12-28 7:10 PM PKT (5-hour grind hour 3)
+**Where:** `dedupe_mutations` PMIDs union, `pathoshield_engine.py` ~4975 (`pm_have` fold).
+**Bug (probed live):** the pmids fold was the ONE union that never folded case: `pm_have.setdefault(q.translate(_ZW_TRANSLATE), ...)` keyed the raw ZW-cleaned token without `.lower()`, so a PMID token spelled "Ab1" by one table and "ab1" by another exported as BOTH ("Ab1 234 ab1"), while the function's own docstring promises "Merged rows union phenotype, drug class, PMIDs, notes and species refs, case-insensitively (a casing-only variant is the same value; the first casing a reader saw is kept)". Every other union (phenotype, drug_class, mechanism, notes, species_ref) folds via setdefault(lower, original); the pmids fold drifted.
+**Fix:** both fold loops key on `q.translate(_ZW_TRANSLATE).lower()` with the ZW-cleaned original as the value, first casing a reader saw kept, the same law as the other unions. Shipped PMID tokens are pure digits, so no two different real PMIDs can collide.
+**Test:** `test_dedupe_pmids_union_folds_case_like_the_docstring_promises` (both orders, plus distinct tokens both land). Probed after fix: "Ab1 234" / reverse "ab1 234".
+**Suites:** engine 349 ALL PASS; exports green. Commit + CI watch follow.

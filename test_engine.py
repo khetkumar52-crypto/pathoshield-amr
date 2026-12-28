@@ -7659,6 +7659,25 @@ def test_list_entries_decode_bytes_as_text():
 
 
 
+def test_dedupe_pmids_union_folds_case_like_the_docstring_promises():
+    """flaw 715: the pmids fold was the ONE union that never folded case,
+    though the docstring promises every union field case-insensitive: a PMID
+    token spelled "Ab1" by one table and "ab1" by another exported as BOTH
+    ("Ab1 234 ab1"), the row reading two tokens where the biology holds one.
+    The fold now keys case-insensitively, first casing a reader saw kept,
+    exactly like the other unions."""
+    from pathoshield_engine import dedupe_mutations
+    a = {"gene": "x", "change": "y", "pmids": "Ab1 234"}
+    b = {"gene": "x", "change": "y", "pmids": "ab1 234"}
+    out = dedupe_mutations([a, b])
+    assert out[0].get("pmids") == "Ab1 234"
+    out = dedupe_mutations([b, a])
+    assert out[0].get("pmids") == "ab1 234"
+    # distinct tokens still both land; case folding never eats a different token
+    out = dedupe_mutations([a, {"gene": "x", "change": "y", "pmids": "234 567"}])
+    assert out[0].get("pmids") == "Ab1 234 567"
+
+
 def test_dedupe_union_folds_read_through_invisible_chars():
     # flaw 691: the union fields' case-fold keys (phenotype/drug_class/
     # mechanism, pmids, notes, species_ref) deleted the invisible chars

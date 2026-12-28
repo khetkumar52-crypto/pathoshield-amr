@@ -4972,15 +4972,26 @@ def dedupe_mutations(muts, preserve_singletons=False):
             # above: an invisible char in one table's PMID spelling keyed
             # it apart from its plain spelling and the same evidence
             # exported twice.
+            # flaw 715: this fold was the ONE union that never folded case,
+            # though the docstring promises every union field case-insensitive
+            # ("a casing-only variant is the same value"): a PMID token
+            # spelled "Ab1" by one table and "ab1" by another exported as
+            # BOTH ("Ab1 234 ab1"), the row reading two tokens where the
+            # biology holds one. The other unions fold via
+            # setdefault(lower(), original) with first-casing-wins; the
+            # pmids fold now follows the same law. Shipped PMID tokens are
+            # pure digits, so no two different real PMIDs can collide; the
+            # fold only collapses a casing drift, exactly what the
+            # docstring's promise names.
             for q in re.split(r"[;,\s]+", _merge_cell_text(out[key].get("pmids", ""))):
                 q = q.strip()
                 if q:
-                    pm_have.setdefault(q.translate(_ZW_TRANSLATE),
+                    pm_have.setdefault(q.translate(_ZW_TRANSLATE).lower(),
                                        q.translate(_ZW_TRANSLATE))
             for q in re.split(r"[;,\s]+", _merge_pmids_text(mu.get("pmids", ""))):
                 q = q.strip()
-                if q and q.translate(_ZW_TRANSLATE) not in pm_have:
-                    pm_have[q.translate(_ZW_TRANSLATE)] = q.translate(_ZW_TRANSLATE)
+                if q and q.translate(_ZW_TRANSLATE).lower() not in pm_have:
+                    pm_have[q.translate(_ZW_TRANSLATE).lower()] = q.translate(_ZW_TRANSLATE)
             out[key]["pmids"] = " ".join(pm_have.values())
             # flaw 468: the notes union checked the INCOMING cell as ONE whole
             # string against the stored tokens, so a notes cell carrying the
