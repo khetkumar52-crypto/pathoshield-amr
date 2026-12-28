@@ -5047,6 +5047,16 @@ def dedupe_mutations(muts, preserve_singletons=False):
                 # removed from _hit_rank and flaw 649 removed from _codon_key,
                 # one reader over). A non-finite read reads as the 0.0 lowest
                 # tier, the flaw 577 law.
+                # flaw 714: the law at flaw 636 and 564 never reached this
+                # copy: a BOOL is not a number, but float(True) is 1.0, so a
+                # row carrying True where an identity belongs ranked as a
+                # confident 1.0 (100%-identity) call and BEAT a real 0.99
+                # copy in the multi-copy keep, keeping the bool row's contig
+                # and coords - a fabricated confident ranking, the exact
+                # shape flaw 577 removed from _hit_rank. A bool reads as the
+                # 0.0 lowest tier, never a number.
+                if isinstance(v, bool):
+                    return 0.0
                 try:
                     f = float(v or 0.0)
                     if not math.isfinite(f):

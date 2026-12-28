@@ -5922,6 +5922,26 @@ def test_dedupe_survives_a_number_beyond_float_range():
     assert out[0].get("identity_pct") == 99.0
 
 
+def test_dedupe_multi_copy_bool_identity_reads_as_the_0_tier():
+    """flaw 714: the multi-copy keep's _num_pct2 accepted float(True) = 1.0,
+    so a row carrying a bool where an identity belongs ranked as a confident
+    1.0 (100%-identity) call and BEAT a real 0.99 copy in the merge, keeping
+    the bool row's contig and coords - a fabricated confident ranking, the
+    exact shape flaw 636/564/590-B already refuse at the other pct readers.
+    A bool reads as the 0.0 lowest tier: the real copy wins, either order."""
+    from pathoshield_engine import dedupe_mutations
+    real = {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": 0.9,
+            "coverage_pct": 0.8, "contig": "c1", "start": 100, "end": 200}
+    fake = {"gene": "gyrA", "codon": 83, "change": "S83L", "identity_pct": True,
+            "coverage_pct": 0.5, "contig": "c2", "start": 300, "end": 400}
+    out = dedupe_mutations([real, fake])
+    assert len(out) == 1
+    assert out[0].get("contig") == "c1" and out[0].get("start") == 100
+    out = dedupe_mutations([fake, real])
+    assert len(out) == 1
+    assert out[0].get("contig") == "c1" and out[0].get("start") == 100
+
+
 def test_bar_reads_a_bool_pct_as_no_number():
     """flaw 590-B: _bar called float(pct) on the identity_pct it renders, and
     float(True) is 1.0, so a report row carrying a bool where a number should

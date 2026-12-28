@@ -432,3 +432,9 @@ _align_stats, is_critical, interpret NaN/inf/bool hits, write_fasta odd
 records, _drug_chips/_pmid_links/_cite_html/_bar/_class_color/_sort_id/
 _mach_count/_gene_rows, _prune_report_files, load_refdb, all-N contig
 through the real detect pipeline (clean: no alleles, no mutation calls).
+## flaw 714 -- 2026-12-28 6:59 PM PKT (5-hour grind hour 3)
+**Where:** `dedupe_mutations` multi-copy keep, `pathoshield_engine.py` ~5048 (`_num_pct2`).
+**Bug (probed live):** `_num_pct2` opened with `float(v or 0.0)` and a bool is not a number by the established law (flaw 636's `_num_pct`, flaw 564, flaw 590-B's `_bar`), but `float(True)` is `1.0`. A row carrying `True` where an identity belongs ranked as a confident 1.0 (100%-identity) call and BEAT a real 0.99 copy in the multi-copy copy-keeper merge, keeping the bool row's contig and coords: a fabricated confident ranking, the exact shape flaw 577 removed from `_hit_rank` and flaw 649/650 removed from `_codon_key`/this same reader. Probed: `dedupe([real 0.9, fake True])` kept contig `c2` (bool row won) in both orders; after the fix the real row wins both ways.
+**Fix:** `_num_pct2` returns 0.0 for a bool before the float read, so a bool reads as the 0.0 lowest tier and never outranks real evidence.
+**Test:** `test_dedupe_multi_copy_bool_identity_reads_as_the_0_tier` (both orders; bool row must not win the loci).
+**Suites:** engine 348 ALL PASS; exports green. Commit + CI watch follow.
