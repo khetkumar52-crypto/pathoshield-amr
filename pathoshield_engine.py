@@ -720,6 +720,16 @@ def _gene_from_accession(acc):
     # clean 'gyrA' the wild-type tables key under. The loaders translate the
     # cells they hand this reader at their source; this cleans the reader a
     # direct consumer hands raw paste to.
+    # flaw 709: a BYTES accession fell through the str gate and read as NO
+    # gene at all - the same content-vs-shape hole the flaw 595 law closed
+    # everywhere else (the badge check decodes b"blaKPC", the codon key
+    # decodes b"83"): a Gene_accession cell carrying bytes lost its gene
+    # entirely, the row died in pf_rows_without_wt with its wild type never
+    # unloaded, and a real published resistance call silently never fired.
+    # Bytes carrying text are a readable accession: they decode as text (the
+    # flaw 595 law, never the repr), then read like any string.
+    if isinstance(acc, (bytes, bytearray)):
+        acc = acc.decode("utf-8", "replace")
     _acc = acc.translate(_ZW_TRANSLATE).lstrip("#") if isinstance(acc, str) else ""
     if not _acc:
         return ""

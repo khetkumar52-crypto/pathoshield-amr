@@ -7698,6 +7698,19 @@ def test_split_drug_classes_reads_through_invisible_chars():
         ["Carbapenem", "Aminoglycoside"]
 
 
+def test_gene_from_accession_reads_bytes_never_nothing():
+    """flaw 709 regression: a Gene_accession cell carrying bytes fell through
+    the str gate and read as NO gene at all, so the row died in
+    pf_rows_without_wt with its wild type never unloaded. The flaw 595 law
+    says bytes carrying text are a readable value: they decode as text
+    (never the repr), then read like any string accession."""
+    assert _gene_from_accession(b"gyrA_1_X1") == "gyrA"
+    assert _gene_from_accession(bytearray(b"katG_promoter_size-36bp")) == "katG_promoter_size-36bp"
+    assert _gene_from_accession(bytearray("gyrA\u200b_1_X1".encode("utf-8"))) == "gyrA"
+    # non-string scalars keep the no-gene read, and the repr never leaks
+    assert _gene_from_accession(7) == ""
+    assert _gene_from_accession(None) == ""
+
 def test_gene_from_accession_reads_through_invisible_chars():
     """flaw 697: the accession reader reads through the invisible-char law
     (the same family the gene cells (655), drug names (656), headers (659)

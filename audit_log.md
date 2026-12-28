@@ -373,3 +373,9 @@ does not hang, real text still splits, a number still reads as its text).
 First suite run caught my own gate eating bytes (2 old tests red); carve-out
 fixed, the three touched tests pass standalone, pyflakes 0. Commit pending
 push; full suite verification rides CI.
+
+## flaw 709 -- 2026-12-28 13:35 PKT
+WHERE: pathoshield_engine.py _gene_from_accession (the reader that derives a row's gene from its Gene_accession cell).
+WHAT WAS BROKEN: a bytes or bytearray accession fell through the str gate and read as NO gene at all, so a Gene_accession cell carrying bytes lost its gene entirely, the row died in pf_rows_without_wt with its wild type never unloaded, and a real published resistance call silently never fired. The same content-vs-shape hole the flaw 595 law closed everywhere else: is_critical(b"blaKPC") reads True through _badge_text and _codon_key(b"83") decodes, but the accession reader was still shape-gated on str.
+THE FIX: bytes and bytearray decode as text first (the flaw 595 law, utf-8/replace, never the repr), then read like any string accession: the gene splits out, the promoter stem regex keeps matching, and the invisible-char law (flaw 697) still cleans zero-width noise. Non-string scalars keep the no-gene read.
+TESTS: test_engine.py test_gene_from_accession_reads_bytes_never_nothing (4 asserts). Suite RAN 344, 344 PASS, exit 0.
