@@ -2181,6 +2181,34 @@ def test_pointfinder_required_dotted_alternatives():
     assert c84 and 'Ciprofloxacin' in c84[0]['phenotype'], muts
     assert stats['required_companion_missing_skipped'] == 0
 
+def test_split_drug_classes_views_ranges_and_iterators_read_as_no_class():
+    """flaw 708 regression: the flaw 593 container law stopped at the
+    concrete shapes and missed the iterable shapes the flaw 706/707 laws
+    closed at the merge and JSON boundaries: a drug_class cell carrying
+    dict_values fell through to str() and the by-class summary bucketed the
+    INVENTED class "dict_values(['Quinolone'])" as if it were real. An
+    iterable that is not a string is a container for a Class value: it reads
+    as no class (the unknown bucket) and is never materialized."""
+    d = {"Quinolone": "x"}
+    assert split_drug_classes(d.keys()) == []
+    assert split_drug_classes(d.values()) == []
+    assert split_drug_classes(d.items()) == []
+    assert split_drug_classes(range(3)) == []
+    g = (x for x in ["Carbapenem"])
+    assert split_drug_classes(g) == []
+    assert list(g) == ["Carbapenem"]
+
+    class _Infinite:
+        def __iter__(self):
+            return self
+        def __next__(self):
+            return 1
+    assert split_drug_classes(_Infinite()) == []
+
+    # scalar laws untouched: real text splits, a number reads as its text
+    assert split_drug_classes("Macrolide, Lincosamide") == ["Macrolide", "Lincosamide"]
+    assert split_drug_classes(5) == ["5"]
+
 def test_split_drug_classes_container_reads_as_no_class():
     """flaw 593 regression: the flaw 510 fix read a non-string Class value as
     text and comma-split the STRINGIFIED value, so a container Class invented

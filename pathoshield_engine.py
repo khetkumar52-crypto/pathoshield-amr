@@ -5079,6 +5079,23 @@ def split_drug_classes(cls):
     # to split on and mangle.
     if isinstance(cls, (list, tuple, dict, set, frozenset)):
         return []
+    # flaw 708: the flaw 593 container law stopped at the concrete shapes and
+    # missed the iterable shapes the flaw 706/707 laws closed at the merge and
+    # JSON boundaries: a dict view, a range or any other non-string iterable
+    # fell through to str(), so a drug_class cell carrying dict_values
+    # exported the INVENTED class "dict_values(['Quinolone'])" into the
+    # by-class summary, the HTML chips, the CSV/TXT and the class count - the
+    # exact repr junk 593 was written to stop. An iterable that is not a
+    # string is a container for a Class value, never a readable class: it
+    # reads as no class (the "unknown" bucket), and it is NEVER materialized
+    # (a one-shot iterator must not be consumed by a read, an infinite one
+    # must not hang it). Scalars keep the flaw 510 text read.
+    if isinstance(cls, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        return []
+    # bytes and bytearray stay readable: the flaw 595 law below decodes them,
+    # and they are iterable (of ints) but never a container of class text
+    if isinstance(cls, _IterableABC) and not isinstance(cls, (str, bytes, bytearray)):
+        return []
     # flaw 595: a BYTES Class value fell through to str(), which renders the
     # repr, not the content: b"Carbapenem" became the INVENTED class name
     # "b'Carbapenem'" flowing into the by-class summary, the HTML chips, the

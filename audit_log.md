@@ -352,3 +352,24 @@ Tests: test_json_export_reads_dict_views_as_real_arrays_never_repr,
 test_json_export_never_materializes_one_shot_iterables (asserts the generator
 still yields after the export, and itertools-style infinite iterators do not
 hang). test_exports.py: RAN 131 export tests, EXPORTS PASS, pyflakes 0.
+
+## flaw 708 -- 2026-12-28 12:55 PM PKT (same 1-hour window, closing ~1:01 PM)
+The 706/707 family, one reader further: `split_drug_classes` (engine, the
+by-class summary's splitter) guarded the concrete containers (flaw 593) and
+bytes (flaw 595) but fell through to `str()` for a dict view, a range or any
+other iterable, so a drug_class cell carrying dict_values exported the
+INVENTED class "dict_values(['Quinolone'])" into the by-class summary, the
+HTML chips, the CSV/TXT and the class count. Found by live probe after the
+zero-test-coverage helper sweep came up clean.
+Fix: the flaw 706 law at the Class lane - a dict view, a range or any other
+non-string iterable reads as no class (the honest "unknown" bucket) and is
+NEVER materialized (a read must not consume a one-shot iterator or hang on
+an infinite one). bytes/bytearray carve-out: they stay readable per flaw 595
+(they are iterable of ints, never a container of class text). Scalars keep
+the flaw 510 text read (5 -> "5").
+Tests: test_split_drug_classes_views_ranges_and_iterators_read_as_no_class
+(asserts the generator still yields after the read, an infinite iterator
+does not hang, real text still splits, a number still reads as its text).
+First suite run caught my own gate eating bytes (2 old tests red); carve-out
+fixed, the three touched tests pass standalone, pyflakes 0. Commit pending
+push; full suite verification rides CI.
