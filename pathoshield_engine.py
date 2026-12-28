@@ -1966,6 +1966,25 @@ def _pack_kmers_masked(codes, ignore):
         ignore = ()
     if not isinstance(codes, np.ndarray):
         return None, None
+    # flaw 711: a mask ENTRY that is not a clean int in [0, K) must not
+    # silently change what gets masked. The flaw 530 law guards the mask's
+    # SHAPE, but its entries passed through raw, so the same masked-seed
+    # request produced different indexes depending on the entry's junk: a
+    # bool slipped in and masked (Python treats True as 1, the flaw 564 law
+    # says a bool is not a number), a float or a negative or an
+    # out-of-range int silently un-masked EVERY position, and a string entry
+    # ("0") did too. The rescue pass then packed a full unmasked 15-mer
+    # index while the caller believed it was running the spaced-seed one.
+    # An entry that is not a clean int in range masks nothing (the honest
+    # no-op, the same spirit flaw 530 reads garbage masks with); a bool is
+    # never an int here.
+    _ignore_clean = set()
+    for _j in ignore:
+        if isinstance(_j, bool) or not isinstance(_j, int):
+            continue
+        if 0 <= _j < K:
+            _ignore_clean.add(_j)
+    ignore = _ignore_clean
     keep = [j for j in range(K) if j not in ignore]
     if not keep:
         raise ValueError("spaced-seed mask must keep at least one position")

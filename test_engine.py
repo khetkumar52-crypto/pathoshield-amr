@@ -949,6 +949,33 @@ def test_masked_packing_masks_ignored_positions():
     pc, _ = _pack_kmers_masked(codes(''.join(c)), SPACED_MASK_IGNORE)
     assert pc[0] != pa[0], 'kept-position change must change the key'
 
+def test_masked_packing_reads_junk_entries_as_no_ops():
+    """flaw 711: the rescue mask's ENTRIES must be clean ints in [0, K).
+    A bool slipped in and masked by type accident (Python treats True as 1,
+    the flaw 564 law says a bool is not a number), a float, a negative or an
+    out-of-range int, or a string entry silently un-masked EVERY position,
+    so the same masked-seed request packed different indexes depending on
+    the entry's junk. A junk entry masks nothing (the honest no-op, the
+    flaw 530 spirit for the mask's shape); a real int in range still masks."""
+    import numpy as np
+    from pathoshield_engine import _pack_kmers_masked, _LUT, K
+
+    def codes(s):
+        return _LUT[np.frombuffer(s.encode(), dtype=np.uint8)]
+    seq = 'ACGTACGTACGTACG'
+    assert len(seq) == K
+    pa, _ = _pack_kmers_masked(codes(seq), (0, 3))
+    pun, _ = _pack_kmers_masked(codes(seq), ())
+    assert pun.size == 1 and pun[0] != pa[0], 'mask must still mask'
+    # a junk entry masks nothing: it must pack the UNMASKED key, never a
+    # half-masked one (and never the (0, 3)-masked key either)
+    for junk in ([0.5], [True], [-1], [K + 5], ["0"], (0.5, True)):
+        pj, _ = _pack_kmers_masked(codes(seq), junk)
+        assert pj.size == 1 and pj[0] == pun[0], (junk, pj[0], pun[0])
+    # sanity: a real int in range still masks
+    pm, _ = _pack_kmers_masked(codes(seq), (1,))
+    assert pm.size == 1 and pm[0] != pun[0], 'real int mask must still mask'
+
 def _spacevar_refdb(allele_seq):
     import types
     allele = {'name': 'spacevar_1_ABCDEF', 'family': 'spacevar', 'gene': 'spacevar_1', 'accession': 'ABCDEF', 'seq': allele_seq, 'cls': 'colistin', 'pheno': {'class': 'colistin', 'phenotype': 'colistin', 'mechanism': '', 'pmids': ''}}

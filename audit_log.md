@@ -385,3 +385,14 @@ WHERE: app.py _csv_pmids (the CSV Evidence column's pmids reader) and _shorten (
 WHAT WAS BROKEN: _csv_pmids' tail str()'d whatever survived the container gates, so a pmids field carried as a dict view, a range or a generator exported its Python repr ("range(0, 3)", "<generator object ...>") into the machine-readable Evidence column - the exact junk flaw 596/616 were written to keep out, one shape past their gates. And _shorten's shape gate str()'d a bytes field, so a table cell read as the repr b'...' instead of its content.
 THE FIX: a dict view or a range is the container's own content and reads item by item through the badge law (like a list); every other one-shot iterable never materializes and reads as no pmids, never its repr (the flaw 706 law). _shorten decodes bytes/bytearray as text first (the flaw 595 law), then reads like any string.
 TESTS: test_exports.py test_csv_pmids_views_ranges_and_generators_never_repr (first version asserted a keys view reads its VALUES; fixed: a keys view reads its keys, a values view its values) and test_shorten_decodes_bytes_never_repr. Suite RAN 133, 133 PASS, exit 0.
+## flaw 711 -- 2026-12-28 6:05 PM PKT
+_pack_kmers_masked validated the mask's SHAPE (flaw 530) but passed its
+entries through raw, so the same masked-seed request packed different
+indexes depending on entry junk: a bool slipped in and masked by type
+accident (Python treats True as 1; the flaw 564 law says a bool is not a
+number), while a float, a negative or out-of-range int, or a string entry
+("0") matched no position and silently un-masked EVERY position -- the
+rescue pass then packed a full 15-mer exact index while the caller believed
+it was running the spaced-seed one. Fix: an entry that is not a clean int
+in [0, K) masks nothing (the honest no-op, the flaw 530 spirit); real ints
+in range mask as before. Test: test_masked_packing_reads_junk_entries_as_no_ops.
