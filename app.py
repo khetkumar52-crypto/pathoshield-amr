@@ -1274,8 +1274,19 @@ def _point_scan_plan(species_choice):
     the branch exists to tolerate bad choices, so a bad TYPE must degrade
     the same way, not kill the screen after the databases loaded.
     """
-    if isinstance(species_choice, str) and species_choice in PF_SPECIES:
-        return [species_choice], "one", ""
+    # flaw 712: the organism choice reads through the invisible-char law and
+    # strips stray padding, the same law the table headers follow (flaw 688)
+    # and include_classes follows (flaw 690) and the filename checks follow
+    # (flaw 684): a gradio API caller passing '  escherichia_coli  ' or a
+    # zero-width-tainted 'escherichia_coli\u200b' matched nothing raw, and
+    # the point-mutation scan silently SKIPPED even though the caller asked
+    # for a supported species -- the user's species scan vanished because a
+    # character nobody can see rode in with the choice. The match runs on
+    # the clean text; the skip note still reports the raw value as given.
+    _choice = (species_choice.strip().translate(_ZW_TRANSLATE)
+               if isinstance(species_choice, str) else species_choice)
+    if isinstance(_choice, str) and _choice in PF_SPECIES:
+        return [_choice], "one", ""
     # flaw 569: truthiness made the branches disagree about what an
     # unrecognized choice is. A non-empty bad value (a list [1], a float 3.5)
     # took the honest "skipped" path, but a falsy non-string one (0, False,

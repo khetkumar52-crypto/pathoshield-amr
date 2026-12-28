@@ -396,3 +396,16 @@ rescue pass then packed a full 15-mer exact index while the caller believed
 it was running the spaced-seed one. Fix: an entry that is not a clean int
 in [0, K) masks nothing (the honest no-op, the flaw 530 spirit); real ints
 in range mask as before. Test: test_masked_packing_reads_junk_entries_as_no_ops.
+## flaw 712 -- 2026-12-28 6:18 PM PKT
+_point_scan_plan matched the organism choice raw: a gradio API caller
+passing padded whitespace ('  escherichia_coli  ') or a zero-width-tainted
+species name ('escherichia_coli\u200b') matched no supported species, and
+the point-mutation scan silently SKIPPED even though the caller asked for
+one -- the user's species scan vanished because an invisible char rode in
+with the choice. The same law the table headers follow (flaw 688),
+include_classes (flaw 690) and the filename checks (flaw 684): the choice
+is matched on its clean text (strip + ZW translate); the skip note still
+reports the raw value as given. A whitespace-only choice stays an
+unrecognized value (skipped, never all-tables); the "" / None sentinels
+still mean all tables.
+Test: test_point_scan_plan_reads_padded_or_invisible_chars_as_the_clean_species.

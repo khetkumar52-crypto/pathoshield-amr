@@ -5499,6 +5499,30 @@ def test_point_scan_plan_reads_falsy_non_strings_as_unrecognized():
     plan = appmod._point_scan_plan("escherichia_coli")
     assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
 
+def test_point_scan_plan_reads_padded_or_invisible_chars_as_the_clean_species():
+    """flaw 712: _point_scan_plan matched the organism choice raw, so a
+    gradio API caller passing padded whitespace or a zero-width char riding
+    with the species name ('  escherichia_coli  ',
+    'escherichia_coli\u200b') matched no supported species and the
+    point-mutation scan silently SKIPPED, even though the caller asked for
+    one. The same law the table headers follow (flaw 688), include_classes
+    (flaw 690) and the filename checks (flaw 684): the choice is matched on
+    its clean text. A whitespace-only choice is still an unrecognized value
+    (skipped, never the all-tables path), and the "" / None sentinels still
+    mean all tables."""
+    import app as appmod
+    plan = appmod._point_scan_plan("  escherichia_coli  ")
+    assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
+    plan = appmod._point_scan_plan("escherichia_coli\u200b")
+    assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
+    plan = appmod._point_scan_plan("escherichia\u200b_coli")
+    assert plan[1] == "one" and plan[0] == ["escherichia_coli"], plan
+    plan = appmod._point_scan_plan("   ")
+    assert plan[1] == "skipped" and plan[0] == [] and "matched no supported" in plan[2], plan
+    for v in ("", None):
+        plan = appmod._point_scan_plan(v)
+        assert plan[1] == "all", (v, plan)
+
 
 
 def test_pointfinder_aa_rows_normalize_case():
