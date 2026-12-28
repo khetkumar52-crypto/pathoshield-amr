@@ -5707,6 +5707,21 @@ def test_interpret_critical_display_reads_a_missing_gene_key():
     assert r3["critical"][0].get("display") == "junk "
 
 
+def test_esc_decodes_bytes_like_the_flaw_595_law():
+    """flaw 713: _esc rendered a bytes value as the repr b'...' (str() of bytes
+    is the repr), so a bytes report field (references, db_line, citations,
+    point_mode_note) leaked the wrapper into visible page text. Bytes carrying
+    text decode as text first - the flaw 595 law, the value never the shape -
+    the same read flaw 710 applied to _shorten, 612 to _mut_num and 637 to the
+    drug chips - and escape like any other string."""
+    import app as appmod
+    assert appmod._esc(b"plain note") == appmod._esc("plain note")
+    assert appmod._esc(b"plain note") == "plain note"
+    assert appmod._esc(bytearray(b"ref & db")) == "ref &amp; db"
+    assert "b&#x27;" not in appmod._esc(b"x")
+    assert appmod._esc(None) == ""
+
+
 def test_drug_chips_reads_a_list_phenotype_one_chip_per_item():
     """flaw 576: a LIST phenotype read as its str() text and then split on
     commas, so ["a", {"b": 1}] became two broken chips ("['a'" and

@@ -409,3 +409,26 @@ reports the raw value as given. A whitespace-only choice stays an
 unrecognized value (skipped, never all-tables); the "" / None sentinels
 still mean all tables.
 Test: test_point_scan_plan_reads_padded_or_invisible_chars_as_the_clean_species.
+## flaw 713 -- 2026-12-28 6:39 PM PKT
+**Found.** `_esc` (app.py, the HTML escape wrapper every page render goes
+through) str()'d any non-None value straight into `html.escape`. A bytes
+value fell through the str gate and rendered as the repr `b'...'`, so a
+bytes report field leaked the Python wrapper into visible page text.
+Reachable from the consumer-supplied report lane (flaw 525 and friends
+treat the report dict as shapable by anything): `_esc(r.get("point_mode_note",
+""))` (line 2211), `_esc(r.get("references", ""))` (2447), `_esc(r.get("db_line",
+""))` and `_esc(r.get("citations", ""))` (2448) all pass the raw report
+value straight to _esc with no prior coercion, so a bytes `references`
+rendered `b'&lt;html&gt;...'`-style junk in the results-page footer.
+**Fix.** `_esc` decodes bytes/bytearray first (utf-8, replace), then
+escapes: the flaw 595 law, the value never the shape. Same read flaw 710
+applied to _shorten, 612 to _mut_num and 637 to the drug chips; _esc was
+the last big display path still carrying the 524-era raw str().
+**Test.** `test_esc_decodes_bytes_like_the_flaw_595_law` pins bytes ==
+str twin, bytearray decode-and-escape, no `b&#x27;` in output, None empty.
+**Probes this run** (all already guarded, no flaw): benchmark load lanes,
+dedupe_mutations, _gene_from_accession/_usable_locus_coord/_dedupe_loci,
+_align_stats, is_critical, interpret NaN/inf/bool hits, write_fasta odd
+records, _drug_chips/_pmid_links/_cite_html/_bar/_class_color/_sort_id/
+_mach_count/_gene_rows, _prune_report_files, load_refdb, all-N contig
+through the real detect pipeline (clean: no alleles, no mutation calls).

@@ -130,6 +130,15 @@ def _esc(v):
     message, a file name or a class came from a caller or a record that can
     hold anything, so a non-string reads as its str() form and None reads as
     an empty string (the flaw 513 law)."""
+    # flaw 713: a bytes value fell through the str gate and rendered as the
+    # repr b'...' in the page text; report values (references, db_line,
+    # citations, point_mode_note, source) reach _esc raw, so a bytes field a
+    # consumer-supplied report carried leaked the b'' wrapper into visible
+    # HTML. Bytes carrying text decode as text (the flaw 595 law, the value
+    # never the shape) - the same read flaw 710 applied to _shorten, 612 to
+    # _mut_num and 637 to the drug chips - then escape like any string.
+    if isinstance(v, (bytes, bytearray)):
+        v = v.decode("utf-8", "replace")
     return _escape(str(v) if v is not None else "")
 
 
