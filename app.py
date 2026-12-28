@@ -2656,7 +2656,24 @@ Downloads = gr.Files if hasattr(gr, "Files") else gr.File
 # gradio 6 moved theme from the Blocks constructor to launch(); the constructor
 # form still works there but prints a deprecation warning on every boot. Build
 # the argument lists per major version so 4, 5 and 6 all get the theme warning-free.
-_GRADIO_MAJOR = int((getattr(gr, "__version__", "0") or "0").split(".")[0])
+def _gradio_major(version):
+    """Read a gradio __version__ as its first number run, or 0 when none.
+    flaw 716: the read used to be int(version.split(".")[0]), which raises at
+    MODULE IMPORT on every version string that does not begin with a digit
+    ("unknown", "beta", "v6.1") and AttributeError when the build reports its
+    version as anything but a string (a tuple) - either way the whole Space
+    fails to boot before anything loads, on a host whose gradio build simply
+    reports its version in a shape we did not expect. The theme decision
+    (major < 6 vs >= 6) is cosmetic; no boot should die for it. A version
+    that is not a string, or that carries no digit at all, reads as 0 (the
+    oldest major, the constructor-theme branch every gradio still accepts)."""
+    if not isinstance(version, str):
+        return 0
+    m = re.search(r"\d+", version)
+    return int(m.group(0)) if m else 0
+
+
+_GRADIO_MAJOR = _gradio_major(getattr(gr, "__version__", "0"))
 _blocks_kwargs = {"title": f"PathoShield {PATHOSHIELD_VERSION}"}
 if _GRADIO_MAJOR < 6:
     _blocks_kwargs["theme"] = THEME

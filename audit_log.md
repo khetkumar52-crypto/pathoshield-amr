@@ -444,3 +444,9 @@ through the real detect pipeline (clean: no alleles, no mutation calls).
 **Fix:** both fold loops key on `q.translate(_ZW_TRANSLATE).lower()` with the ZW-cleaned original as the value, first casing a reader saw kept, the same law as the other unions. Shipped PMID tokens are pure digits, so no two different real PMIDs can collide.
 **Test:** `test_dedupe_pmids_union_folds_case_like_the_docstring_promises` (both orders, plus distinct tokens both land). Probed after fix: "Ab1 234" / reverse "ab1 234".
 **Suites:** engine 349 ALL PASS; exports green. Commit + CI watch follow.
+## flaw 716 -- 2026-12-28 7:29 PM PKT (5-hour grind hour 3)
+**Where:** app.py module level ~2659, the `_GRADIO_MAJOR` boot read.
+**Bug (probed live):** the read was `int((getattr(gr, "__version__", "0") or "0").split(".")[0])`, which raises at MODULE IMPORT on every version string that does not begin with a digit ("unknown", "beta", "v6.1" -> `int("unknown")` ValueError / `int("v6")` ValueError) and AttributeError when a build reports its version as a non-string (a tuple). Either way the whole Space fails to boot before anything loads, on a host whose gradio build simply reports its version in a shape we did not expect. The theme decision it feeds (major < 6 vs >= 6) is cosmetic; no boot should die for it.
+**Fix:** new module helper `_gradio_major(version)`: a non-string version and one carrying no digit read as 0 (the constructor-theme branch every gradio still accepts); a string version reads as its first digit run via `re.search(r"\d+")` ("v6.1" -> 6, "6.2.0.dev0+abc" -> 6). `_GRADIO_MAJOR = _gradio_major(getattr(gr, "__version__", "0"))`.
+**Test:** `test_gradio_major_reads_a_damaged_version_string` (digit-leading, non-digit-leading, no-digit, non-string shapes; boot verified `import app` fine).
+**Suites:** engine 350 ALL PASS; exports green. Commit + CI watch follow.

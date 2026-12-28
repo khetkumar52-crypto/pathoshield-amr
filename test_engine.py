@@ -5957,6 +5957,31 @@ def test_bar_reads_a_bool_pct_as_no_number():
     assert "0.0% bar" in app._bar(None, "#f00")
 
 
+def test_gradio_major_reads_a_damaged_version_string():
+    """flaw 716: the module-level _GRADIO_MAJOR read was
+    int(version.split(".")[0]), which raises at MODULE IMPORT on every
+    version string that does not begin with a digit ("unknown", "beta",
+    "v6.1") and AttributeError when a build reports its version as a
+    non-string (a tuple) - either way the whole Space fails to boot before
+    anything loads. The theme decision (major < 6 vs >= 6) is cosmetic; no
+    boot dies for a version shape we did not expect. A non-string version
+    and one carrying no digit at all read as 0, the constructor-theme
+    branch every gradio still accepts."""
+    import app
+    f = app._gradio_major
+    assert f("6.1.0") == 6
+    assert f("5.0") == 5
+    assert f("10.2") == 10
+    assert f("v6.1") == 6
+    assert f("6.2.0.dev0+abc") == 6
+    assert f("unknown") == 0
+    assert f("beta") == 0
+    assert f("") == 0
+    assert f(None) == 0
+    assert f(("6", "1")) == 0
+    assert f("0") == 0
+
+
 def test_usable_mut_rows_fills_damaged_metadata_shapes():
     """flaw 578 + 579: _usable_mut_rows read each surviving row's metadata
         fields directly (m["acc"], m["class"], m["phenotype"], ..., m["res_nucs"],
