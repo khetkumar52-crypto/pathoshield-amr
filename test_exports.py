@@ -1767,6 +1767,30 @@ def test_csv_pmids_set_and_dict_read_as_text_not_repr():
     assert a == b == "a; b; c"
 
 
+def test_csv_pmids_views_ranges_and_generators_never_repr():
+    """flaw 710 regression: the CSV Evidence tail str()'d whatever survived
+    the container gates, so a pmids field carried as a dict view, a range or
+    a generator exported its Python repr ("range(0, 3)", "<generator object
+    ...>") into the machine-readable Evidence column. A view or a range is
+    the dict's/counter's own content and reads item by item through the
+    badge law like a list; every other one-shot iterable never materializes
+    and reads as no pmids, never its repr."""
+    assert app._csv_pmids({"12345678": "x"}.keys()) == "12345678"
+    assert app._csv_pmids({"p1": "12345678"}.values()) == "12345678"
+    assert app._csv_pmids(range(3)) == "0; 1; 2"
+    assert app._csv_pmids(x for x in ["123", "456"]) == ""
+    assert app._csv_pmids(iter(["123"])) == ""
+    assert app._csv_pmids("12345678") == "12345678"
+
+def test_shorten_decodes_bytes_never_repr():
+    """flaw 710 regression: _shorten's shape gate str()'d a bytes field, so a
+    table cell read as the repr b'...' instead of its content. The flaw 595
+    law: bytes carrying text decode as text, never the repr; a plain string
+    and the whitespace collapse keep their reads."""
+    assert app._shorten(b"note text") == "note text"
+    assert app._shorten(bytearray(b"  spaced  ")) == "spaced"
+    assert app._shorten("hello") == "hello"
+
 def test_json_export_reads_set_bytes_as_real_json_not_repr():
     """flaw 597: the JSON writer's _finite_report recursed dict/list/tuple but
     fell set/frozenset/bytes straight through to json.dumps' default=str, so

@@ -735,6 +735,18 @@ def _csv_pmids(pmids):
         return "; ".join(t for t in (_badge_text(p_) for p_ in pmids) if t)
     if isinstance(pmids, (dict, set, frozenset)):
         return "; ".join(t for t in (_badge_text(k) for k in sorted(pmids, key=str)) if t)
+    # flaw 710: the tail below str()'d whatever survived the container gates,
+    # so a pmids field carried as a dict view, a range or a generator
+    # exported its Python repr ("range(0, 3)", "<generator object ...>") into
+    # the machine-readable Evidence column - the exact junk flaw 596/616 were
+    # written to keep out, one shape past their gates. A view or a range is
+    # the dict's/counter's own content: it reads item by item through the
+    # badge law like a list. Every other one-shot iterable (a generator, an
+    # iterator) never materializes and reads as no pmids, never its repr.
+    if isinstance(pmids, (_KeysViewABC, _ValuesViewABC, _ItemsViewABC, range)):
+        return "; ".join(t for t in (_badge_text(p_) for p_ in list(pmids)) if t)
+    if isinstance(pmids, _IterableABC) and not isinstance(pmids, str):
+        return ""
     return str(pmids or "")
 
 def _finite_report(obj, _depth=0):
@@ -1744,6 +1756,11 @@ def _shorten(text, limit=140):
     is not a string (a consumer-supplied number, bool or container) reads as
     its text, the same rule flaw 510 applied to the report layer; a string that
     is only whitespace collapses to empty."""
+    # flaw 710: a bytes field fell through the str gate and read as the repr
+    # b'...' in the table cell; bytes carrying text decode as text (the flaw
+    # 595 law, the value never the shape), then read like any string.
+    if isinstance(text, (bytes, bytearray)):
+        text = text.decode("utf-8", "replace")
     if not isinstance(text, str):
         text = str(text) if text else ""
     # flaw 538: a limit that is not a whole number has no sensible length to
